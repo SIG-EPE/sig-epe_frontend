@@ -1,68 +1,125 @@
-import { CheckCircle2, CircleAlert } from "lucide-react";
+"use client";
 
-import { Badge } from "@/components/ui/badge";
+import { useId, useState } from "react";
+import { Check, Circle, Clock3, CircleHelp, Minus, Plus } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRequestCurrency } from "@/lib/requests";
-import type { SettlementPendingItem, SettlementPreparationTotals } from "@/lib/settlement-preparation-vm";
+import { cn } from "@/lib/utils";
+import type { SettlementPendingItem, SettlementPreparationProgress, SettlementPreparationTotals, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
 
 interface SettlementPendingPanelProps {
   items: SettlementPendingItem[];
   totals: SettlementPreparationTotals;
+  progress?: SettlementPreparationProgress;
   disabled?: boolean;
-  onGoToTask: (item: SettlementPendingItem) => void;
 }
 
-function TotalItem({ label, value, currency }: { label: string; value: number; currency: string | null }) {
+const STATE_LABEL = {
+  complete: "Completado",
+  pending: "Pendiente",
+  checking: "Revisando…",
+  review: "Por verificar",
+} as const;
+
+const STATE_STYLE = {
+  complete: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
+  pending: "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  checking: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+  review: "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+} as const;
+
+const STATE_ICON = { complete: Check, pending: Circle, checking: Clock3, review: CircleHelp } as const;
+
+function ProgressTasks({ tasks, detail = false }: { tasks: SettlementProgressTask[]; detail?: boolean }) {
   return (
-    <div className="min-w-0 rounded-md bg-muted/50 p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="truncate text-sm font-semibold">{formatRequestCurrency(value, currency)}</p>
-    </div>
+    <ul className="space-y-2" aria-label="Tareas de preparación" aria-busy={tasks.some((task) => task.state === "checking")}>
+      {tasks.map((task) => {
+        const Icon = STATE_ICON[task.state];
+        return (
+          <li key={task.id} className={cn("flex min-w-0 items-start gap-2 rounded-md p-2 text-sm", STATE_STYLE[task.state])} aria-label={`${task.label}: ${STATE_LABEL[task.state]}`}>
+            <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0 flex-1 break-words">
+              <div className="flex flex-wrap justify-between gap-x-2">
+                <span>{task.label}</span>
+                <span className="text-sm font-semibold">{STATE_LABEL[task.state]}</span>
+              </div>
+              {detail ? <p className="mt-1 text-sm text-muted-foreground">{task.explanation}</p> : null}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-export function SettlementPendingPanel({ items, totals, disabled = false, onGoToTask }: SettlementPendingPanelProps) {
-  const pendingCount = items.length;
-  const pendingLabel = `${pendingCount} pendiente${pendingCount === 1 ? "" : "s"}`;
+function ProgressTotals({ totals, ready }: { totals: SettlementPreparationTotals; ready: boolean }) {
+  const metrics = [
+    { label: "Anticipo", value: totals.allocatedAmount },
+    { label: "Rendido", value: totals.reportedAmount },
+    { label: "Diferencia", value: totals.differenceAmount },
+  ];
+  return (
+    <dl className="grid min-w-0 grid-cols-3 gap-2 text-sm">
+      {metrics.map(({ label, value }) => (
+        <div key={label} className="min-w-0">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="break-words font-semibold">{ready && Number.isFinite(value) ? formatRequestCurrency(value, totals.currency) : "—"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function SettlementPendingPanel({ items, totals, progress, disabled = false }: SettlementPendingPanelProps) {
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const contentId = useId();
+  const ready = progress?.resourcesReady === true;
+  const totalsReady = ready && progress?.totalsAvailable !== false;
+  const tasks = progress?.tasks ?? [{
+    id: "review",
+    label: "Revisar preparación",
+    state: "review" as const,
+    explanation: "Todavía no hay información suficiente para confirmar el avance.",
+  }];
 
   return (
-    <aside className="md:sticky md:top-4 md:z-10" aria-label="Resumen de la rendición" data-testid="settlement-pending-panel">
-      <Card className="border-primary/20 shadow-sm">
-        <CardHeader className="flex-row items-start justify-between gap-3 p-4">
-          <div className="space-y-1">
-            <CardTitle className="text-base">Tu avance</CardTitle>
-            <p className="text-xs text-muted-foreground">Revisa qué falta antes de generar y enviar.</p>
-          </div>
-          <Badge variant={pendingCount > 0 ? "destructive" : "secondary"} aria-live="polite">{pendingLabel}</Badge>
-        </CardHeader>
-        <CardContent className="space-y-4 p-4 pt-0">
-          <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
-            <TotalItem label="Total del anticipo" value={totals.allocatedAmount} currency={totals.currency} />
-            <TotalItem label="Total registrado" value={totals.reportedAmount} currency={totals.currency} />
-            <TotalItem label="Diferencia" value={totals.differenceAmount} currency={totals.currency} />
-          </div>
-          {items[0] ? (
-            <div className="flex gap-3 rounded-md border border-amber-500/40 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
-              <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 space-y-2">
-                <p className="font-medium">Siguiente: {items[0].label}</p>
-                <p>{items[0].message}</p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 rounded-md border border-emerald-600/30 bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950/20 dark:text-emerald-100">
-              <CheckCircle2 className="size-5" aria-hidden="true" />
-              <p>No hay pendientes en la preparación.</p>
-            </div>
-          )}
-          {items[0] ? (
-            <Button type="button" className="min-h-11 w-full whitespace-normal" disabled={disabled} onClick={() => onGoToTask(items[0])}>
-              Ir al primer pendiente
-            </Button>
-          ) : null}
-        </CardContent>
-      </Card>
+    <aside className="w-full min-w-0 space-y-3 rounded-lg border bg-card p-3 2xl:sticky 2xl:top-4 2xl:col-start-2 2xl:row-start-1 2xl:self-start" aria-label="Resumen de la rendición" data-testid="settlement-pending-panel" data-minimized={minimized}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h2 className="text-sm font-semibold">Tu avance</h2>
+        <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" title={minimized ? "Restaurar" : "Minimizar"} aria-label={minimized ? "Restaurar Tu avance" : "Minimizar Tu avance"} aria-expanded={!minimized} aria-controls={contentId} onClick={() => setMinimized((value) => !value)}>
+          {minimized ? <Plus aria-hidden="true" /> : <Minus aria-hidden="true" />}
+        </Button>
+      </div>
+      <div id={contentId} hidden={minimized} className="space-y-3">
+        <ProgressTotals totals={totals} ready={totalsReady} />
+        <ProgressTasks tasks={tasks} />
+      </div>
+      <p className="rounded-md bg-amber-50 px-2 py-1 text-sm font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">Envío: Por verificar</p>
+      <Button type="button" variant="ghost" size="sm" className="min-h-11 shrink-0" aria-haspopup="dialog" aria-expanded={detailOpen} disabled={disabled} onClick={() => setDetailOpen(true)}>
+        Ver detalle
+      </Button>
+      <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader className="pr-10">
+            <DialogTitle>Tu avance</DialogTitle>
+            <DialogDescription>Consulta de preparación. Este resumen no confirma que la rendición esté lista para enviar.</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-5 break-words">
+            <ProgressTotals totals={totals} ready={totalsReady} />
+            <ProgressTasks tasks={tasks} detail />
+            {ready && items.length > 0 ? (
+              <section className="space-y-2" aria-label="Pendientes de preparación conocidos">
+                <h3 className="text-sm font-semibold">Pendientes de preparación conocidos</h3>
+                {items.map((item) => <p key={item.id} className="text-sm"><span className="font-medium">{item.label}: </span>{item.message}</p>)}
+              </section>
+            ) : null}
+            <p className="text-sm text-muted-foreground">Los bloqueos de validación y envío se revisan en el paso Genera y envía.</p>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

@@ -49,24 +49,24 @@ describe("SettlementLineTaskCard", () => {
 });
 
 describe("SettlementPendingPanel", () => {
-  it("muestra pendientes, totales y diferencia y lleva al primer pendiente", async () => {
+  it("consulta los pendientes sin añadir navegación ni afirmar preparación completa", async () => {
     const user = userEvent.setup();
-    const onGoToTask = vi.fn();
     render(
       <SettlementPendingPanel
         items={[pendingItem]}
         totals={{ allocatedAmount: 500, reportedAmount: 320, differenceAmount: 180, currency: "PEN" }}
-        onGoToTask={onGoToTask}
+        progress={{ resourcesReady: true, tasks: [{ id: "receipts", label: "Comprobantes confirmados", state: "pending", explanation: pendingItem.message }] }}
       />,
     );
 
-    expect(screen.getByText("1 pendiente")).toBeInTheDocument();
-    expect(screen.getByText("Total del anticipo").nextSibling).toHaveTextContent(/S\/\s*500\.00/);
-    expect(screen.getByText("Total registrado").nextSibling).toHaveTextContent(/S\/\s*320\.00/);
+    expect(screen.getByLabelText("Comprobantes confirmados: Pendiente")).toBeInTheDocument();
+    expect(screen.getByText("Anticipo").nextSibling).toHaveTextContent(/S\/\s*500\.00/);
+    expect(screen.getByText("Rendido").nextSibling).toHaveTextContent(/S\/\s*320\.00/);
     expect(screen.getByText("Diferencia").nextSibling).toHaveTextContent(/S\/\s*180\.00/);
 
-    await user.click(screen.getByRole("button", { name: "Ir al primer pendiente" }));
-    expect(onGoToTask).toHaveBeenCalledWith(pendingItem);
+    await user.click(screen.getByRole("button", { name: "Ver detalle" }));
+    expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();
+    expect(screen.getByText(`${pendingItem.label}:`)).toBeVisible();
   });
 });
 

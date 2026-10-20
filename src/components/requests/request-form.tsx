@@ -1089,6 +1089,10 @@ export function RequestForm({
             !renditionReport.error,
           requestDataComplete: hasCompleteRequestData,
           documentChecklistComplete: authoritativeChecklist.isComplete,
+          progressResourcesReady:
+            !reviewDocuments.isRefreshing &&
+            !reviewReceipts.isRefreshing &&
+            !renditionReport.isRefreshing,
           extrasHasBlocker: Boolean(renditionReport.error),
           guidanceAllocations: settlementGuidanceAllocations,
         })

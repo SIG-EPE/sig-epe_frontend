@@ -171,6 +171,35 @@ function makeReport(overrides: Partial<RequestRenditionReport> = {}): RequestRen
 }
 
 describe("buildSettlementPreparationVm", () => {
+  it("proyecta checks comprobados sin inferir devolución global ni vigencia del Excel", () => {
+    const input = {
+      request: makeRequest({ allocations: [makeAllocation("allocation-1")] }),
+      activeStep: SETTLEMENT_PREPARATION_STEP.REVIEW_ADVANCE,
+      documents: [makeDocument("allocation-1")],
+      receipts: [makeReceipt("allocation-1", true)],
+      report: makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-old" }),
+      resourcesReady: true,
+      requestDataComplete: true,
+      documentChecklistComplete: true,
+    };
+    const vm = buildSettlementPreparationVm(input);
+    expect(vm.progress?.tasks.find((task) => task.id === "receipts")?.state).toBe("complete");
+    expect(vm.progress?.tasks.find((task) => task.id === "refund")?.state).toBe("review");
+    expect(vm.progress?.tasks.find((task) => task.id === "report")?.state).toBe("review");
+    const revoked = buildSettlementPreparationVm({ ...input, receipts: [makeReceipt("allocation-1", false)] });
+    expect(revoked.progress?.tasks.find((task) => task.id === "receipts")?.state).toBe("pending");
+    const invalidated = buildSettlementPreparationVm({ ...input, report: makeReport({ settlement_report_document_id: "old" }) });
+    expect(invalidated.progress?.tasks.find((task) => task.id === "report")?.state).toBe("pending");
+    const loading = buildSettlementPreparationVm({ ...input, resourcesReady: false });
+    expect(loading.progress?.tasks.every((task) => task.state === "checking")).toBe(true);
+    const missing = buildSettlementPreparationVm({ ...input, report: null });
+    expect(missing.progress?.tasks.find((task) => task.id === "report")?.state).toBe("pending");
+    expect(missing.progress?.totalsAvailable).toBe(false);
+    const refreshing = buildSettlementPreparationVm({ ...input, progressResourcesReady: false });
+    expect(refreshing.progress?.tasks.every((task) => task.state === "checking")).toBe(true);
+    expect(refreshing.locks).toEqual(vm.locks);
+    expect(refreshing.cta).toEqual(vm.cta);
+  });
   it("deriva exactamente tres pasos REXAN con etiquetas amigables", () => {
     const vm = buildSettlementPreparationVm({
       request: makeRequest(),

@@ -28,6 +28,16 @@ function makeVm(activeStep: SettlementPreparationVm["activeStep"] = SETTLEMENT_P
 }
 
 describe("SettlementPreparationFlow", () => {
+  it("reserva columna lateral solo desde 2xl y comparte con el contenido el límite sticky", () => {
+    render(<SettlementPreparationFlow vm={makeVm()} onStepChange={vi.fn()} reviewAdvance={<input aria-label="Nota" />} registerReceipts={<div>Recibos</div>} generateAndSubmit={<div>Enviar</div>} />);
+    const panel = screen.getByTestId("settlement-pending-panel");
+    const layout = screen.getByTestId("settlement-preparation-layout");
+    expect(panel.parentElement).toBe(layout);
+    expect(layout).toHaveClass("2xl:grid-cols-[minmax(0,1fr)_20rem]", "2xl:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]");
+    expect(layout).toContainElement(screen.getByRole("textbox", { name: "Nota" }));
+    expect(screen.getByTestId("settlement-preparation-content")).toHaveClass("min-w-0", "2xl:col-start-1", "2xl:row-start-1");
+    expect(layout).not.toContainElement(screen.getByRole("navigation", { name: "Preparación de rendición" }));
+  });
   it("usa un stepper exclusivo REXAN y emite navegación tipada", async () => {
     const user = userEvent.setup();
     const onStepChange = vi.fn();
@@ -76,7 +86,8 @@ describe("SettlementPreparationFlow", () => {
     expect(steps[1]).toHaveFocus();
   });
 
-  it("oculta pasos sin desmontar su contenido", () => {
+  it("conserva el borrador editado y el panel minimizado al cambiar de paso", async () => {
+    const user = userEvent.setup();
     const { rerender } = render(
       <SettlementPreparationFlow
         vm={makeVm()}
@@ -87,6 +98,8 @@ describe("SettlementPreparationFlow", () => {
       />,
     );
     const input = screen.getByRole("textbox", { name: "Nota local" });
+    await user.type(input, " editado");
+    await user.click(screen.getByRole("button", { name: "Minimizar Tu avance" }));
 
     rerender(
       <SettlementPreparationFlow
@@ -99,6 +112,10 @@ describe("SettlementPreparationFlow", () => {
     );
 
     expect(screen.getByRole("textbox", { name: "Nota local", hidden: true })).toBe(input);
+    expect(input).toHaveValue("Conservar editado");
+    expect(screen.getByTestId("settlement-pending-panel")).toHaveAttribute("data-minimized", "true");
+    await user.click(screen.getByRole("button", { name: "Restaurar Tu avance" }));
+    expect(input).toHaveValue("Conservar editado");
     expect(screen.getByTestId("settlement-preparation-view-review-advance")).toHaveAttribute("hidden");
     expect(screen.getByTestId("settlement-preparation-view-register-receipts")).not.toHaveAttribute("hidden");
   });
@@ -171,8 +188,10 @@ describe("SettlementPreparationFlow", () => {
     expect(screen.getByText("Confirmar OCR y agregar al informe permanecen aquí")).toBeVisible();
     expect(screen.queryByText("Bloqueos, devoluciones y generación permanecen aquí")).not.toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Ir al primer pendiente" }));
-    expect(onGoToTask).toHaveBeenCalledWith(vm.pendingItems[0]);
+    await user.click(screen.getByRole("button", { name: "Ver detalle" }));
+    expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();
+    expect(onGoToTask).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: /Extras/ }));
     expect(screen.getByText("OP-001")).toBeVisible();

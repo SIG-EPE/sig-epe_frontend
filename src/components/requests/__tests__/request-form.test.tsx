@@ -2917,8 +2917,11 @@ describe("RequestForm payload helpers", () => {
     ).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: "Ir al primer pendiente" }),
+      screen.getByRole("button", { name: "Ver detalle" }),
     );
+    expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Adjunta un comprobante" }));
     expect(screen.getByTestId("settlement-line-task-alloc-1")).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: /Extras/ }));

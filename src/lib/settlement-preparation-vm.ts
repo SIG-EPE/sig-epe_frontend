@@ -108,6 +108,26 @@ export interface SettlementPreparationExtras {
   hasBlocker: boolean;
 }
 
+export const SETTLEMENT_PROGRESS_STATE = {
+  COMPLETE: "complete",
+  PENDING: "pending",
+  CHECKING: "checking",
+  REVIEW: "review",
+} as const;
+
+export interface SettlementProgressTask {
+  id: string;
+  label: string;
+  state: (typeof SETTLEMENT_PROGRESS_STATE)[keyof typeof SETTLEMENT_PROGRESS_STATE];
+  explanation: string;
+}
+
+export interface SettlementPreparationProgress {
+  resourcesReady: boolean;
+  totalsAvailable?: boolean;
+  tasks: SettlementProgressTask[];
+}
+
 export interface SettlementPreparationVm {
   activeStep: SettlementPreparationStep;
   steps: SettlementPreparationStepItem[];
@@ -118,6 +138,7 @@ export interface SettlementPreparationVm {
   locks: SettlementPreparationLocks;
   extras: SettlementPreparationExtras;
   cta: SettlementPreparationCta;
+  progress?: SettlementPreparationProgress;
 }
 
 export interface BuildSettlementPreparationVmInput {
@@ -128,6 +149,7 @@ export interface BuildSettlementPreparationVmInput {
   report: RequestRenditionReport | null;
   resourcesReady: boolean;
   requestDataComplete: boolean;
+  progressResourcesReady?: boolean;
   documentChecklistComplete: boolean;
   extrasHasBlocker?: boolean;
   guidanceAllocations?: RequestAllocation[];
@@ -285,6 +307,7 @@ export function buildSettlementPreparationVm({
   receipts,
   report,
   resourcesReady,
+  progressResourcesReady = resourcesReady,
   requestDataComplete,
   documentChecklistComplete,
   extrasHasBlocker = false,
@@ -344,6 +367,54 @@ export function buildSettlementPreparationVm({
     differenceAmount: allocatedAmount - reportedAmount,
     currency: request.currency,
   };
+  // Proyección de lectura: no modifica los bloqueos ni las reglas de envío.
+  const receiptsConfirmed = lineTasks.length > 0 && lineTasks.every((task) => (
+    task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE
+    || task.state === SETTLEMENT_LINE_TASK_STATE.NEEDS_REPORT_ROW
+  ));
+  const generationRecorded = Boolean(report?.settlement_report_document_id)
+    && (report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORTED || report?.status === REQUEST_RENDITION_REPORT_STATUS.SUBMITTED);
+  const progressTasks: SettlementProgressTask[] = [
+    {
+      id: "data",
+      label: "Datos y documentos requeridos",
+      state: requestDataComplete && documentChecklistComplete ? "complete" : "pending",
+      explanation: requestDataComplete && documentChecklistComplete
+        ? "La información y los documentos requeridos de preparación están completos."
+        : "Revisa la información obligatoria y los documentos requeridos en los pasos de preparación.",
+    },
+    {
+      id: "receipts",
+      label: "Comprobantes confirmados",
+      state: receiptsConfirmed ? "complete" : "pending",
+      explanation: receiptsConfirmed
+        ? "Los comprobantes asociados a las líneas tienen confirmación registrada; esto no comprueba la vigencia del informe."
+        : "Adjunta y confirma los comprobantes de las líneas pendientes.",
+    },
+    {
+      id: "refund",
+      label: "Revisar estado de devolución",
+      state: "review",
+      explanation: "Este resumen no dispone de una validación global de devolución. Un adjunto o una devolución guardada no bastan para darla por validada; revisa el paso Genera y envía.",
+    },
+    {
+      id: "report",
+      label: "Generar o actualizar informe",
+      state: generationRecorded ? "review" : "pending",
+      explanation: generationRecorded
+        ? "Hay una generación registrada, pero este resumen no puede confirmar que incluya los últimos cambios. Revisa la vigencia del informe en Genera y envía."
+        : "Falta generar el informe o volver a generarlo después de los cambios.",
+    },
+  ];
+  const progress: SettlementPreparationProgress = {
+    resourcesReady: resourcesReady && progressResourcesReady,
+    totalsAvailable: report !== null,
+    tasks: resourcesReady && progressResourcesReady ? progressTasks : progressTasks.map((task) => ({
+      ...task,
+      state: "checking",
+      explanation: "Revisando la información disponible. Todavía no se puede confirmar este estado.",
+    })),
+  };
 
   return {
     activeStep,
@@ -355,5 +426,6 @@ export function buildSettlementPreparationVm({
     locks,
     extras: { hasBlocker: extrasHasBlocker },
     cta: buildCta(activeStep, resourcesReady, locks, pendingItems),
+    progress,
   };
 }

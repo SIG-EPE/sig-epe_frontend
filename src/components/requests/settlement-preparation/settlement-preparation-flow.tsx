@@ -67,7 +67,10 @@ export function SettlementPreparationFlow({
   return (
     <div className="space-y-6" data-testid="settlement-preparation-flow">
       <SettlementPreparationStepper steps={vm.steps} disabled={disabled} onStepChange={onStepChange} />
-      <SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} disabled={disabled} onGoToTask={goToPendingItem} />
+      {/* El límite del sticky incluye todos los pasos, no solo la altura del resumen. */}
+      <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]" data-testid="settlement-preparation-layout">
+      <SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} progress={vm.progress} disabled={disabled} />
+      <div className="min-w-0 space-y-6 2xl:col-start-1 2xl:row-start-1" data-testid="settlement-preparation-content">
       <SettlementPreparationView id={SETTLEMENT_PREPARATION_STEP.REVIEW_ADVANCE} activeStep={vm.activeStep}>
         {reviewAdvance}
       </SettlementPreparationView>
@@ -95,6 +98,8 @@ export function SettlementPreparationFlow({
       <SettlementPreparationView id={SETTLEMENT_PREPARATION_STEP.GENERATE_AND_SUBMIT} activeStep={vm.activeStep}>
         {generateAndSubmit}
       </SettlementPreparationView>
+      </div>
+      </div>
       {uploadProgress}
     </div>
   );
