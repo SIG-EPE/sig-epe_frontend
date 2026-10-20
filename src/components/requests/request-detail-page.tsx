@@ -285,7 +285,11 @@ export function RequestDetailPage() {
   const roleCode = user?.role?.code;
   const isGiofOperational = isGiofOperationalRole(roleCode);
   const canManageAssignments = canManageGiofAssignments(roleCode);
-  const shouldProcess = searchParams.get("mode") === "process";
+  // Estas marcas solo seleccionan la presentación; la API conserva toda autorización.
+  const isPersonalContext = searchParams.get("context") === "personal";
+  const shouldProcess = !isPersonalContext && searchParams.get("mode") === "process";
+  const showExtraManagement = !isPersonalContext && isGiofOperational
+    && (searchParams.get("context") === "operational" || shouldProcess);
   const leaseSession = useAutoAcquireGiofWorkLease({
     requestId: request?.id,
     work: request?.giof_work,
@@ -362,14 +366,14 @@ export function RequestDetailPage() {
 
   const openObservations = (request.observations ?? []).filter((observation) => !observation.is_resolved);
   const allObservations = request.observations ?? [];
-  const canReview = canReviewRequest(roleCode, request.status)
+  const canReview = !isPersonalContext && canReviewRequest(roleCode, request.status)
     && (!isGiofOperational || canEditAssignedGiofWork(request.giof_work, user?.id));
   const isRequestOwner = Boolean(user?.id && request.requester_id === user.id);
   const canCorrect = isRequestOwner && canCorrectObservedRequest(roleCode, request.status);
   const canEditDraft = isRequestOwner && canEditDraftRequest(roleCode, request.status);
   const advanceSettlementCta = getAdvanceSettlementCta(roleCode, request, user?.id);
   const renditionNextStepGuidance = getRenditionNextStepGuidance(roleCode, request, user?.id);
-  const canRetryRexan = canRetryGiofWork(roleCode) && canEditAssignedGiofWork(request.giof_work, user?.id);
+  const canRetryRexan = !isPersonalContext && canRetryGiofWork(roleCode) && canEditAssignedGiofWork(request.giof_work, user?.id);
   const driveFolderUrl = getSafeDocumentUrl(request.drive_folder_url);
   const ownPaymentProofItems = getPaymentProofDisplayItems(request.payment);
   const createdByDisplayName = getPaymentRequestCreatorDisplayName(request);
@@ -603,7 +607,7 @@ export function RequestDetailPage() {
         </div>
         <div className="flex items-center gap-2">
           <StatusBadge status={request.status} context={request} surface={REQUEST_STATUS_SURFACE.DETAIL} />
-          <GiofWorkStatus requestId={request.id} work={request.giof_work} currentUserId={user?.id} isManager={canManageAssignments} />
+          {!isPersonalContext && <GiofWorkStatus requestId={request.id} work={request.giof_work} currentUserId={user?.id} isManager={canManageAssignments} />}
           {driveFolderUrl && (
             <Button variant="outline" asChild>
               <a href={driveFolderUrl} target="_blank" rel="noopener noreferrer" data-testid="request-detail-drive-folder-link">
@@ -847,7 +851,8 @@ export function RequestDetailPage() {
       {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
 
       <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} receiptsResource={requestReceipts} />
-      <RequestExtraDocumentsModal
+      {showExtraManagement && request.status !== "DRAFT" && <RequestExtraDocumentsModal
+        key={`${request.id}:${user?.id}:${roleCode}:${searchParams.get("manageExtra")}`}
         initialOpen={searchParams.get("manageExtra") === "1"}
         request={request}
         documents={requestDocuments.documents}
@@ -859,7 +864,7 @@ export function RequestDetailPage() {
             requestDocuments.refetch({ background: true }),
           ]);
         }}
-      />
+      />}
 
       <Card>
         <CardHeader><CardTitle>Datos principales</CardTitle></CardHeader>
@@ -952,7 +957,7 @@ export function RequestDetailPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={observeOpen} onOpenChange={setObserveOpen}>
+      <Dialog open={!isPersonalContext && observeOpen} onOpenChange={setObserveOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{reviewCopy.observeTitle}</DialogTitle>
@@ -975,7 +980,7 @@ export function RequestDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={approveOpen} onOpenChange={setApproveOpen}>
+      <Dialog open={!isPersonalContext && approveOpen} onOpenChange={setApproveOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{reviewCopy.approveTitle}</DialogTitle>
@@ -1232,7 +1237,7 @@ export function RequestDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
+      <Dialog open={!isPersonalContext && rejectOpen} onOpenChange={setRejectOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{reviewCopy.rejectTitle}</DialogTitle>

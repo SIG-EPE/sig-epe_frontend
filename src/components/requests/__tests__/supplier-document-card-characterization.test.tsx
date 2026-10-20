@@ -526,7 +526,24 @@ describe("supplier document card approved grouping", () => {
     );
   });
 
-  it("quotation and contract in principal cards do not satisfy the authoritative fiscal requirement", () => {
+  it.each([REQUEST_DOCUMENT_CATEGORY.QUOTATION, REQUEST_DOCUMENT_CATEGORY.CONTRACT])("counts authoritative %s evidence without implying fiscal validation or approval", (category) => {
+    const primaryDocument = document("manual-primary", category);
+    const satisfied = evidence([{
+      id: primaryDocument.id,
+      stored_category: category,
+      effective_category: category,
+      activity_state: SUPPLIER_DOCUMENT_ACTIVITY_STATE.ACTIVE,
+      eligibility_state: SUPPLIER_DOCUMENT_ELIGIBILITY_STATE.ELIGIBLE,
+      eligible: true,
+      reason_code: null,
+    }]);
+    render(<RequestDocumentsCard request={request()} documents={[primaryDocument]} supplierEvidenceResource={evidenceResource(satisfied)} />);
+    expect(screen.getByRole("status", { name: "Estado del requisito de documento principal" })).toHaveTextContent("Requisito cumplido · 1 documento principal");
+    expect(within(screen.getByTestId(`supplier-category-${category}`)).getByText(/Cuenta para el requisito documental/)).toBeVisible();
+    expect(within(screen.getByTestId(`supplier-category-${category}`)).queryByText(/Lectura automática/)).not.toBeInTheDocument();
+  });
+
+  it("quotation and contract do not infer eligibility when the authoritative projection is pending", () => {
     const documents = [
       document("quote-only", REQUEST_DOCUMENT_CATEGORY.QUOTATION),
       document("contract-only", REQUEST_DOCUMENT_CATEGORY.CONTRACT),
@@ -560,7 +577,7 @@ describe("supplier document card approved grouping", () => {
       />,
     );
 
-    expect(screen.getByText("El requisito de comprobante se cumple con Factura, RH, Boleta o Recibo de caja. Cotización y contrato acompañan según el caso.")).toBeVisible();
+    expect(screen.getByText("El requisito documental se cumple con Factura, RH, Boleta, Recibo de caja, Cotización o Contrato/convenio. Adjuntar un documento no aprueba la solicitud.")).toBeVisible();
     expect(screen.getByText("Pendiente · 0 válidos")).toBeVisible();
 
     const satisfied = evidence([
@@ -591,7 +608,7 @@ describe("supplier document card approved grouping", () => {
       />,
     );
     expect(
-      screen.getByText("Requisito cumplido · 2 documentos válidos"),
+      screen.getByText("Requisito cumplido · 2 documentos principales"),
     ).toBeVisible();
   });
 

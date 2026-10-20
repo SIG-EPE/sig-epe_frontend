@@ -67,6 +67,8 @@ interface RequestListTableProps {
   isLoading: boolean;
   roleCode?: string | null;
   currentUserId?: string | null;
+  // Contexto de presentación; nunca sustituye los permisos del servidor.
+  operationalContext?: boolean;
   showResponsible?: boolean;
   showAssignment?: boolean;
   isGiofManager?: boolean;
@@ -200,6 +202,7 @@ export function RequestListTable({
   isLoading,
   roleCode,
   currentUserId,
+  operationalContext = false,
   showAssignment = false,
   isGiofManager = false,
   bulkAssignmentMode,
@@ -226,9 +229,11 @@ export function RequestListTable({
   }
 
   const effectiveBulkAssignmentMode =
-    bulkAssignmentMode === undefined && isGiofManager
-      ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
-      : (bulkAssignmentMode ?? undefined);
+    !operationalContext
+      ? undefined
+      : bulkAssignmentMode === undefined && isGiofManager
+        ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
+        : (bulkAssignmentMode ?? undefined);
   const assignableRequests = effectiveBulkAssignmentMode
     ? requests.filter(
         (request) =>
@@ -254,7 +259,7 @@ export function RequestListTable({
               <TableHead className="max-w-48">Registrado por</TableHead>
               <TableHead className="max-w-56">A nombre de</TableHead>
               <TableHead>Estado</TableHead>
-              {showAssignment && <TableHead>Asignación</TableHead>}
+               {operationalContext && showAssignment && <TableHead>Asignación</TableHead>}
               <TableHead>Línea POA</TableHead>
               <TableHead>Mes</TableHead>
               <TableHead className="text-right">Monto</TableHead>
@@ -297,7 +302,7 @@ export function RequestListTable({
                 currentUserId,
               );
               const actions =
-                isGiofOperationalRole(roleCode) && request.giof_work
+                operationalContext && isGiofOperationalRole(roleCode) && request.giof_work
                   ? [
                       {
                         kind: "detail" as const,
@@ -306,7 +311,12 @@ export function RequestListTable({
                         testId: "request-detail-link",
                       },
                     ]
-                  : defaultActions;
+                  : defaultActions.map((action) =>
+                      !operationalContext && action.label === "Gestionar"
+                        ? { ...action, label: "Ver detalle" }
+                        : action,
+                    );
+              const detailContext = operationalContext ? "operational" : "personal";
               const driveFolderUrl = getSafeDocumentUrl(
                 request.drive_folder_url,
               );
@@ -314,7 +324,7 @@ export function RequestListTable({
                 request.documents_count ?? request.documents?.length ?? 0;
               const hasDocuments = documentsCount > 0;
               const documentsHref =
-                `${ROUTES.REQUESTS}/${request.id}#documents` as Route;
+                `${ROUTES.REQUESTS}/${request.id}?context=${detailContext}#documents` as Route;
               const timelineDate = getRequestTimelineDate(request);
               const timelineLabel = getRequestTimelineLabel(request);
               const createdBy = getPaymentRequestCreatorDisplayName(request);
@@ -426,7 +436,7 @@ export function RequestListTable({
                       )}
                     </div>
                   </TableCell>
-                  {showAssignment && (
+                  {operationalContext && showAssignment && (
                     <TableCell>
                       <GiofWorkStatus
                         requestId={request.id}
@@ -524,7 +534,7 @@ export function RequestListTable({
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
-                      {showAssignment &&
+                      {operationalContext && showAssignment &&
                         request.giof_work &&
                         refetchPoolQueue && (
                           <GiofOwnershipActions
@@ -606,19 +616,21 @@ export function RequestListTable({
                               asChild
                             >
                               <Link
-                                href={action.href}
+                                href={action.kind === "detail"
+                                  ? `${action.href}${action.href.includes("?") ? "&" : "?"}context=${detailContext}` as Route
+                                  : action.href}
                                 data-testid={action.testId}
                               >
                                 {action.label}
                               </Link>
                             </DropdownMenuItem>
                           ))}
-                          {(roleCode === ROLE_CODE.GIOF_MANAGER ||
+                          {operationalContext && (roleCode === ROLE_CODE.GIOF_MANAGER ||
                             roleCode === ROLE_CODE.GIOF_GESTOR) &&
                             request.status !== REQUEST_STATUS.DRAFT && (
                               <DropdownMenuItem asChild>
                                 <Link
-                                  href={`${ROUTES.REQUESTS}/${request.id}?manageExtra=1#documents` as Route}
+                                  href={`${ROUTES.REQUESTS}/${request.id}?context=operational&manageExtra=1#documents` as Route}
                                 >
                                   Gestionar documentos extra
                                 </Link>

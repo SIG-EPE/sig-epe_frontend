@@ -3126,7 +3126,7 @@ export function getRequiredDocumentChecklist(
         category: REQUEST_DOCUMENT_CATEGORY.INVOICE,
         label: "Documento principal",
         description:
-          "Adjunta al menos una Factura, Recibo por honorarios, Boleta o Recibo de caja.",
+          "Adjunta al menos una Factura, Recibo por honorarios, Boleta, Recibo de caja, Cotización o Contrato/convenio.",
         required: true,
         satisfied: supplierEvidence?.primary_satisfied === true,
         acceptedFormatsLabel: "PDF, JPG, JPEG o PNG",

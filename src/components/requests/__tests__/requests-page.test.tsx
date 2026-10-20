@@ -298,6 +298,23 @@ describe("RequestsPage", () => {
     expect(pushMock).toHaveBeenCalledWith("/requests/new");
   });
 
+  it.each(["", "scope=mine", "scope=unknown"])("Mis solicitudes no filtra gestión por el rol GIOF: %s", async (query) => {
+    currentQuery = query;
+    const user = userEvent.setup();
+    render(<RequestsPage />);
+    await user.click(screen.getAllByRole("button", { name: "Más acciones de solicitud" })[0]);
+    expect(screen.queryAllByRole("menuitem", { name: /Gestionar|Procesar/ })).toHaveLength(0);
+    expect(screen.getByRole("menuitem", { name: "Ver detalle" })).toHaveAttribute("href", expect.stringContaining("context=personal"));
+  });
+
+  it.each(["review", "history"])("preserva contexto operativo explícito %s", async (scope) => {
+    currentQuery = `scope=${scope}`;
+    const user = userEvent.setup();
+    render(<RequestsPage />);
+    await user.click(screen.getAllByRole("button", { name: "Más acciones de solicitud" })[0]);
+    expect(screen.getByRole("menuitem", { name: "Gestionar documentos extra" })).toHaveAttribute("href", expect.stringContaining("context=operational&manageExtra=1"));
+  });
+
   it("restaura la Bandeja de Revisión para GIOF_MANAGER con controles de asignación pero sin acciones de gestor", () => {
     currentQuery = "scope=review";
     authUser = makeUser("GIOF_MANAGER");

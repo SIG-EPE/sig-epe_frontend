@@ -1361,6 +1361,7 @@ export function RequestsPage() {
               isLoading={isLoading}
               roleCode={roleCode}
               currentUserId={user?.id}
+              operationalContext={isReviewInbox || isHistory}
               showResponsible={isReviewInbox || isHistory}
               showAssignment={isReviewInbox}
               isGiofManager={isGiofManager && isReviewInbox}

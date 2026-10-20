@@ -148,7 +148,7 @@ describe("RenditionsTable", () => {
     expect(screen.queryByRole("columnheader", { name: "Días" })).not.toBeInTheDocument();
     expect(screen.getByRole("cell", { name: /Plazo: .*10 may\. 2026.*Vencida hace 5 días/i })).toBeInTheDocument();
     expect(screen.getByText("Vencida hace 5 días")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Ver REXAN" })).toHaveAttribute("href", "/requests/settlement-1");
+    expect(screen.getByRole("link", { name: "Ver REXAN" })).toHaveAttribute("href", "/requests/settlement-1?context=operational");
   });
 
   it("separa el estado derivado del lifecycle de rendición y conserva fallback legacy legible", () => {

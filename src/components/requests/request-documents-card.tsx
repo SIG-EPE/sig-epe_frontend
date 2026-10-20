@@ -676,7 +676,7 @@ function getSupplierDocumentStatusText(
       : "Inactivo";
   const eligibility =
     document.eligibility_state === SUPPLIER_DOCUMENT_ELIGIBILITY_STATE.ELIGIBLE
-      ? "Cuenta para el requisito."
+      ? "Cuenta para el requisito documental."
       : "No cuenta para el requisito.";
 
   const reasonByCode: Record<
@@ -699,7 +699,7 @@ function getSupplierDocumentStatusText(
   const reason = document.reason_code
     ? reasonByCode[document.reason_code]
     : document.eligible
-      ? "Documento válido."
+      ? "Documento principal."
       : "Estado pendiente de confirmación.";
 
   return `${activity} · ${eligibility} ${reason}`;
@@ -752,10 +752,6 @@ const SUPPLIER_PRIMARY_DOCUMENT_CARDS: readonly SupplierDocumentCategoryCard[] =
       label: "Recibo de caja",
       formats: "PDF, JPG, JPEG o PNG",
     },
-  ];
-
-const SUPPLIER_OTHER_MAIN_DOCUMENT_CARDS: readonly SupplierDocumentCategoryCard[] =
-  [
     {
       category: REQUEST_DOCUMENT_CATEGORY.QUOTATION,
       label: "Cotización",
@@ -2785,7 +2781,7 @@ export function RequestDocumentsCard({
                 Documento principal
               </h3>
               <p className="text-xs text-muted-foreground">
-                El requisito de comprobante se cumple con Factura, RH, Boleta o Recibo de caja. Cotización y contrato acompañan según el caso.
+                El requisito documental se cumple con Factura, RH, Boleta, Recibo de caja, Cotización o Contrato/convenio. Adjuntar un documento no aprueba la solicitud.
               </p>
             </div>
             <Badge
@@ -2806,7 +2802,7 @@ export function RequestDocumentsCard({
                 : supplierEvidenceUnavailable
                   ? `Último estado confirmado · ${validPrimaryCount} válidos · ${primarySatisfied ? "cumplido" : "pendiente"}`
                   : primarySatisfied
-                ? `Requisito cumplido · ${validPrimaryCount} documentos válidos`
+                ? `Requisito cumplido · ${validPrimaryCount} ${validPrimaryCount === 1 ? "documento principal" : "documentos principales"}`
                 : `Pendiente · ${validPrimaryCount} válidos`}
             </Badge>
           </div>
@@ -2815,7 +2811,6 @@ export function RequestDocumentsCard({
             className="grid grid-cols-1 gap-3 md:grid-cols-2"
           >
             {SUPPLIER_PRIMARY_DOCUMENT_CARDS.map(renderSupplierCategoryCard)}
-            {SUPPLIER_OTHER_MAIN_DOCUMENT_CARDS.map(renderSupplierCategoryCard)}
           </div>
         </section>
 

@@ -319,7 +319,7 @@ export function RenditionsTable({
                       href={
                         row.settlement_request_id && canOperate
                           ? `${action.href}?mode=process`
-                          : action.href
+                          : `${action.href}?context=operational`
                       }
                     >
                       {row.settlement_request_id && row.giof_work && !canOperate

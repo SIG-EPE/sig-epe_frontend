@@ -107,6 +107,47 @@ function makeAllocation(overrides: Partial<RequestAllocation> = {}): RequestAllo
 }
 
 describe("RequestListTable", () => {
+  it("no convierte giof_work personal en Procesar ni controles de asignación", async () => {
+    const user = userEvent.setup();
+    render(<RequestListTable requests={[makeRequest({ status: REQUEST_STATUS.SUBMITTED, giof_work: { pool: GIOF_WORK_POOL.REQUEST, assignmentVersion: "1", assigneeId: "user-1", canEdit: true, canAcquire: true, canAssign: true, readOnly: false } })]} isLoading={false} roleCode={ROLE_CODE.GIOF_GESTOR} currentUserId="user-1" showAssignment isGiofManager refetchPoolQueue={vi.fn()} />);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Liberar trabajo" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Más acciones de solicitud" }));
+    expect(screen.queryAllByRole("menuitem", { name: /Gestionar|Procesar/ })).toHaveLength(0);
+  });
+
+  it.each([ROLE_CODE.GIOF_MANAGER, ROLE_CODE.GIOF_GESTOR])("preserva edición propia personal para %s", async (roleCode) => {
+    const user = userEvent.setup();
+    render(<RequestListTable requests={[makeRequest()]} isLoading={false} roleCode={roleCode} currentUserId="user-1" />);
+    await user.click(screen.getByRole("button", { name: "Más acciones de solicitud" }));
+    expect(screen.getByRole("menuitem", { name: "Continuar edición" })).toHaveAttribute("href", "/requests/req-1/edit");
+    expect(screen.queryByRole("menuitem", { name: "Gestionar documentos extra" })).not.toBeInTheDocument();
+  });
+
+  it.each([ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.SOLICITANTE_EPE])("no concede EXTRA operativo a %s", async (roleCode) => {
+    const user = userEvent.setup();
+    render(<RequestListTable requests={[makeRequest({ status: REQUEST_STATUS.PAID })]} isLoading={false} roleCode={roleCode} operationalContext />);
+    await user.click(screen.getByRole("button", { name: "Más acciones de solicitud" }));
+    expect(screen.queryByRole("menuitem", { name: "Gestionar documentos extra" })).not.toBeInTheDocument();
+  });
+
+  it.each([REQUEST_TYPE.SUPPLIER_PAYMENT, REQUEST_TYPE.ADVANCE, REQUEST_TYPE.ADVANCE_SETTLEMENT])("preserva EXTRA operativo sin limitar el tipo %s", async (request_type) => {
+    const user = userEvent.setup();
+    render(<RequestListTable requests={[makeRequest({ request_type, status: REQUEST_STATUS.CLOSED })]} isLoading={false} roleCode={ROLE_CODE.GIOF_GESTOR} operationalContext />);
+    await user.click(screen.getByRole("button", { name: "Más acciones de solicitud" }));
+    expect(screen.getByRole("menuitem", { name: "Gestionar documentos extra" })).toHaveAttribute("href", "/requests/req-1?context=operational&manageExtra=1#documents");
+  });
+
+  it.each([ROLE_CODE.GIOF_MANAGER, ROLE_CODE.GIOF_GESTOR])(
+    "cierra la gestión por defecto en la lista personal para %s",
+    async (roleCode) => {
+      const user = userEvent.setup();
+      render(<RequestListTable requests={[makeRequest({ status: REQUEST_STATUS.SUBMITTED })]} isLoading={false} roleCode={roleCode} currentUserId="user-1" />);
+      await user.click(screen.getByRole("button", { name: "Más acciones de solicitud" }));
+      expect(screen.queryAllByRole("menuitem", { name: /Gestionar|Procesar/ })).toHaveLength(0);
+      expect(screen.getByRole("menuitem", { name: "Ver detalle" })).toHaveAttribute("href", "/requests/req-1?context=personal");
+    },
+  );
   it("permite al Gestor seleccionar REQUEST dirigidos y deja conflictos al backend", async () => {
     const user = userEvent.setup();
     const onToggleAssignment = vi.fn();
@@ -131,6 +172,7 @@ describe("RequestListTable", () => {
         isLoading={false}
         roleCode={ROLE_CODE.GIOF_GESTOR}
         bulkAssignmentMode={GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET}
+        operationalContext
         onToggleAssignment={onToggleAssignment}
         onToggleAllAssignments={vi.fn()}
       />,
@@ -196,7 +238,7 @@ describe("RequestListTable", () => {
       giof_work: { pool: "REQUEST", assigneeId: null, assigneeName: null, assignmentVersion: "0", lease: null, canAssign: false, canAcquire: false, canEdit: false, readOnly: true },
     });
 
-    render(<RequestListTable requests={[active, closed]} isLoading={false} roleCode={ROLE_CODE.GIOF_MANAGER} isGiofManager onToggleAssignment={() => undefined} onToggleAllAssignments={() => undefined} statusSurface={REQUEST_STATUS_SURFACE.REVIEW} />);
+    render(<RequestListTable requests={[active, closed]} isLoading={false} roleCode={ROLE_CODE.GIOF_MANAGER} operationalContext isGiofManager onToggleAssignment={() => undefined} onToggleAllAssignments={() => undefined} statusSurface={REQUEST_STATUS_SURFACE.REVIEW} />);
 
     expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-ACTIVE para asignar" })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "SOL-CLOSED: no asignable en su estado actual" })).toBeDisabled();
@@ -227,6 +269,7 @@ describe("RequestListTable", () => {
     render(
       <RequestListTable
         requests={[makeRequest({ status: REQUEST_STATUS.SUBMITTED, submitted_at: "2026-05-01T10:00:00.000Z" })]}
+        operationalContext
         isLoading={false}
         roleCode={ROLE_CODE.GIOF_GESTOR}
       />,
@@ -261,6 +304,7 @@ describe("RequestListTable", () => {
         isLoading={false}
         roleCode={ROLE_CODE.GIOF_GESTOR}
         currentUserId="giof-1"
+        operationalContext
         showAssignment
         refetchPoolQueue={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -274,7 +318,7 @@ describe("RequestListTable", () => {
     );
     expect(
       await screen.findByRole("menuitem", { name: "Procesar" }),
-    ).toHaveAttribute("href", "/requests/req-1?mode=process");
+    ).toHaveAttribute("href", "/requests/req-1?mode=process&context=operational");
   });
 
   it.each([ROLE_CODE.GIOF_MANAGER, ROLE_CODE.GIOF_GESTOR])(
@@ -287,6 +331,7 @@ describe("RequestListTable", () => {
           isLoading={false}
           roleCode={role}
           currentUserId="operator"
+          operationalContext
         />,
       );
       await user.click(
@@ -294,7 +339,7 @@ describe("RequestListTable", () => {
       );
       expect(
         screen.getByRole("menuitem", { name: "Gestionar documentos extra" }),
-      ).toHaveAttribute("href", "/requests/req-1?manageExtra=1#documents");
+      ).toHaveAttribute("href", "/requests/req-1?context=operational&manageExtra=1#documents");
     },
   );
 
@@ -320,6 +365,7 @@ describe("RequestListTable", () => {
         isLoading={false}
         roleCode={ROLE_CODE.GIOF_MANAGER}
         currentUserId="manager-1"
+        operationalContext
         showAssignment
         isGiofManager
         refetchPoolQueue={vi.fn().mockResolvedValue(undefined)}
@@ -408,7 +454,7 @@ describe("RequestListTable", () => {
 
     const documentsLink = screen.getByRole("link", { name: "Ver documentos" });
 
-    expect(documentsLink).toHaveAttribute("href", "/requests/req-1#documents");
+    expect(documentsLink).toHaveAttribute("href", "/requests/req-1?context=personal#documents");
     expect(screen.queryByRole("button", { name: "Sin documentos" })).not.toBeInTheDocument();
   });
 
@@ -424,7 +470,7 @@ describe("RequestListTable", () => {
       />,
     );
 
-    expect(screen.getByRole("link", { name: "Ver documentos" })).toHaveAttribute("href", "/requests/req-1#documents");
+    expect(screen.getByRole("link", { name: "Ver documentos" })).toHaveAttribute("href", "/requests/req-1?context=personal#documents");
     expect(screen.getByRole("link", { name: "Abrir carpeta Drive" })).toHaveAttribute("href", "https://drive.google.com/drive/folders/abc");
   });
 

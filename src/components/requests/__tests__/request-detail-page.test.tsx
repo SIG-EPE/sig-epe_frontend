@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/lib/api-client";
 import { formatRequestCurrency } from "@/lib/requests";
@@ -13,13 +13,16 @@ const mocks = vi.hoisted(() => ({
   refetch: vi.fn(),
   useRequest: vi.fn(),
   role: "SOLICITANTE_EPE",
+  query: "",
+  extraModal: vi.fn(),
+  leaseOptions: vi.fn(),
   documentsCard: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "request-secret" }),
   useRouter: () => ({ push: mocks.push }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.query),
 }));
 
 vi.mock("@/stores/auth-store", () => ({
@@ -42,7 +45,7 @@ vi.mock("@/hooks/use-requests", () => ({
 }));
 
 vi.mock("@/hooks/use-giof-work", () => ({
-  useAutoAcquireGiofWorkLease: () => ({ release: vi.fn(), captureCommittedActionCompletion: () => vi.fn() }),
+  useAutoAcquireGiofWorkLease: (options: unknown) => { mocks.leaseOptions(options); return { release: vi.fn(), captureCommittedActionCompletion: () => vi.fn() }; },
 }));
 
 vi.mock("@/hooks/use-drive-projection-polling", () => ({
@@ -53,7 +56,7 @@ vi.mock("@/components/requests/request-documents-card", () => ({
   RequestDocumentsCard: (props: unknown) => { mocks.documentsCard(props); return null; },
 }));
 vi.mock("@/components/requests/request-extra-documents-modal", () => ({
-  RequestExtraDocumentsModal: () => null,
+  RequestExtraDocumentsModal: (props: unknown) => { mocks.extraModal(props); return <span>Gestión extra operativa</span>; },
 }));
 vi.mock("@/components/requests/structured-rendition-report-card", () => ({
   StructuredRenditionReportCard: () => null,
@@ -103,6 +106,67 @@ function loadRequest(request: RequestDetail): void {
     refetch: mocks.refetch, patchRequest: vi.fn(),
   });
 }
+
+describe("RequestDetailPage contexto personal", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.query = ""; mocks.role = "GIOF_GESTOR"; });
+  afterEach(() => { mocks.query = ""; mocks.role = "SOLICITANTE_EPE"; });
+
+  it.each(["", "manageExtra=1", "context=personal&manageExtra=1&mode=process"])("no monta gestión EXTRA en lectura personal/directa: %s", (query) => {
+    mocks.query = query;
+    loadRequest(makeRequest());
+    render(<RequestDetailPage />);
+    expect(mocks.extraModal).not.toHaveBeenCalled();
+    expect(screen.queryByText("Gestión extra operativa")).not.toBeInTheDocument();
+  });
+
+  it.each(["GIOF_MANAGER", "GIOF_GESTOR"])("preserva EXTRA operativo para %s sin exigir Procesar", (role) => {
+    mocks.role = role;
+    mocks.query = "context=operational&manageExtra=1";
+    loadRequest(makeRequest());
+    render(<RequestDetailPage />);
+    expect(mocks.extraModal).toHaveBeenCalledWith(expect.objectContaining({ initialOpen: true, request: expect.objectContaining({ id: "request-secret" }) }));
+  });
+
+  it.each(["SOLICITANTE_EPE", "ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("el marcador operativo no concede gestión a %s", (role) => {
+    mocks.role = role;
+    mocks.query = "context=operational&manageExtra=1";
+    loadRequest(makeRequest());
+    render(<RequestDetailPage />);
+    expect(mocks.extraModal).not.toHaveBeenCalled();
+  });
+
+  it("cambia de operativo a personal y vuelve con la identidad actual", () => {
+    mocks.query = "context=operational&manageExtra=1";
+    loadRequest(makeRequest());
+    const { rerender } = render(<RequestDetailPage />);
+    expect(screen.getByText("Gestión extra operativa")).toBeInTheDocument();
+    mocks.query = "context=personal&manageExtra=1";
+    rerender(<RequestDetailPage />);
+    expect(screen.queryByText("Gestión extra operativa")).not.toBeInTheDocument();
+    mocks.query = "context=operational&manageExtra=1";
+    loadRequest(makeRequest({ id: "request-next" }));
+    rerender(<RequestDetailPage />);
+    expect(mocks.extraModal).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ id: "request-next" }) }));
+  });
+
+  it("conserva Continuar edición del borrador propio GIOF en contexto personal", () => {
+    mocks.query = "context=personal";
+    loadRequest(makeRequest({ status: "DRAFT" }));
+    render(<RequestDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Continuar edición" }));
+    expect(mocks.push).toHaveBeenCalledWith("/requests/request-secret/edit");
+    expect(mocks.extraModal).not.toHaveBeenCalled();
+  });
+
+  it("el contexto personal no adquiere lease ni expone revisión aunque el trabajo sea editable", () => {
+    mocks.query = "context=personal&mode=process&manageExtra=1";
+    loadRequest(makeRequest({ status: "SUBMITTED", giof_work: { pool: "REQUEST", assignmentVersion: "1", assigneeId: "user-1", canAcquire: true, canEdit: true, readOnly: false } }));
+    render(<RequestDetailPage />);
+    expect(mocks.leaseOptions).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    expect(screen.queryByText("Acciones de revisión")).not.toBeInTheDocument();
+    expect(mocks.extraModal).not.toHaveBeenCalled();
+  });
+});
 
 describe("RequestDetailPage actual valuation integration", () => {
   beforeEach(() => vi.clearAllMocks());
