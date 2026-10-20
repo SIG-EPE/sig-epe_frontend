@@ -157,37 +157,189 @@ describe("useCachedResource", () => {
     expect(queryFn.mock.calls.filter(([, key]) => key === "A")).toHaveLength(1);
   });
 
-  it("mantiene datos previos durante refetch e ignora respuesta obsoleta", async () => {
+  it("mantiene datos previos y coalesce refetch concurrente hasta la lectura real", async () => {
     const queryFn = vi.fn().mockResolvedValueOnce({ value: "inicial" });
     const { result } = renderHook(() => useCachedResource<{ value: string }>({ key: ["users", "list"], ttlMs: QUERY_CACHE_TTL_MS.MUTABLE_LIST, queryFn }));
 
     await waitFor(() => expect(result.current.data?.value).toBe("inicial"));
 
     const slow = deferred<{ value: string }>();
-    const fast = deferred<{ value: string }>();
-    queryFn.mockReturnValueOnce(slow.promise).mockReturnValueOnce(fast.promise);
+    queryFn.mockReturnValueOnce(slow.promise);
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    const settled = vi.fn();
 
     act(() => {
-      void result.current.refetch({ force: true });
+      first = result.current.refetch({ force: true });
+      void first.then(settled);
     });
     await waitFor(() => expect(result.current.isRefreshing).toBe(true));
     expect(result.current.data?.value).toBe("inicial");
 
     act(() => {
-      void result.current.refetch({ force: true });
+      second = result.current.refetch({ force: true });
     });
 
+    expect(settled).not.toHaveBeenCalled();
+    expect(queryFn).toHaveBeenCalledTimes(2);
     await act(async () => {
-      fast.resolve({ value: "vigente" });
-      await fast.promise;
-    });
-    await act(async () => {
-      slow.resolve({ value: "obsoleta" });
-      await slow.promise;
+      slow.resolve({ value: "vigente" });
+      await Promise.all([first, second]);
     });
 
     await waitFor(() => expect(result.current.data?.value).toBe("vigente"));
     expect(result.current.isRefreshing).toBe(false);
+  });
+
+  it("rechaza refetch fallido y conserva datos y error del recurso", async () => {
+    const failure = new Error("readback failed");
+    const queryFn = vi.fn().mockResolvedValueOnce("confirmed").mockRejectedValueOnce(failure);
+    const { result } = renderHook(() => useCachedResource({ key: ["failure"], ttlMs: 60_000, queryFn }));
+    await waitFor(() => expect(result.current.data).toBe("confirmed"));
+    await act(async () => {
+      await expect(result.current.refetch({ force: true })).rejects.toBe(failure);
+    });
+    expect(result.current.data).toBe("confirmed");
+    expect(result.current.error).toBe(failure);
+    expect(result.current.isRefreshing).toBe(false);
+  });
+
+  it.each(["unmount", "logout", "role", "key"])("%s liquida el refetch y descarta un loader que ignora abort", async (mode) => {
+    const old = deferred<string>();
+    const queryFn = vi.fn().mockResolvedValueOnce("confirmed").mockReturnValueOnce(old.promise).mockResolvedValue("new");
+    const hook = renderHook(({ id }) => useCachedResource({ key: [id], ttlMs: 60_000, queryFn }), { initialProps: { id: "old" } });
+    await waitFor(() => expect(hook.result.current.data).toBe("confirmed"));
+    let outcome!: Promise<unknown>;
+    act(() => { outcome = hook.result.current.refetch({ force: true }).catch((error: unknown) => error); });
+    act(() => {
+      if (mode === "unmount") hook.unmount();
+      if (mode === "logout") {
+        setQueryCacheAuthNamespace("anonymous");
+        authState.value.accessToken = null;
+        hook.rerender({ id: "old" });
+      }
+      if (mode === "role") {
+        setQueryCacheAuthNamespace("other:ROLE");
+        hook.rerender({ id: "old" });
+      }
+      if (mode === "key") hook.rerender({ id: "new" });
+    });
+    await act(async () => { await expect(outcome).resolves.toMatchObject({ name: "AbortError" }); });
+    await act(async () => { old.resolve("private stale"); await old.promise; });
+    if (mode !== "unmount") expect(hook.result.current.data).not.toBe("private stale");
+    if (mode === "logout") expect(hook.result.current.data).toBeNull();
+  });
+
+  it("force es por invocación: filtro y token posteriores usan caché normal", async () => {
+    const queryFn = vi.fn().mockResolvedValue("value");
+    const hook = renderHook(({ id }) => useCachedResource({ key: [id], ttlMs: 60_000, queryFn }), { initialProps: { id: "A" } });
+    await waitFor(() => expect(hook.result.current.data).toBe("value"));
+    await act(async () => { await hook.result.current.refetch({ force: true }); });
+    hook.rerender({ id: "B" });
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(3));
+    hook.rerender({ id: "A" });
+    authState.value.accessToken = "renewed";
+    hook.rerender({ id: "A" });
+    await act(async () => { await Promise.resolve(); });
+    expect(queryFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("no-store espera, rechaza y cancela sin depender del loader", async () => {
+    const pending = deferred<string>();
+    const failure = new Error("direct failed");
+    const queryFn = vi.fn().mockResolvedValueOnce("initial").mockRejectedValueOnce(failure).mockReturnValue(pending.promise);
+    const hook = renderHook(() => useCachedResource({ key: ["direct"], ttlMs: 60_000, cacheMode: CACHED_RESOURCE_CACHE_MODE.NO_STORE, queryFn }));
+    await waitFor(() => expect(hook.result.current.data).toBe("initial"));
+    await act(async () => { await expect(hook.result.current.refetch()).rejects.toBe(failure); });
+    let outcome!: Promise<unknown>;
+    await act(async () => { outcome = hook.result.current.refetch().catch((error: unknown) => error); });
+    expect(hook.result.current.isRefreshing).toBe(true);
+    hook.unmount();
+    await expect(outcome).resolves.toMatchObject({ name: "AbortError" });
+    pending.resolve("abandoned");
+  });
+
+  it.each([CACHED_RESOURCE_CACHE_MODE.NO_STORE, CACHED_RESOURCE_CACHE_MODE.CACHE_FIRST])("%s conserva la lectura al renovar token y usa la closure vigente en el próximo refetch", async (cacheMode) => {
+    const slow = deferred<string>();
+    const read = vi.fn((_token: string | null, _signal: AbortSignal) => slow.promise);
+    const hook = renderHook(() => {
+      const token = authState.value.accessToken;
+      return useCachedResource({
+        key: ["rotation"], ttlMs: 60_000, cacheMode,
+        queryFn: (signal) => read(token, signal),
+      });
+    });
+    const originalSignal = read.mock.calls[0][1];
+    authState.value.accessToken = "renewed";
+    hook.rerender();
+    await act(async () => { await Promise.resolve(); });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(originalSignal.aborted).toBe(false);
+    await act(async () => { slow.resolve("confirmed"); await slow.promise; });
+    expect(hook.result.current.data).toBe("confirmed");
+    await act(async () => { await hook.result.current.refetch({ force: true }); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1][0]).toBe("renewed");
+    await act(async () => { await hook.result.current.refetch(); });
+    expect(read).toHaveBeenCalledTimes(cacheMode === CACHED_RESOURCE_CACHE_MODE.NO_STORE ? 3 : 2);
+  });
+
+  it("una nueva closure no recarga; filtros y metadatos sí cancelan la lectura anterior", async () => {
+    const slow = deferred<string>();
+    const read = vi.fn((_id: string, _signal: AbortSignal) => slow.promise);
+    const hook = renderHook(({ id, tag }) => useCachedResource({
+      key: ["filters", { id }], tags: [tag], ttlMs: 60_000,
+      cacheMode: CACHED_RESOURCE_CACHE_MODE.NO_STORE,
+      queryFn: (signal) => read(id, signal),
+    }), { initialProps: { id: "A", tag: "original" } });
+    hook.rerender({ id: "A", tag: "original" });
+    expect(read).toHaveBeenCalledTimes(1);
+    const firstSignal = read.mock.calls[0][1];
+    hook.rerender({ id: "B", tag: "original" });
+    expect(firstSignal.aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1][0]).toBe("B");
+    const secondSignal = read.mock.calls[1][1];
+    hook.rerender({ id: "B", tag: "updated" });
+    expect(secondSignal.aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => { slow.resolve("current"); await slow.promise; });
+    expect(hook.result.current.data).toBe("current");
+  });
+
+  it("no-store mantiene el replay real de StrictMode sin diferir el fetch", async () => {
+    const slow = deferred<string>();
+    const read = vi.fn((_signal: AbortSignal) => slow.promise);
+    const hook = renderHook(() => useCachedResource({
+      key: ["strict-direct"], ttlMs: 60_000, cacheMode: CACHED_RESOURCE_CACHE_MODE.NO_STORE, queryFn: read,
+    }), { reactStrictMode: true });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[0][0].aborted).toBe(true);
+    expect(read.mock.calls[1][0].aborted).toBe(false);
+    await act(async () => { slow.resolve("current"); await slow.promise; });
+    expect(hook.result.current.data).toBe("current");
+  });
+
+  it("dos consumidores force coalescen una sola lectura y sus promesas esperan", async () => {
+    const pending = deferred<string>();
+    let signal!: AbortSignal;
+    const queryFn = vi.fn().mockResolvedValueOnce("initial").mockImplementation((nextSignal: AbortSignal) => { signal = nextSignal; return pending.promise; });
+    const first = renderHook(() => useCachedResource({ key: ["shared-force"], ttlMs: 60_000, queryFn }));
+    await waitFor(() => expect(first.result.current.data).toBe("initial"));
+    const second = renderHook(() => useCachedResource({ key: ["shared-force"], ttlMs: 60_000, queryFn }));
+    await waitFor(() => expect(second.result.current.data).toBe("initial"));
+    let abandoned!: Promise<unknown>;
+    let current!: Promise<void>;
+    act(() => {
+      abandoned = first.result.current.refetch({ force: true }).catch((error: unknown) => error);
+      current = second.result.current.refetch({ force: true });
+    });
+    first.unmount();
+    await act(async () => { await expect(abandoned).resolves.toMatchObject({ name: "AbortError" }); });
+    expect(signal.aborted).toBe(false);
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    await act(async () => { pending.resolve("updated"); await current; });
+    expect(second.result.current.data).toBe("updated");
   });
 
   it("limpia el error visible al reintentar una bandeja fallida", async () => {

@@ -141,6 +141,8 @@ describe("RequestExtraDocumentsModal", () => {
     fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "EVIDENCE" } });
     fireEvent.change(screen.getByLabelText("Archivos extra"), { target: { files: [new File(["pdf"], "one.pdf", { type: "application/pdf" }), new File(["pdf"], "two.pdf", { type: "application/pdf" })] } });
     view.rerender(<RequestExtraDocumentsModal request={value} documents={documents} refreshing onRefresh={mocks.refresh} />);
+    expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveTextContent("Actualizando documentos extra");
+    expect(screen.getByLabelText("Categoría extra")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Subir documentos extra" })).toBeDisabled();
     expect(mocks.upload).not.toHaveBeenCalled();
     const refreshed = { ...value, extra_document_context: { ...value.extra_document_context! }, giof_work: { requestId: "request", pool: "PAYMENT", assignmentVersion: "99", assignmentState: "OTHER", leaseState: "ACTIVE_OTHER", canAcquire: false, canEdit: false, readOnly: true } } satisfies PaymentRequest;

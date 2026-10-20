@@ -72,7 +72,7 @@ export function SettlementUploadFileRow({ item, disabled = false, onRetry, onRem
         <p className="text-sm text-muted-foreground">Enviando, guardando y procesando. El servidor puede terminar aunque salgas de esta página.</p>
       ) : null}
       {item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.PROCESSING ? (
-        <p className="text-sm text-muted-foreground">El comprobante está siendo procesado. No mostramos porcentajes de Drive u OCR porque el servidor no los informa.</p>
+        <p className="text-sm text-muted-foreground">El comprobante está siendo procesado. Espera a que termine para revisar sus datos.</p>
       ) : null}
       {item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.NEEDS_REVIEW ? (
         <p className="text-sm text-muted-foreground">Revisa y confirma los datos del comprobante desde la tarea de su línea POA.</p>

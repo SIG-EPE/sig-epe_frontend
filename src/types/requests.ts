@@ -19,6 +19,16 @@ export const REQUEST_TYPE = {
 
 export type RequestType = (typeof REQUEST_TYPE)[keyof typeof REQUEST_TYPE];
 
+export const REVIEW_ACTION_RESPONSE = { FULL: "full", RECEIPT: "receipt" } as const;
+export type ReviewActionResponse = (typeof REVIEW_ACTION_RESPONSE)[keyof typeof REVIEW_ACTION_RESPONSE];
+export interface ReviewActionReceipt {
+  id: string;
+  status: RequestStatus;
+  response: typeof REVIEW_ACTION_RESPONSE.RECEIPT;
+}
+export type ReviewActionResult<T extends ReviewActionResponse> =
+  T extends typeof REVIEW_ACTION_RESPONSE.RECEIPT ? ReviewActionReceipt : PaymentRequest;
+
 export interface RequestAnnualUitLookup {
   year: number;
   annual_uit: string | null;
@@ -1025,6 +1035,169 @@ export interface PaymentRequest {
   advanceSettlements?: RelatedRequestSummary[];
   giof_work?: GiofWorkMetadata;
   extra_document_context?: GiofExtraDocumentContext;
+}
+
+/** Contrato EDITOR independiente: no implica documentos, pagos ni historial cargados. */
+export interface RequestEditor {
+  readonly view: "editor";
+  id: string;
+  request_code: string | null;
+  sequential_number: string | null;
+  request_type: RequestType;
+  status: RequestStatus;
+  fiscal_year: number;
+  requested_amount: string;
+  currency: RequestCurrency | null;
+  budget_month: number | null;
+  budget_planning_line_id: string | null;
+  organizational_unit_id: string | null;
+  concept: string;
+  scheduled_rendition_at: string | null;
+  related_request_id: string | null;
+  supplier_ruc: string | null;
+  supplier_name: string | null;
+  supplier_document_type: BeneficiaryDocumentType | null;
+  supplier_document_number: string | null;
+  declares_rus: boolean | null;
+  declares_casa_de_retiro: boolean | null;
+  uit_year_applied: number | null;
+  uit_amount_applied: string | null;
+  document_type: string | null;
+  has_associated_contract: boolean;
+  beneficiary_name: string | null;
+  beneficiary_document_type: BeneficiaryDocumentType | null;
+  beneficiary_document_number: string | null;
+  bank_code: BankCode | null;
+  bank_name: string | null;
+  account_type: AccountType | null;
+  bank_account: string | null;
+  bank_cci: string | null;
+  notes: string | null;
+  requester_id: string;
+  requester: RequestEditorRequester | null;
+  created_at: string;
+  updated_at: string;
+  fx_policy_version: FxPolicyVersion | null;
+  allocations: RequestEditorAllocation[];
+  planning_line: RequestEditorPlanningLine | null;
+  relatedRequest: RequestEditorRelatedRequest | null;
+  observations: RequestEditorObservation[];
+  giof_work?: GiofWorkMetadata;
+  extra_document_context?: GiofExtraDocumentContext;
+}
+
+export interface RequestEditorPlanningLine extends Pick<RequestPlanningLineLookupItem,
+  "id" | "resource_description" | "status" | "fiscal_year" | "org_unit" | "category" | "program" | "action" | "funding_sources"> {
+  currency: RequestCurrency | null;
+  line_code: string;
+  planning_type: string;
+  type_resource?: string | null;
+  unit_price: number | null;
+  quantity: number | null;
+  total_cost: number;
+  territory: RequestTerritorySummary | null;
+}
+
+export interface RequestEditorRequester {
+  id: string;
+  first_name: string | null;
+  last_name: string | null;
+}
+
+export interface RequestEditorAllocation {
+  id: string | null;
+  payment_request_id: string;
+  budget_planning_line_id: string;
+  amount: string;
+  currency: RequestCurrency | null;
+  budget_month: number | null;
+  fiscal_year: number;
+  org_unit_id: string | null;
+  sort_order: number;
+  planning_line: RequestEditorPlanningLine | null;
+}
+
+export interface RequestEditorRelatedRequest extends Omit<RelatedRequestSummary, "requested_amount" | "currency"> {
+  requested_amount: string;
+  currency: RequestCurrency | null;
+}
+
+export interface RequestEditorObservation {
+  id: string;
+  payment_request_id: string;
+  observer_id: string;
+  field_reference: string | null;
+  comment: string;
+  is_resolved: boolean;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type RequestFormRequest = PaymentRequest | RequestEditor;
+
+/** Contrato DETAIL: colecciones documentales y recibos se leen por sus recursos propios. */
+export interface RequestDetail extends Omit<RequestEditor, "view" | "allocations" | "observations">,
+  Pick<PaymentRequest, "submitted_at" | "observed_at" | "approved_at" | "rejected_at" | "paid_at" | "disbursed_at" |
+    "amount_disbursed" | "rexan_outcome" | "rexan_spent_amount" | "rexan_balance_amount" | "rexan_balance_locked_at" |
+    "rexan_return_proof_document_id" | "rexan_classified_by_id" | "requester_name" | "created_by_display_name" |
+    "registered_party_name" | "registered_party_document_type" | "registered_party_document_number" |
+    "drive_folder_url" | "drive_folder_name" | "drive_sync_status" | "original" | "valuation" |
+    "monthly_fx_applied_close_month" | "monthly_fx_applied_close_rate" | "rexan_activation" | "advanceSettlements" | "allocation_count"> {
+  readonly view: "detail";
+  allocations: RequestDetailAllocation[];
+  observations: RequestObservation[];
+  statusHistory: RequestStatusHistoryItem[];
+  payment: RequestDetailPayment | null;
+  request_assignee_id: string | null;
+  request_assigned_at: string | null;
+  request_assignment_version: string;
+  payment_assignee_id: string | null;
+  payment_assigned_at: string | null;
+  payment_assignment_version: string;
+  rexan_assignee_id: string | null;
+  rexan_assigned_at: string | null;
+  rexan_assignment_version: string;
+  requestAssignee: RequestEditorRequester | null;
+  paymentAssignee: RequestEditorRequester | null;
+  rexanAssignee: RequestEditorRequester | null;
+  rexanClassifiedBy: RequestEditorRequester | null;
+}
+
+export interface RequestDetailAllocation extends Pick<RequestAllocation,
+  "id" | "payment_request_id" | "budget_planning_line_id" | "amount" | "currency" | "budget_month" |
+  "fiscal_year" | "org_unit_id" | "sort_order" | "planning_line" | "org_unit" | "payment_execution"> {
+  original?: OriginalPaymentMoney | null;
+  valuation?: FxValuation | null;
+}
+
+export type RequestDetailProofDocument = Pick<RequestDocument,
+  "id" | "payment_request_id" | "original_filename" | "safe_filename" | "drive_web_url">;
+
+export interface RequestDetailPayment extends Pick<RequestPayment,
+  "id" | "payment_request_id" | "status" | "paid_at" | "amount_paid" | "operation_reference" |
+  "proof_document_id" | "proof_pending" | "details_pending" | "fx_pending" | "missing_fields" | "completeness" |
+  "original" | "valuation" | "monthly_fx_reference" | "drive_projection_status" | "drive_projection_attempt_count" |
+  "drive_projection_max_attempts" | "drive_projection_next_attempt_at" | "drive_projection_completed_at" |
+  "drive_projection_error_code" | "drive_projection_error_message" | "drive_projection_phase" |
+  "drive_projection_reconciliation_required" | "drive_projection_frozen"> {
+  amount_pen: string | null;
+  final_fx_rate: string | null;
+  final_fx_confirmed_at: string | null;
+  final_fx_confirmed_by_id: string | null;
+  proofDocument: RequestDetailProofDocument | null;
+}
+
+export type RequestReadRequest = RequestFormRequest | RequestDetail;
+
+/** Solo campos consumidos por documentos/informe; aliases opcionales pertenecen a FULL. */
+export interface RequestFormAllocation extends Pick<RequestAllocation,
+  "id" | "payment_request_id" | "budget_planning_line_id" | "budget_month" | "fiscal_year" | "org_unit_id" | "sort_order" | "documents" | "document_checklist" | "funding_sources" | "financiers"> {
+  amount: string | number;
+  currency: string | null;
+  planning_line: RequestAllocationPlanningLine | RequestEditorPlanningLine | null;
+  budgetPlanningLine?: RequestAllocationPlanningLine | null;
+  org_unit?: RequestOrgUnitSummary | null;
 }
 
 export interface GiofExtraDocumentContext {

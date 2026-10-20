@@ -215,7 +215,13 @@ export function useRequestDocumentUploadQueue({
         if (index < itemIds.length - 1) await wait(nextDelayMs);
       }
 
-      await refreshAuthoritativeResources();
+      let refreshFailed = false;
+      try {
+        await refreshAuthoritativeResources();
+      } catch {
+        refreshFailed = true;
+        toast.error("La carga terminó, pero no se pudo actualizar la información. Los documentos guardados no se volverán a enviar; actualiza para reconciliar el estado.");
+      }
       if (!pauseRequestedRef.current) commit({ type: "settled" });
 
       if (failedCount > 0) {
@@ -226,7 +232,7 @@ export function useRequestDocumentUploadQueue({
         toast.error(
           `${warningCount} documento${warningCount === 1 ? " quedó" : "s quedaron"} guardado${warningCount === 1 ? "" : "s"} con una incidencia de almacenamiento.`,
         );
-      } else if (savedCount > 0) {
+      } else if (savedCount > 0 && !refreshFailed) {
         toast.success(
           `${savedCount} documento${savedCount === 1 ? " adjuntado" : "s adjuntados"} correctamente.`,
         );

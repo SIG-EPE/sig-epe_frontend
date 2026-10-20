@@ -5,6 +5,7 @@ import {
 } from "@/types/giof-work";
 import {
   fireEvent,
+  act,
   render,
   screen,
   waitFor,
@@ -25,6 +26,8 @@ import {
   savePaymentQueueExport,
 } from "@/lib/payment-queue-export";
 import { ApiRequestError } from "@/lib/api-client";
+import { makeDetail, makeDetailPayment } from "@/components/requests/__tests__/fixtures/detail-fixtures";
+import type { RequestDetail } from "@/types/requests";
 import {
   getPaymentRegisteredToast,
   PaymentQueuePage,
@@ -117,6 +120,11 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api-client")>()),
   api: { get: mocks.apiGet },
 }));
+
+vi.mock("@/lib/bulk-mark-paid-run-storage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/bulk-mark-paid-run-storage")>();
+  return { ...actual, saveBulkMarkPaidRun: vi.fn(actual.saveBulkMarkPaidRun) };
+});
 
 vi.mock("sonner", () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
@@ -1689,7 +1697,9 @@ describe("payment pending queue action", () => {
       },
     });
     mocks.apiGet.mockImplementation(async (path: string) =>
-      path.endsWith(paid.id) ? paid : pending,
+      path === `/requests/${paid.id}?view=detail`
+        ? makeDetail({ id: paid.id, status: "PAID", requested_amount: "100.00", payment: makeDetailPayment({ missing_fields: ["proof"] }) })
+        : makeDetail({ id: pending.id, status: "APPROVED", requested_amount: "100.00" }),
     );
     mocks.acquireLease.mockResolvedValue({
       requestId: pending.id,
@@ -1731,6 +1741,8 @@ describe("payment pending queue action", () => {
 
     await waitFor(() => expect(mocks.bulkMarkPaid).toHaveBeenCalledOnce());
     expect(mocks.apiGet).toHaveBeenCalledTimes(2);
+    expect(mocks.apiGet).toHaveBeenCalledWith(`/requests/${paid.id}?view=detail`, { signal: expect.any(AbortSignal) });
+    expect(mocks.apiGet).toHaveBeenCalledWith(`/requests/${pending.id}?view=detail`, { signal: expect.any(AbortSignal) });
     expect(refetch.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.bulkMarkPaid.mock.invocationCallOrder[0],
     );
@@ -1751,6 +1763,96 @@ describe("payment pending queue action", () => {
           item.request_id === paid.id,
       ),
     ).toBeUndefined();
+  });
+
+  it.each(['complete', 'unmount', 'role', 'session'] as const)('bounds wired50 recovery GETs to5 and preserves no-POST recovery on %s', async (mode) => {
+    mocks.usePaymentQueue.mockReturnValue({
+      requests: [], total: 0, page: 1, limit: 50, isLoading: false, isRefreshing: false, error: null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      summary: { count: 0, payable_amount_by_currency: {}, status_counts: {} },
+    });
+    const scope = { userId: 'user-1', sessionId: 'user-1:GIOF_GESTOR', pageIdentity: 'work_scope=all' };
+    const rows = Array.from({ length: 50 }, (_, index) => makeDetail({ id: `recover-${index}`, status: "PAID", requested_amount: "100.00", payment: makeDetailPayment() }));
+    let id = 0;
+    saveBulkMarkPaidRun(scope, createBulkMarkPaidRun({
+      scope, pageRequestIds: rows.map(row => row.id),
+      selected: rows.map(row => ({ requestId: row.id, originalAmount: '100.00', originalCurrency: REQUEST_CURRENCY.PEN })),
+      paidAt: '2026-09-10T15:30:00Z', createId: () => `bounded-${++id}`,
+    }));
+    const finishes: Array<() => void> = [];
+    let active = 0;
+    let peak = 0;
+    mocks.apiGet.mockImplementation((path: string) => {
+      peak = Math.max(peak, ++active);
+      return new Promise<RequestDetail>(resolve => {
+        finishes.push(() => { active--; resolve(rows.find(row => path === `/requests/${row.id}?view=detail`)!); });
+      });
+    });
+    const user = userEvent.setup();
+    const { unmount, rerender } = render(<PaymentQueuePage />);
+    await user.click(await screen.findByRole('button', { name: 'Reconciliar y reanudar' }));
+    expect(mocks.apiGet).toHaveBeenCalledTimes(5);
+    if (mode !== 'complete') {
+      if (mode === 'unmount') unmount();
+      else {
+        if (mode === 'role') roleCode = 'ADMIN_SISTEMA';
+        else authSessionExpiresAt = '2099-01-01T00:00:00Z';
+        rerender(<PaymentQueuePage />);
+      }
+      await act(async () => finishes.splice(0).reverse().forEach(finish => finish()));
+      expect(mocks.apiGet).toHaveBeenCalledTimes(5);
+    } else {
+      for (let batch = 0; batch < 10; batch++) {
+        await act(async () => finishes.splice(0).reverse().forEach(finish => finish()));
+      }
+      expect(mocks.apiGet).toHaveBeenCalledTimes(50);
+    }
+    expect(peak).toBe(5);
+    expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
+    expect(mocks.acquireLease).not.toHaveBeenCalled();
+  });
+
+  it.each(['foreign', 'full'] as const)("recupera importes DETAIL exactos PEN/USD/REXAN y rechaza respuesta %s", async (invalidResponse) => {
+    const scope = { userId: 'user-1', sessionId: 'user-1:GIOF_GESTOR', pageIdentity: 'work_scope=all' };
+    const rows = [
+      makeDetail({ id: 'pen', status: 'PAID', requested_amount: '123.45', payment: null,
+        valuation: { amount_pen: '123.45', accounting_currency: 'PEN', state: 'FINAL', reference: null, final_rate: null, final_confirmed_at: null, final_confirmed_by: null, origin_execution_id: null } }),
+      makeDetail({ id: 'usd', status: 'PAID', currency: 'USD', requested_amount: '999.00', original: { amount: '87.65', currency: 'USD' }, payment: makeDetailPayment({ status: 'REGISTERED' }) }),
+      makeDetail({ id: 'rexan', status: 'PAID', request_type: 'ADVANCE_SETTLEMENT', requested_amount: '1000.00', rexan_outcome: 'EXCESS', rexan_balance_amount: 25.5, payment: makeDetailPayment() }),
+    ];
+    mocks.usePaymentQueue.mockReturnValue({ requests: [], total: 0, page: 1, limit: 50, isLoading: false, isRefreshing: false, error: null, refetch: vi.fn().mockResolvedValue(undefined) });
+    let id = 0;
+    const run = createBulkMarkPaidRun({ scope, pageRequestIds: rows.map(row => row.id),
+      selected: rows.map(row => ({ requestId: row.id, originalAmount: '100.00', originalCurrency: REQUEST_CURRENCY.PEN })),
+      paidAt: '2026-09-10T15:30:00Z', createId: () => `financial-${++id}` });
+    saveBulkMarkPaidRun(scope, run);
+    mocks.apiGet.mockImplementation(async (path: string) => rows.find(row => path === `/requests/${row.id}?view=detail`));
+    const user = userEvent.setup();
+    const { unmount } = render(<PaymentQueuePage />);
+    await user.click(await screen.findByRole('button', { name: 'Reconciliar y reanudar' }));
+    await screen.findByText('PEN 123.45');
+    expect(screen.getAllByText('USD 87.65').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('PEN 25.50').length).toBeGreaterThan(0);
+    const reconciled = vi.mocked(saveBulkMarkPaidRun).mock.calls
+      .map(([, saved]) => saved).reverse().find(saved => saved.results.pen);
+    expect(reconciled?.results.pen).toEqual(expect.objectContaining({
+      payment_id: null,
+      valuation: rows[0].valuation,
+      original: { amount: '123.45', currency: 'PEN' },
+    }));
+    expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
+    expect(mocks.acquireLease).not.toHaveBeenCalled();
+    unmount();
+    saveBulkMarkPaidRun(scope, run);
+    mocks.apiGet.mockImplementation(async (path: string) => invalidResponse === 'foreign'
+      ? makeDetail({ id: 'foreign', status: 'PAID' })
+      : { ...rows.find(row => path === `/requests/${row.id}?view=detail`), view: 'full' });
+    render(<PaymentQueuePage />);
+    await user.click(await screen.findByRole('button', { name: 'Reconciliar y reanudar' }));
+    await screen.findByText('Respuesta de recuperación inválida');
+    expect(loadBulkMarkPaidRun(scope, { recover: false })?.results).toEqual({});
+    expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
+    expect(mocks.acquireLease).not.toHaveBeenCalled();
   });
 
   it("seleccionar asignación no selecciona pagos", () => {

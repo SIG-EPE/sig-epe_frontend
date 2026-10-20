@@ -89,6 +89,9 @@ import {
 } from "@/types/requests";
 import { getExactPayablePrincipal } from "@/lib/payment-fx";
 import { invalidateRequestDomain } from "@/lib/query-tags";
+import { readRecoveryDetails } from "@/lib/bounded-recovery-reader";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
+import { getRequestDetail } from "@/lib/request-detail";
 
 export function getPaymentRegisteredToast(result: RegisterPaymentResponse): {
   title: string;
@@ -404,6 +407,9 @@ export function PaymentQueuePage() {
           pageIdentity: viewIdentity || "payments-default",
         }
       : null;
+  const recoveryAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { recoveryAbortRef.current?.abort(); },
+    [user?.id, roleCode, sessionExpiresAt, viewIdentity, bulkOpen]);
   const resultIdentity = displayedRequests
     .map(
       (request) =>
@@ -438,6 +444,7 @@ export function PaymentQueuePage() {
 
   useDriveProjectionPolling({
     hasPendingProjection: hasVisiblePendingDriveProjection,
+    resourceKey: `${getQueryCacheAuthNamespace()}:${viewIdentity}`,
     refetch: () => activeQueue.refetch({ force: true }),
   });
 
@@ -589,7 +596,7 @@ export function PaymentQueuePage() {
     }
     setRejectionLease(null);
     invalidateRequestDomain(requestId);
-    await activeQueue.refetch({ force: true });
+    await activeQueue.refetch({ force: true }).catch(() => undefined);
   }
 
   async function refreshAfterPaymentRejectionFailure(): Promise<void> {
@@ -633,11 +640,23 @@ export function PaymentQueuePage() {
 
   async function reconcileBulkRun(
     recovered: BulkMarkPaidRunState,
+    signal: AbortSignal,
   ): Promise<MarkPaidItemResult[]> {
-    const rows = await Promise.all(
-      recovered.commands.map((command) =>
-        api.get<PaymentRequest>(`/requests/${command.requestId}`),
-      ),
+    recoveryAbortRef.current?.abort();
+    const controller = new AbortController();
+    recoveryAbortRef.current = controller;
+    const readSignal = AbortSignal.any([signal, controller.signal]);
+    const session = getQueryCacheAuthNamespace();
+    const rows = await readRecoveryDetails(
+      recovered.commands,
+      async (command, signal) => {
+        if (session !== getQueryCacheAuthNamespace()) throw new DOMException('Sesión cambiada', 'AbortError');
+        const row = await getRequestDetail(command.requestId, signal);
+        if (session !== getQueryCacheAuthNamespace()) throw new DOMException('Sesión cambiada', 'AbortError');
+        if (row.view !== "detail" || row.id !== command.requestId) throw new Error("Respuesta de recuperación inválida");
+        return row;
+      },
+      readSignal,
     );
     return rows.flatMap((row, index) => {
       if (row.status !== REQUEST_STATUS.PAID) return [];
@@ -647,7 +666,7 @@ export function PaymentQueuePage() {
           request_id: row.id,
           command_id: command.commandId,
           outcome: BULK_PAYMENT_RESULT_STATUS.ALREADY_PROCESSED,
-          payment_id: row.payment?.id ?? row.payment_id ?? null,
+          payment_id: row.payment?.id ?? null,
           code: "RECOVERED_PAID",
           message: "El servidor confirma que el pago ya está registrado.",
           original: {
@@ -676,7 +695,7 @@ export function PaymentQueuePage() {
   async function refreshAfterPayment(result: RegisterPaymentResponse) {
     setPaymentOperationalContext(null);
     await leaseSet.release(result.request.id);
-    await activeQueue.refetch();
+    await activeQueue.refetch().catch(() => undefined);
     const notice = getPaymentRegisteredToast(result);
     toast.success(notice.title, { description: notice.description });
   }
@@ -1272,7 +1291,7 @@ export function PaymentQueuePage() {
         }}
         onSuccess={async () => {
           setSelectedPaymentIds([]);
-          await activeQueue.refetch({ force: true });
+          await activeQueue.refetch({ force: true }).catch(() => undefined);
         }}
       />
       <CompletePaymentDetailsModal
@@ -1293,7 +1312,7 @@ export function PaymentQueuePage() {
         bankIntent={bankRejectionIntent}
         onBankSuccess={async (result) => {
           invalidateRequestDomain(result.request_id);
-          await activeQueue.refetch({ force: true });
+          await activeQueue.refetch({ force: true }).catch(() => undefined);
         }}
         request={bankRejectionIntent ? currentBankRequest : rejectionRequest}
         lease={rejectionLease}

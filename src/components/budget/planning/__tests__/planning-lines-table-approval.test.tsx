@@ -4,12 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanningLinesTable } from "../planning-lines-table";
 import type { PlanningLine } from "@/types/budget";
 
-const mocks = vi.hoisted(() => ({ role: "GIOF_MANAGER", approve: vi.fn(), refetch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ role: "GIOF_MANAGER", approve: vi.fn(), submit: vi.fn(), refetch: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/stores/auth-store", () => ({ useAuthStore: () => ({ user: { id: "manager", role: { code: mocks.role } } }) }));
 vi.mock("@/hooks/use-budget", async (importActual) => ({
   ...await importActual<typeof import("@/hooks/use-budget")>(),
   approvePlanningLine: mocks.approve,
+  submitPlanningLine: mocks.submit,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -17,6 +18,16 @@ const line = { id: "line-1", created_by: "other", status: "SUBMITTED", resource_
 
 describe("table POA approval", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.role = "GIOF_MANAGER"; });
+
+  it("submits through the canonical mutation and avoids a duplicate callback GET", async () => {
+    const user = userEvent.setup();
+    mocks.submit.mockResolvedValue(undefined);
+    render(<PlanningLinesTable lines={[{ ...line, created_by: "manager", status: "DRAFT", fiscal_year_id: "fy-1" }]} isLoading={false} onRefetch={mocks.refetch} />);
+    await user.click(screen.getByRole("button"));
+    await user.click(screen.getByRole("menuitem", { name: "Enviar" }));
+    await waitFor(() => expect(mocks.submit).toHaveBeenCalledWith("line-1", "fy-1"));
+    expect(mocks.refetch).not.toHaveBeenCalled();
+  });
 
   it("only offers approval to authorized role and relies on the single approval notification for refresh", async () => {
     const user = userEvent.setup();

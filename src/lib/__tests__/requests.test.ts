@@ -720,7 +720,7 @@ describe("requests helpers", () => {
       getApiErrorMessage(makeApiError("INSTITUTIONAL_ISSUER_EXCLUDED")),
     ).toContain("RUC institucional");
     expect(getApiErrorMessage(makeApiError("OCR_RETRY_IN_PROGRESS"))).toContain(
-      "lectura OCR en curso",
+      "lectura en curso",
     );
   });
 

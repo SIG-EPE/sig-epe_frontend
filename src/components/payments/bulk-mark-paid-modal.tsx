@@ -63,7 +63,7 @@ interface BulkMarkPaidModalProps {
   acquireLease?: (command: BulkMarkPaidCommand) => Promise<BulkMarkPaidLease>;
   releaseLease?: (requestId: string) => Promise<void>;
   refetchQueue?: (options: { force: boolean }) => Promise<void>;
-  reconcileRun?: (run: BulkMarkPaidRunState) => Promise<MarkPaidItemResult[]>;
+  reconcileRun?: (run: BulkMarkPaidRunState, signal: AbortSignal) => Promise<MarkPaidItemResult[]>;
 }
 
 const VOLATILE_SCOPE: BulkMarkPaidRunScope = {
@@ -140,6 +140,11 @@ export function BulkMarkPaidModal({
     setRun(scope ? loadBulkMarkPaidRun(scope) : null);
     controllerRef.current = null;
     leaseCacheRef.current.clear();
+    setBusy(false);
+    return () => {
+      controllerRef.current?.abortRecovery();
+      controllerRef.current = null;
+    };
   }, [open, scope?.pageIdentity, scope?.sessionId, scope?.userId]);
 
   useEffect(() => {
@@ -223,19 +228,22 @@ export function BulkMarkPaidModal({
     setBusy(true);
     setError(null);
     leaseCacheRef.current.clear();
+    const controller = createController(current);
     try {
-      const finalRun = await action(createController(current));
+      const finalRun = await action(controller);
+      if (controllerRef.current !== controller) return;
       setRun(finalRun);
       if (finalRun.phase === BULK_MARK_PAID_RUN_PHASE.COMPLETED)
         await onSuccess(toResponse(finalRun));
     } catch (caught) {
+      if (controllerRef.current !== controller || (caught instanceof Error && caught.name === 'AbortError')) return;
       setError(
         caught instanceof Error
           ? caught.message
           : "No se pudo continuar el marcado masivo.",
       );
     } finally {
-      setBusy(false);
+      if (controllerRef.current === controller) setBusy(false);
     }
   }
 

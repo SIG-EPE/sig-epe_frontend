@@ -52,14 +52,23 @@ const MONTHS_ES = [
 
 interface MonthlyTableProps {
   lineId?: string;
+  fiscalYearId?: string;
   totalCost?: number;
   entries?: MonthlyEntry[];
   editable?: boolean;
   lineStatus?: string;
   onConflictRefetch?: () => void;
+  onSaved?: () => Promise<void>;
   onExecutionCreated?: () => void;
   onOpenManualExecution?: (month: number) => void;
   executionRefresh?: number;
+}
+
+function plannedValues(entries: MonthlyEntry[]): Record<number, number> {
+  return Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
+    const month = index + 1;
+    return [month, Number(entries.find((entry) => entry.month === month)?.planned_amount ?? 0)];
+  }));
 }
 
 function formatCurrency(amount: number): string {
@@ -189,26 +198,29 @@ function formatMovementAmount(movement: MonthlyMovement): string {
 
 export function MonthlyTable({
   lineId,
+  fiscalYearId,
   totalCost,
   entries = [],
   editable = false,
   lineStatus,
   onConflictRefetch,
+  onSaved,
   onExecutionCreated,
   onOpenManualExecution,
   executionRefresh = 0,
 }: MonthlyTableProps) {
-  // Estado local para los 12 valores de planned_amount
-  const [plannedAmounts, setPlannedAmounts] = useState<Record<number, number>>(
-    () => {
-      const initial: Record<number, number> = {};
-      for (let m = 1; m <= 12; m++) {
-        const entry = entries.find((e) => e.month === m);
-        initial[m] = Number(entry?.planned_amount ?? 0);
-      }
-      return initial;
-    },
-  );
+  const authoritativeAmounts = plannedValues(entries);
+  const identity = JSON.stringify([lineId, fiscalYearId]);
+  const revision = JSON.stringify(authoritativeAmounts);
+  const [draft, setDraft] = useState(() => ({
+    identity, revision, amounts: authoritativeAmounts, dirty: false,
+  }));
+  // Una revisión no reemplaza cambios locales; otra línea/año nunca hereda el borrador.
+  if (draft.identity !== identity || (!draft.dirty && draft.revision !== revision)) {
+    setDraft({ identity, revision, amounts: authoritativeAmounts, dirty: false });
+  }
+  const plannedAmounts = editable && draft.identity === identity
+    ? draft.amounts : authoritativeAmounts;
 
   // Expand/collapse por mes
   const [expandedMonths, setExpandedMonths] = useState<Set<number>>(new Set());
@@ -253,13 +265,15 @@ export function MonthlyTable({
 
   function handlePlannedChange(month: number, value: string) {
     const num = parseFloat(value) || 0;
-    setPlannedAmounts((prev) => ({ ...prev, [month]: num }));
+    setDraft((prev) => ({ ...prev, dirty: true, amounts: { ...prev.amounts, [month]: num } }));
   }
 
   const handleSave = async () => {
     if (!lineId) return;
+    const submittedDraft = draft;
+    let savedEntries: MonthlyEntry[];
     try {
-      await upsert(lineId, {
+      savedEntries = await upsert(lineId, {
         distribution: Object.entries(plannedAmounts).map(
           ([month, planned_amount]) => ({
             month: Number(month),
@@ -267,23 +281,28 @@ export function MonthlyTable({
           }),
         ),
       });
-      toast.success("Programación mensual guardada correctamente");
     } catch (err) {
       const conflictMessage = recoverFromPlanningLineStateConflict(err);
       if (conflictMessage) {
-        const authoritativeAmounts: Record<number, number> = {};
-        for (let month = 1; month <= 12; month++) {
-          const entry = entries.find((item) => item.month === month);
-          authoritativeAmounts[month] = Number(entry?.planned_amount ?? 0);
-        }
-        setPlannedAmounts(authoritativeAmounts);
+        setDraft({ identity, revision, amounts: authoritativeAmounts, dirty: false });
         onConflictRefetch?.();
       }
       const message =
         conflictMessage ??
         (err instanceof Error ? err.message : "Error al guardar programación");
       toast.error(message);
+      return;
     }
+    // El PUT ya confirmó el guardado: un fallo de lectura posterior no lo revierte.
+    toast.success("Programación mensual guardada correctamente");
+    try {
+      await onSaved?.();
+    } catch {
+      toast.error("La programación se guardó, pero no se pudo actualizar el detalle. Recarga para verificarlo.");
+    }
+    setDraft((current) => current === submittedDraft
+      ? { ...current, dirty: false, amounts: plannedValues(savedEntries) }
+      : current);
   };
 
   return (

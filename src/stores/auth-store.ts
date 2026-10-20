@@ -48,6 +48,13 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   setAuth: (user, accessToken, expiries) => {
     const current = get();
     if (
+      current.user?.id === user.id &&
+      current.sessionExpiresAt !== null &&
+      current.sessionExpiresAt !== (expiries?.sessionExpiresAt ?? null)
+    ) {
+      bumpQueryCacheSessionGeneration();
+    }
+    if (
       current.user &&
       (current.user.id !== user.id ||
         (current.sessionExpiresAt !== null &&

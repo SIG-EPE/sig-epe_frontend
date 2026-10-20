@@ -138,6 +138,91 @@ describe("useGiofWorkLease", () => {
     );
   });
 
+  it("consume el lease comprometido sin release, heartbeat tardío ni cleanup remoto", async () => {
+    vi.useFakeTimers();
+    const heartbeat = deferred<GiofWorkLease>();
+    vi.mocked(api.post).mockResolvedValueOnce(lease).mockReturnValueOnce(heartbeat.promise);
+    const { result, unmount } = renderHook(() => useGiofWorkLease());
+    await act(async () => { await result.current.acquire("request-1", work, ["alias-1"]); });
+    const complete = result.current.captureCommittedActionCompletion();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    act(() => { complete(); complete(); });
+    expect(result.current.lease).toBeNull();
+    expect(getGiofMutationHeaders("/requests/alias-1/approve", "POST")).toBeUndefined();
+    await act(async () => { heartbeat.resolve(lease); await heartbeat.promise; });
+    expect(result.current.lease).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    unmount();
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post).not.toHaveBeenCalledWith("/giof-work/leases/release", expect.anything());
+    expect(queryTagMocks.invalidateRequestDomain).toHaveBeenCalledWith("request-1");
+  });
+
+  it.each(["request", "same-token", "auth"])("una respuesta vieja no consume una adquisición nueva: %s", async (change) => {
+    vi.mocked(api.post).mockResolvedValue(lease);
+    const { result } = renderHook(() => useGiofWorkLease());
+    await act(async () => { await result.current.acquire("request-1", work); });
+    const complete = result.current.captureCommittedActionCompletion();
+    if (change === "auth") clearGiofLeaseCredentials();
+    const nextLease = change === "request" ? { ...lease, requestId: "request-2", token: "new-token" } : lease;
+    vi.mocked(api.post).mockImplementation(async (path) => path.endsWith("/release") ? { released: true } : nextLease);
+    await act(async () => { await result.current.acquire(nextLease.requestId, work); });
+    act(() => complete());
+    expect(result.current.lease).toEqual(nextLease);
+    expect(getGiofMutationHeaders(`/requests/${nextLease.requestId}/approve`, "POST")).toBeDefined();
+    await act(async () => { await result.current.release(); });
+  });
+
+  it("no cierra una adquisición pendiente ni revive el lease por heartbeat rechazado", async () => {
+    vi.useFakeTimers();
+    const heartbeat = deferred<GiofWorkLease>();
+    const acquire = deferred<GiofWorkLease>();
+    vi.mocked(api.post).mockResolvedValueOnce(lease).mockReturnValueOnce(heartbeat.promise).mockReturnValueOnce(acquire.promise);
+    const { result } = renderHook(() => useGiofWorkLease());
+    await act(async () => { await result.current.acquire("request-1", work); });
+    const complete = result.current.captureCommittedActionCompletion();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    let pending!: Promise<GiofWorkLease>;
+    act(() => { pending = result.current.acquire("request-1", work); complete(); });
+    await act(async () => {
+      heartbeat.reject(new Error("old heartbeat"));
+      acquire.resolve({ ...lease, token: "new-token" });
+      await pending;
+    });
+    expect(result.current.lease?.token).toBe("new-token");
+    expect(result.current.error).toBeNull();
+    await act(async () => { await result.current.release(); });
+  });
+
+  it("consume antes de una respuesta heartbeat rechazada sin registrar un error tardío", async () => {
+    vi.useFakeTimers();
+    const heartbeat = deferred<GiofWorkLease>();
+    vi.mocked(api.post).mockResolvedValueOnce(lease).mockReturnValueOnce(heartbeat.promise);
+    const { result, unmount } = renderHook(() => useGiofWorkLease());
+    await act(async () => { await result.current.acquire("request-1", work); });
+    const complete = result.current.captureCommittedActionCompletion();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    act(() => complete());
+    await act(async () => { heartbeat.reject(new Error("old heartbeat")); });
+    expect(result.current.lease).toBeNull();
+    expect(result.current.error).toBeNull();
+    unmount();
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it("propaga un release explícito realmente ajeno y refresca el trabajo", async () => {
+    const conflict = new ApiRequestError(409, {
+      statusCode: 409, code: "GIOF_LEASE_FOREIGN", message: "Lease token or owner does not match",
+      error: "Conflict", timestamp: "2026-10-20T02:38:45Z", path: "/giof-work/leases/release",
+    });
+    vi.mocked(api.post).mockResolvedValueOnce(lease).mockRejectedValueOnce(conflict);
+    const { result } = renderHook(() => useGiofWorkLease());
+    await act(async () => { await result.current.acquire("request-1", work); });
+    await act(async () => { await expect(result.current.release()).rejects.toBe(conflict); });
+    expect(result.current.error?.message).toMatch(/otra persona/);
+    expect(queryTagMocks.invalidateRequestDomain).toHaveBeenLastCalledWith("request-1");
+  });
+
   it("no adquiere una vista que el backend marca como solo lectura", async () => {
     const { result } = renderHook(() => useGiofWorkLease());
     await expect(

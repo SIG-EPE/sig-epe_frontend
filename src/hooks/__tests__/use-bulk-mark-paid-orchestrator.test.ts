@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readRecoveryDetails } from '@/lib/bounded-recovery-reader';
 
 import {
   BULK_MARK_PAID_ITEM_STATUS,
@@ -85,6 +86,27 @@ function dependencies(
 }
 
 describe("bulk mark-paid run snapshot", () => {
+  it.each(['abortRecovery', 'cancel'] as const)('stops queued recovery reads on %s with no financial POST after late responses', async (action) => {
+    const rows = selected(50);
+    const run = createBulkMarkPaidRun({ scope: SCOPE, pageRequestIds: rows.map(row => row.requestId), selected: rows, paidAt: '2026-09-14T10:00:00Z' });
+    run.phase = BULK_MARK_PAID_RUN_PHASE.RECOVERY_REQUIRED;
+    let settle!: (value: MarkPaidItemResult) => void;
+    const pending = new Promise<MarkPaidItemResult>(resolve => { settle = resolve; });
+    const read = vi.fn(() => pending);
+    const deps = dependencies({ reconcileRun: (state, signal) => readRecoveryDetails(state.commands, read, signal) });
+    const controller = createBulkMarkPaidOrchestrator(run, deps, SCOPE);
+    const recovery = controller.resumeRecovery();
+    const rejected = expect(recovery).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(5);
+    controller[action]();
+    settle(outcome(run.commands[0].requestId, run.commands[0].commandId));
+    await rejected;
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(deps.acquireLease).not.toHaveBeenCalled();
+    expect(deps.postChunk).not.toHaveBeenCalled();
+    expect(controller.getState().results).toEqual({});
+  });
   it.each([1, 5, 6, 50])(
     "creates stable ordered chunks for %i selected rows",
     (count) => {

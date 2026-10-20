@@ -7,7 +7,10 @@ import { REQUEST_TYPE } from "@/types/requests";
 
 const mocks = vi.hoisted(() => ({
   approve: vi.fn(),
+  observe: vi.fn(),
+  reject: vi.fn(),
   release: vi.fn(),
+  complete: vi.fn(),
   patch: vi.fn(),
   refetch: vi.fn(),
   documentsRefetch: vi.fn(),
@@ -34,17 +37,13 @@ vi.mock("@/stores/auth-store", () => ({
     { getState: () => ({ accessToken: "test-session" }) },
   ),
 }));
+vi.mock("@/hooks/use-request-detail", () => ({
+  useRequestDetail: () => ({ request: mocks.request, isInitialLoading: false, isRefreshing: false, error: null, refetch: mocks.refetch }),
+}));
 vi.mock("@/hooks/use-requests", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/use-requests")>();
   return {
-  useRequest: () => ({
-    request: mocks.request,
-    isInitialLoading: false,
-    isRefreshing: false,
-    error: null,
-    refetch: mocks.refetch,
-    patchRequest: mocks.patch,
-  }),
+  useRequestReceiptReviews: () => ({ receipts: [], isLoading: false, error: null, refetch: vi.fn() }),
   useRequestDocuments: () => ({
     documents: [],
     isLoading: false,
@@ -60,12 +59,12 @@ vi.mock("@/hooks/use-requests", async (importOriginal) => {
     isLoading: false,
     refetch: vi.fn(),
   }),
-  useApproveRequest: () => mocks.realApproval ? actual.useApproveRequest() : ({
+  useApproveRequest: (response?: "receipt") => mocks.realApproval ? actual.useApproveRequest(response) : ({
     approveRequest: mocks.approve,
     isLoading: false,
   }),
-  useObserveRequest: () => ({ observeRequest: vi.fn(), isLoading: false }),
-  useRejectRequest: () => ({ rejectRequest: vi.fn(), isLoading: false }),
+   useObserveRequest: () => ({ observeRequest: mocks.observe, isLoading: false }),
+   useRejectRequest: () => ({ rejectRequest: mocks.reject, isLoading: false }),
   useStartAdvanceSettlement: () => ({
     startAdvanceSettlement: vi.fn(),
     isLoading: false,
@@ -77,7 +76,7 @@ vi.mock("@/hooks/use-requests", async (importOriginal) => {
   };
 });
 vi.mock("@/hooks/use-giof-work", () => ({
-  useAutoAcquireGiofWorkLease: () => ({ release: mocks.release }),
+  useAutoAcquireGiofWorkLease: () => ({ release: mocks.release, captureCommittedActionCompletion: () => mocks.complete }),
 }));
 vi.mock("@/hooks/use-drive-projection-polling", () => ({
   useDriveProjectionPolling: vi.fn(),
@@ -147,11 +146,56 @@ describe("ordinary USD approval manual FX", () => {
       giof_work: { canEdit: true, canAcquire: true, assignmentState: "SELF" },
     };
     mocks.approve.mockResolvedValue({ ...mocks.request, status: "APPROVED" });
+    mocks.observe.mockResolvedValue({ id: "request-1", status: "OBSERVED", response: "receipt" });
+    mocks.reject.mockResolvedValue({ id: "request-1", status: "REJECTED", response: "receipt" });
     mocks.release.mockResolvedValue(undefined);
     mocks.refetch.mockResolvedValue(undefined);
     mocks.documentsRefetch.mockResolvedValue(undefined);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["observe", "approve", "reject"] as const)("%s consume antes del DETAIL incluso si falla la lectura posterior", async (action) => {
+    mocks.request.currency = "PEN";
+    mocks.refetch.mockRejectedValueOnce(new Error("DETAIL unavailable"));
+    const { unmount } = render(<RequestDetailPage />);
+    if (action === "approve") {
+      fireEvent.click(screen.getByRole("button", { name: /^Aprobar$/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Aprobar solicitud" }));
+    } else if (action === "observe") {
+      fireEvent.click(screen.getByRole("button", { name: /^Observar$/ }));
+      fireEvent.change(screen.getByLabelText("Comentario *"), { target: { value: "Corregir concepto" } });
+      fireEvent.click(screen.getByRole("button", { name: "Registrar observación" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /^Rechazar$/ }));
+      fireEvent.change(screen.getByPlaceholderText("Motivo del rechazo *"), { target: { value: "No corresponde" } });
+      fireEvent.click(screen.getByRole("button", { name: "Rechazar solicitud" }));
+    }
+    await waitFor(() => expect(mocks.complete).toHaveBeenCalledOnce());
+    expect(mocks.complete.mock.invocationCallOrder[0]).toBeLessThan(mocks.refetch.mock.invocationCallOrder[0]);
+    expect(mocks[action]).toHaveBeenCalledOnce();
+    expect(mocks.release).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it.each(["observe", "reject"] as const)("%s fallido conserva el contexto sin cleanup ni retry", async (action) => {
+    mocks.request.currency = "PEN";
+    mocks[action].mockRejectedValueOnce(error(409, "GIOF_LEASE_FOREIGN"));
+    render(<RequestDetailPage />);
+    if (action === "observe") {
+      fireEvent.click(screen.getByRole("button", { name: /^Observar$/ }));
+      fireEvent.change(screen.getByLabelText("Comentario *"), { target: { value: "Corregir concepto" } });
+      fireEvent.click(screen.getByRole("button", { name: "Registrar observación" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /^Rechazar$/ }));
+      fireEvent.change(screen.getByPlaceholderText("Motivo del rechazo *"), { target: { value: "No corresponde" } });
+      fireEvent.click(screen.getByRole("button", { name: "Rechazar solicitud" }));
+    }
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(mocks[action]).toHaveBeenCalledOnce();
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.refetch).not.toHaveBeenCalled();
+  });
 
   it("posts the exact legacy USD100 manual DTO through the real approval hook with no FX lookup", async () => {
     mocks.realApproval = true;
@@ -167,10 +211,10 @@ describe("ordinary USD approval manual FX", () => {
       target: { value: " Documento bancario revisado " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Aprobar solicitud" }));
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledWith({ background: true, force: true }));
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, options] = fetchMock.mock.calls[0];
-    expect(url).toMatch(/\/requests\/request-1\/approve$/);
+    expect(url).toMatch(/\/requests\/request-1\/approve\?response=receipt$/);
     expect(options.method).toBe("POST");
     expect(JSON.parse(options.body)).toEqual({
       reference_fx_rate: "3.70",
@@ -178,7 +222,8 @@ describe("ordinary USD approval manual FX", () => {
       reference_manual_source: "Banco/entidad financiera (documento consultado)",
       reference_reason: "Documento bancario revisado",
     });
-    expect(mocks.release).toHaveBeenCalledOnce();
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledOnce();
     expect(mocks.refetch).toHaveBeenCalledOnce();
   });
 
@@ -279,11 +324,10 @@ describe("ordinary USD approval manual FX", () => {
       }),
     );
     await waitFor(() =>
-      expect(mocks.patch).toHaveBeenCalledWith(
-        expect.objectContaining({ status: "APPROVED" }),
-      ),
+      expect(mocks.refetch).toHaveBeenCalledWith({ background: true, force: true }),
     );
-    expect(mocks.release).toHaveBeenCalledOnce();
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledOnce();
     expect(mocks.refetch).toHaveBeenCalledOnce();
     expect(mocks.documentsRefetch).toHaveBeenCalledOnce();
     expect(mocks.approve).toHaveBeenCalledOnce();
@@ -525,13 +569,15 @@ describe("ordinary USD approval manual FX", () => {
     fireEvent.click(approveButton);
     expect(mocks.approve).toHaveBeenCalledOnce();
     resolveApproval({ ...mocks.request, status: "APPROVED" });
-    await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalledWith({ background: true, force: true }));
   });
 
   it.each([
     [400, "INVALID_MANUAL_REFERENCE"],
     [400, "BUDGET_CEILING_EXCEEDED"],
     [409, "REQUEST_STATE_CONFLICT"],
+    [409, "GIOF_LEASE_FOREIGN"],
+    [409, "GIOF_LEASE_EXPIRED"],
     [403, "GIOF_OPERATION_FORBIDDEN"],
   ])("does not retry or release on %s %s", async (status, code) => {
     mocks.approve.mockRejectedValueOnce(error(status, code));
@@ -541,6 +587,7 @@ describe("ordinary USD approval manual FX", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(mocks.approve).toHaveBeenCalledOnce();
     expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.patch).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/Tasa de referencia/)).toHaveValue("3.805");

@@ -1,4 +1,5 @@
 "use client";
+import { Skeleton } from "@/components/ui/skeleton";
 
 import {
   useEffect,
@@ -43,7 +44,9 @@ import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -118,6 +121,8 @@ import {
   SUPPLIER_DOCUMENT_ELIGIBILITY_STATE,
   SUPPLIER_DOCUMENT_PROJECTION_REASON,
   type PaymentRequest,
+  type RequestReadRequest,
+  type RequestFormAllocation,
   type RequestAllocation,
   type RequestDocument,
   type RequestDocumentCategory,
@@ -131,7 +136,7 @@ import { SettlementUploadFileRow } from "./settlement-preparation/settlement-upl
 import { RequestDocumentProvenanceBadge } from "./request-document-provenance-badge";
 
 interface RequestDocumentsCardProps {
-  request: PaymentRequest;
+  request: RequestReadRequest;
   guidanceAllocations?: RequestAllocation[];
   backendMissingMessages?: string[];
   readOnly?: boolean;
@@ -848,7 +853,7 @@ function getRequestLevelDocuments(
 }
 
 function getAllocationDocuments(
-  allocation: RequestAllocation,
+  allocation: RequestFormAllocation,
   documents: RequestDocument[],
 ): RequestDocument[] {
   const directDocuments = allocation.documents ?? [];
@@ -865,7 +870,7 @@ function getAllocationDocuments(
   return Array.from(byId.values());
 }
 
-function getPlanningLineDisplay(allocation: RequestAllocation): string {
+function getPlanningLineDisplay(allocation: RequestFormAllocation): string {
   const line = allocation.planning_line ?? allocation.budgetPlanningLine;
   const code = line?.line_code?.trim();
   const description = line?.resource_description?.trim();
@@ -875,7 +880,7 @@ function getPlanningLineDisplay(allocation: RequestAllocation): string {
   );
 }
 
-function getAllocationSummary(allocation: RequestAllocation): string {
+function getAllocationSummary(allocation: RequestFormAllocation): string {
   const line = allocation.planning_line ?? allocation.budgetPlanningLine;
   const orgUnit = allocation.org_unit ?? line?.org_unit ?? null;
   const fiscalYear = allocation.fiscal_year ?? line?.fiscal_year?.year ?? null;
@@ -1113,9 +1118,13 @@ export function RequestDocumentsCard({
   const isLoading = documentsLoading ?? effectiveDocumentsResource.isLoading;
   const isRefreshingDocuments = effectiveDocumentsResource.isRefreshing;
   const error = documentsError ?? effectiveDocumentsResource.error;
-  const refetch =
-    onDocumentsChanged ??
-    (() => effectiveDocumentsResource.refetch({ background: true }));
+  const refetch = async (): Promise<void> => {
+    await Promise.all([
+      onDocumentsChanged ? onDocumentsChanged() : effectiveDocumentsResource.refetch({ background: true }),
+      request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
+        ? reportResource?.refetchOrThrow({ background: true }) : undefined,
+    ]);
+  };
   const internalReceipts = useRequestReceiptReviews(request.id, {
     enabled: !receiptsResource,
   });
@@ -1218,7 +1227,7 @@ export function RequestDocumentsCard({
     refreshReceipts: () => refetchReceipts({ background: true }),
   });
   const uploadQueue = injectedUploadQueue ?? internalUploadQueue;
-  const allocationGroups = request.allocations ?? [];
+  const allocationGroups: RequestFormAllocation[] = request.allocations ?? [];
   const displayAllocationGroups =
     allocationGroups.length > 0 ? allocationGroups : guidanceAllocations;
   const isAdvanceSettlement =
@@ -1397,11 +1406,11 @@ export function RequestDocumentsCard({
       : null;
   const supplierEvidenceUnavailable =
     request.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT &&
-    Boolean(supplierEvidenceResource) &&
     (effectiveSupplierEvidence.isInitialLoading ||
       effectiveSupplierEvidence.isRefreshing ||
       effectiveSupplierEvidence.error !== null ||
       effectiveSupplierEvidence.evidence === null);
+  const supplierEvidencePending = effectiveSupplierEvidence.isInitialLoading || effectiveSupplierEvidence.isRefreshing;
 
   function tagIdentity(): string {
     const auth = useAuthStore.getState();
@@ -1877,21 +1886,16 @@ export function RequestDocumentsCard({
         setFile(null);
       }
       setValidationError(null);
-      await Promise.all([
-        refetch(),
-        refetchReceipts(),
-        effectiveSupplierEvidence.refetch(),
-      ]);
+      try {
+        await Promise.all([refetch(), refetchReceipts(), effectiveSupplierEvidence.refetch()]);
+      } catch {
+        setOperationError("El documento se guardó, pero no se pudo actualizar la información. Actualiza antes de volver a adjuntar.");
+      }
       return uploaded.upload_status !== REQUEST_DOCUMENT_UPLOAD_STATUS.FAILED;
     } catch (uploadError) {
       const message = getApiErrorMessage(uploadError);
       setOperationError(message);
       toast.error(message);
-      await Promise.all([
-        refetch(),
-        refetchReceipts(),
-        effectiveSupplierEvidence.refetch(),
-      ]);
       return false;
     } finally {
       setActiveUploadAction(null);
@@ -2039,20 +2043,15 @@ export function RequestDocumentsCard({
       requestAnimationFrame(() =>
         deleteFocusReturnRef.current?.focus({ preventScroll: true }),
       );
-      await Promise.all([
-        refetch(),
-        refetchReceipts({ background: true }),
-        effectiveSupplierEvidence.refetch(),
-      ]);
+      try {
+        await Promise.all([refetch(), refetchReceipts({ background: true }), effectiveSupplierEvidence.refetch()]);
+      } catch {
+        setOperationError("El documento se eliminó, pero no se pudo actualizar la información. Actualiza antes de realizar otra operación.");
+      }
     } catch (deleteError) {
       const message = getApiErrorMessage(deleteError);
       setDeleteError(message);
       toast.error(message);
-      await Promise.all([
-        refetch(),
-        refetchReceipts({ background: true }),
-        effectiveSupplierEvidence.refetch(),
-      ]);
     } finally {
       deleteInFlightRef.current = false;
     }
@@ -2739,7 +2738,11 @@ export function RequestDocumentsCard({
             ) : null}
           </>
         ) : null}
-        {renderDocumentRows(categoryDocuments)}
+        {effectiveSupplierEvidence.evidence === null && categoryDocuments.length === 0 ? (
+          <div aria-busy={supplierEvidencePending}>
+            {supplierEvidencePending ? <Skeleton className="h-8 w-full" /> : <p className="text-xs text-muted-foreground">Documentos no disponibles</p>}
+          </div>
+        ) : renderDocumentRows(categoryDocuments)}
       </article>
     );
   }
@@ -2786,18 +2789,23 @@ export function RequestDocumentsCard({
               </p>
             </div>
             <Badge
-              variant={primarySatisfied ? "secondary" : "destructive"}
+              variant={supplierEvidenceUnavailable ? "outline" : primarySatisfied ? "secondary" : "destructive"}
+              aria-busy={supplierEvidencePending}
               role="status"
               aria-live="polite"
               aria-atomic="true"
               aria-label="Estado del requisito de documento principal"
             >
-              {primarySatisfied ? (
+              {!supplierEvidenceUnavailable && (primarySatisfied ? (
                 <CheckCircle2 className="mr-1 size-3.5" aria-hidden="true" />
               ) : (
                 <XCircle className="mr-1 size-3.5" aria-hidden="true" />
-              )}
-              {primarySatisfied
+              ))}
+              {effectiveSupplierEvidence.evidence === null
+                ? supplierEvidencePending ? "Cargando…" : "No disponible"
+                : supplierEvidenceUnavailable
+                  ? `Último estado confirmado · ${validPrimaryCount} válidos · ${primarySatisfied ? "cumplido" : "pendiente"}`
+                  : primarySatisfied
                 ? `Requisito cumplido · ${validPrimaryCount} documentos válidos`
                 : `Pendiente · ${validPrimaryCount} válidos`}
             </Badge>
@@ -3241,7 +3249,12 @@ export function RequestDocumentsCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {supplierEvidenceUnavailable && (
+        {request.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT && supplierEvidencePending && (
+          <p role="status" aria-busy="true" className="text-sm text-muted-foreground">
+            {effectiveSupplierEvidence.evidence === null ? "Cargando estado de los documentos…" : "Actualizando estado de los documentos…"}
+          </p>
+        )}
+        {supplierEvidenceUnavailable && !supplierEvidencePending && (
           <div ref={supplierEvidenceErrorRef}>
             <Alert
               variant="destructive"
@@ -3255,6 +3268,7 @@ export function RequestDocumentsCard({
                 <span>
                   No pudimos confirmar el estado de tus documentos. Reintenta
                   para continuar.
+                  {effectiveSupplierEvidence.evidence !== null && " Se muestra el último estado confirmado; no autoriza continuar hasta actualizar."}
                 </span>
                 <Button
                   type="button"
@@ -3265,7 +3279,7 @@ export function RequestDocumentsCard({
                     effectiveSupplierEvidence.isInitialLoading ||
                     effectiveSupplierEvidence.isRefreshing
                   }
-                  onClick={() => void effectiveSupplierEvidence.retry()}
+                  onClick={() => void effectiveSupplierEvidence.retry().catch(() => undefined)}
                 >
                   Reintentar
                 </Button>
@@ -3490,7 +3504,7 @@ export function RequestDocumentsCard({
               </div>
               {hasOptionalCategoryOptions ? (
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_minmax(0,1fr)_minmax(220px,320px)_auto] xl:items-end">
-                   {isContextualDocumentFlow && !useSimpleAdvanceUploader ? (
+                    {isContextualDocumentFlow && !useSimpleAdvanceUploader && request.request_type !== REQUEST_TYPE.REIMBURSEMENT ? (
                      <fieldset className="min-w-0 space-y-2 md:col-span-2 xl:col-span-4" data-testid="contextual-document-options">
                        <legend className="text-sm font-medium">Categorías disponibles</legend>
                        {Object.values(REQUEST_DOCUMENT_PRESENTATION_GROUP).map((group) => {
@@ -3534,7 +3548,18 @@ export function RequestDocumentsCard({
                         <SelectValue placeholder="Selecciona categoría" />
                       </SelectTrigger>
                       <SelectContent>
-                        {optionalCategoryOptions.map((option) => (
+                        {request.request_type === REQUEST_TYPE.REIMBURSEMENT ? Object.values(REQUEST_DOCUMENT_PRESENTATION_GROUP).map((group) => {
+                          const choices = contextualOptions.filter((entry) => entry.group === group && entry.category !== REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF);
+                          if (choices.length === 0) return null;
+                          return (
+                            <SelectGroup key={group}>
+                              <SelectLabel>{REQUEST_DOCUMENT_PRESENTATION_GROUP_LABELS[group]}</SelectLabel>
+                              {choices.map((entry) => (
+                                <SelectItem key={entry.category} value={entry.category}>{entry.label}</SelectItem>
+                              ))}
+                            </SelectGroup>
+                          );
+                        }) : optionalCategoryOptions.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
                             {option.label}
                           </SelectItem>

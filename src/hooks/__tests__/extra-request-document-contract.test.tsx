@@ -1,7 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useRequest, useUploadExtraRequestDocument } from "@/hooks/use-requests";
+import { useUploadExtraRequestDocument } from "@/hooks/use-requests";
+import { useRequestDetail } from "@/hooks/use-request-detail";
+import { makeDetail } from "@/components/requests/__tests__/fixtures/detail-fixtures";
 import { useRequestDocumentUploadQueue } from "@/hooks/use-request-document-upload-queue";
 import { RequestExtraDocumentsModal } from "@/components/requests/request-extra-documents-modal";
 import {
@@ -87,15 +89,15 @@ describe("scoped EXTRA document contracts", () => {
   };
   async function loadDetail(extra: GiofExtraDocumentContext | undefined, status = "PAID", requestType = "ADVANCE") {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ data: {
-      id: "request-1", status, request_type: requestType, extra_document_context: extra,
+      ...makeDetail(), view: "detail", id: "request-1", status, request_type: requestType, extra_document_context: extra,
       giof_work: { requestId: "request-1", pool: "REQUEST", assigneeId: "other", assignmentState: "OTHER", assignmentVersion: "99", leaseState: "ACTIVE_OTHER", canEdit: false, readOnly: true },
     } }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    const hook = renderHook(() => useRequest("request-1"));
+    const hook = renderHook(() => useRequestDetail("request-1"));
     await waitFor(() => expect(hook.result.current.request?.id).toBe("request-1"));
     const detail = hook.result.current.request!;
     hook.unmount();
     expect(detail.giof_work?.assignmentVersion).toBe("99");
-    expect(vi.mocked(fetch).mock.calls[0][0]).toMatch(/\/requests\/request-1$/);
+    expect(vi.mocked(fetch).mock.calls[0][0]).toMatch(/\/requests\/request-1\?view=detail$/);
     vi.mocked(fetch).mockClear();
     return detail;
   }
@@ -463,10 +465,10 @@ describe("actual EXTRA modal retry through real hooks and transport", () => {
   });
 
   it.each([false, true])("waits for real detail authority refresh midqueue (revoked=%s)", async (revoked) => {
-    const minimal = { ...detail(), extra_document_context: {
+    const minimal = { ...makeDetail({ id: "request-1", status: "PAID" }), extra_document_context: {
       requestId: "request-1", canMutate: true, readOnly: false, leaseRequired: false,
       assigneeId: "foreign", assignmentState: "OTHER",
-    } } as PaymentRequest;
+    } };
     let finishUpload!: (value: Response) => void;
     let finishRead!: (value: Response) => void;
     let refreshDetail!: () => Promise<void>;
@@ -483,7 +485,7 @@ describe("actual EXTRA modal retry through real hooks and transport", () => {
       return new Response(JSON.stringify({ data: minimal }), { status: 200 });
     });
     function RealDetailModal() {
-      const resource = useRequest("request-1");
+      const resource = useRequestDetail("request-1");
       refreshDetail = () => resource.refetch({ background: true });
       return resource.request ? <RequestExtraDocumentsModal request={resource.request} documents={[]} refreshing={resource.isRefreshing} onRefresh={refreshDetail} /> : null;
     }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { cachedQuery, logQueryCacheDiagnostic, stableSerialize } from "@/lib/query-cache";
+import { awaitQueryWithSignal, cachedQuery, getQueryCacheAuthNamespace, logQueryCacheDiagnostic, stableSerialize } from "@/lib/query-cache";
 import { useAuthStore } from "@/stores/auth-store";
 
 export const CACHED_RESOURCE_CACHE_MODE = {
@@ -33,7 +33,7 @@ export interface CachedResourceState<T> {
 }
 
 function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
 
 export function useCachedResource<T>({
@@ -52,90 +52,118 @@ export function useCachedResource<T>({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [errorKeySignature, setErrorKeySignature] = useState<string | null>(null);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  const [forceNonce, setForceNonce] = useState(0);
-  const sequenceRef = useRef(0);
+  const runnerRef = useRef<((force: boolean) => Promise<void>) | null>(null);
   const dataRef = useRef<T | null>(null);
+  const dataSessionRef = useRef<string | null>(null);
+  const errorSessionRef = useRef<string | null>(null);
+  const queryFnRef = useRef(queryFn);
   const authIsLoading = useAuthStore((state) => state.isLoading);
-  const accessToken = useAuthStore((state) => state.accessToken);
+  const hasAccessToken = useAuthStore((state) => Boolean(state.accessToken));
+  useAuthStore((state) => state.user);
+  useAuthStore((state) => state.sessionExpiresAt);
+  const session = getQueryCacheAuthNamespace();
   const keySignature = stableSerialize(key);
   const tagsSignature = stableSerialize(tags);
-  const isWaitingForAuth = enabled && (authIsLoading || !accessToken);
+  const isWaitingForAuth = enabled && (authIsLoading || !hasAccessToken);
 
-  async function refetch(options?: { force?: boolean }): Promise<void> {
-    setError(null);
-    if (options?.force) setForceNonce((current) => current + 1);
-    else setRefreshNonce((current) => current + 1);
+  // La próxima lectura usa la closure vigente (incluidas credenciales), sin reiniciar la actual.
+  useEffect(() => { queryFnRef.current = queryFn; });
+
+  function refetch(options?: { force?: boolean }): Promise<void> {
+    const promise = runnerRef.current?.(options?.force === true)
+      ?? Promise.reject(new DOMException("Recurso no disponible", "AbortError"));
+    // Los consumidores imperativos pueden await/catch; los eventos legacy usan error del recurso.
+    void promise.catch(() => undefined);
+    return promise;
   }
 
   useEffect(() => {
-    if (!enabled || authIsLoading || !accessToken) return;
+    if (!enabled || authIsLoading || !hasAccessToken) return;
 
-    const controller = new AbortController();
-    const sequence = sequenceRef.current + 1;
-    sequenceRef.current = sequence;
-    const hasPreviousData = keepPreviousData && dataRef.current !== null;
-    if (!keepPreviousData) {
+    let active = true;
+    let pending: Promise<void> | null = null;
+    let controller: AbortController | null = null;
+    if (!keepPreviousData || dataSessionRef.current !== session) {
       dataRef.current = null;
       setData(null);
       setLoadedKeySignature(null);
     }
-    setIsInitialLoading(!hasPreviousData);
-    setIsRefreshing(hasPreviousData);
-    setError(null);
-    setErrorKeySignature(null);
+    function run(force: boolean): Promise<void> {
+      if (pending) return pending;
+      controller = new AbortController();
+      const signal = controller.signal;
+      const hasPreviousData = keepPreviousData && dataRef.current !== null;
+      setIsInitialLoading(!hasPreviousData);
+      setIsRefreshing(hasPreviousData);
+      setError(null);
+      setErrorKeySignature(null);
 
-    const request = cacheMode === CACHED_RESOURCE_CACHE_MODE.NO_STORE
-      ? queryFn(controller.signal)
-      : cachedQuery<T>({
-        key,
-        ttlMs,
-        tags,
-        force: forceNonce > 0,
-        signal: controller.signal,
-        queryFn: (signal) => queryFn(signal),
-      });
+      const readDirect = async () => queryFnRef.current(signal);
+      const request = cacheMode === CACHED_RESOURCE_CACHE_MODE.NO_STORE
+        ? awaitQueryWithSignal(readDirect(), signal)
+        : cachedQuery<T>({
+          key,
+          ttlMs,
+          tags,
+          force,
+          signal,
+          queryFn: (signal) => queryFnRef.current(signal),
+        });
 
-    request
-      .then((result) => {
-        if (sequenceRef.current !== sequence) {
-          logQueryCacheDiagnostic("stale-response-ignore", key);
-          return;
-        }
-        dataRef.current = result;
-        setData(result);
-        setLoadedKeySignature(keySignature);
-      })
-      .catch((unknownError: unknown) => {
-        if (sequenceRef.current !== sequence) return;
-        if (!isAbortError(unknownError)) {
-          setError(unknownError instanceof Error ? unknownError : new Error(errorMessage));
-          setErrorKeySignature(keySignature);
-        }
-      })
-      .finally(() => {
-        if (sequenceRef.current === sequence) {
-          setIsInitialLoading(false);
-          setIsRefreshing(false);
-        }
-      });
+      pending = request
+        .then((result) => {
+          if (!active || signal.aborted || session !== getQueryCacheAuthNamespace()) {
+            logQueryCacheDiagnostic("stale-response-ignore", key);
+            throw new DOMException("Lectura obsoleta", "AbortError");
+          }
+          dataRef.current = result;
+          dataSessionRef.current = session;
+          setData(result);
+          setLoadedKeySignature(keySignature);
+        })
+        .catch((unknownError: unknown) => {
+          const failure = isAbortError(unknownError)
+            ? new DOMException("Lectura cancelada", "AbortError")
+            : unknownError instanceof Error ? unknownError : new Error(errorMessage);
+          if (active && session === getQueryCacheAuthNamespace() && !isAbortError(failure)) {
+            errorSessionRef.current = session;
+            setError(failure);
+            setErrorKeySignature(keySignature);
+          }
+          throw failure;
+        })
+        .finally(() => {
+          pending = null;
+          if (active) {
+            setIsInitialLoading(false);
+            setIsRefreshing(false);
+          }
+        });
+      return pending;
+    }
+    runnerRef.current = run;
+    void run(false).catch(() => undefined);
 
-    return () => controller.abort();
-  }, [enabled, authIsLoading, accessToken, keySignature, tagsSignature, ttlMs, keepPreviousData, cacheMode, refreshNonce, forceNonce]);
+    return () => {
+      active = false;
+      runnerRef.current = null;
+      controller?.abort();
+    };
+  }, [enabled, authIsLoading, hasAccessToken, session, keySignature, tagsSignature, ttlMs, keepPreviousData, cacheMode]);
 
   const hasDataForCurrentKey = data !== null && loadedKeySignature === keySignature;
   const canExposePreviousData = keepPreviousData && data !== null;
-  const visibleData = hasDataForCurrentKey || canExposePreviousData ? data : null;
-  const visibleError = errorKeySignature === keySignature ? error : null;
-  const effectiveIsInitialLoading = isWaitingForAuth
+  const visibleData = hasAccessToken && dataSessionRef.current === session && (hasDataForCurrentKey || canExposePreviousData) ? data : null;
+  const visibleError = hasAccessToken && errorSessionRef.current === session && errorKeySignature === keySignature ? error : null;
+  const effectiveIsInitialLoading = enabled && (isWaitingForAuth
     || isInitialLoading
-    || (enabled && !hasDataForCurrentKey && !canExposePreviousData && visibleError === null);
+    || (!hasDataForCurrentKey && !canExposePreviousData && visibleError === null));
 
   return {
     data: visibleData,
     isLoading: effectiveIsInitialLoading,
     isInitialLoading: effectiveIsInitialLoading,
-    isRefreshing,
+    isRefreshing: enabled && !isWaitingForAuth && isRefreshing,
     error: visibleError,
     refetch,
   };

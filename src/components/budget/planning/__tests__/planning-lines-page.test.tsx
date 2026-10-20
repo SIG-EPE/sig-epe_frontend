@@ -10,6 +10,7 @@ const replaceMock = vi.fn((href: string) => {
 const pushMock = vi.fn();
 const refetchMock = vi.fn();
 const usePlanningLinesMock = vi.fn();
+const statsMock = vi.hoisted(() => ({ data: null as unknown, isLoading: false, error: null as Error | null, refetch: vi.fn() }));
 const auth = vi.hoisted(() => ({ role: "GIOF_GESTOR" }));
 let currentQuery = "";
 
@@ -30,7 +31,7 @@ vi.mock("@/stores/auth-store", () => ({
 vi.mock("@/hooks/use-budget", () => ({
   useFiscalYears: () => ({ data: [] }),
   useOrganizationalUnits: () => ({ data: [] }),
-  usePlanningLineStats: () => ({ data: null, isLoading: false }),
+  usePlanningLineStats: () => statsMock,
   usePlanningLines: (filters: unknown) => usePlanningLinesMock(filters),
 }));
 const readiness = vi.hoisted(() => ({ enabled: true }));
@@ -59,9 +60,28 @@ describe("PlanningLinesPage code search", () => {
     auth.role = "GIOF_GESTOR";
     readiness.enabled = true;
     usePlanningLinesMock.mockReturnValue(planningLinesResult());
+    statsMock.data = null; statsMock.isLoading = false; statsMock.error = null;
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it("phase6 shows unavailable statistics independently of the list, keeps real zero and partial fields", () => {
+    statsMock.error = new Error("offline");
+    const { rerender } = render(<PlanningLinesPage />);
+    expect(screen.getByText("No se pudieron actualizar las estadísticas.")).toBeInTheDocument();
+    expect(screen.queryByText(/S\/\s*0[.,]00/)).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Buscar por código" })).toBeInTheDocument();
+    statsMock.error = null;
+    statsMock.data = { DRAFT: { count: 0, total: 0 }, SUBMITTED: { count: 7, total: 123 }, APPROVED: {} };
+    rerender(<PlanningLinesPage />);
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+    expect(screen.getAllByText("No disponible")).toHaveLength(2);
+    statsMock.isLoading = true;
+    rerender(<PlanningLinesPage />);
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("Actualizando estadísticas…")).toBeInTheDocument();
+  });
 
   it("shows only the named custom clear control for a nonempty code, never a native search cancel control", () => {
     const { rerender } = render(<PlanningLinesPage />);

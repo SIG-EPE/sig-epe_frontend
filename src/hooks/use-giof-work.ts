@@ -128,6 +128,7 @@ export function useGiofWorkLease() {
   const leaseRef = useRef<GiofWorkLease | null>(null);
   const aliasesRef = useRef<readonly string[]>([]);
   const operationGenerationRef = useRef(0);
+  const acquisitionGenerationRef = useRef(0);
 
   function beginOperation(): LeaseOperationFence {
     operationGenerationRef.current += 1;
@@ -159,17 +160,47 @@ export function useGiofWorkLease() {
   async function release(): Promise<void> {
     const current = leaseRef.current;
     if (!current) return;
-    beginOperation();
+    const fence = beginOperation();
     storeLease(null);
-    await api
-      .post<{ released: true }>("/giof-work/leases/release", {
+    try {
+      await api.post<{ released: true }>("/giof-work/leases/release", {
         pool: current.pool,
         requestId: current.requestId,
         expectedVersion: toExpectedVersion(current.assignmentVersion),
         token: current.token,
-      })
-      .catch(() => undefined);
-    invalidateRequestDomain(current.requestId);
+      });
+    } catch (reason) {
+      if (isOperationCurrent(fence))
+        setError(new Error(getGiofConflictMessage(reason)));
+      throw reason;
+    } finally {
+      invalidateRequestDomain(current.requestId);
+    }
+  }
+
+  function captureCommittedActionCompletion(): () => void {
+    const captured = leaseRef.current;
+    const acquisitionGeneration = acquisitionGenerationRef.current;
+    const credentialGeneration = getGiofLeaseCredentialGeneration();
+    // Solo revisión confirmada: el comando ya liberó este lease en su transacción.
+    // Capturar antes del POST evita que una respuesta tardía cierre otra adquisición.
+    return () => {
+      const current = leaseRef.current;
+      if (
+        !captured || !current ||
+        acquisitionGeneration !== acquisitionGenerationRef.current ||
+        credentialGeneration !== getGiofLeaseCredentialGeneration() ||
+        current.token !== captured.token ||
+        current.requestId !== captured.requestId ||
+        current.pool !== captured.pool ||
+        current.ownerId !== captured.ownerId ||
+        current.assignmentVersion !== captured.assignmentVersion
+      ) return;
+      beginOperation();
+      storeLease(null);
+      setError(null);
+      invalidateRequestDomain(captured.requestId);
+    };
   }
 
   async function acquire(
@@ -182,6 +213,7 @@ export function useGiofWorkLease() {
         "Este trabajo está disponible únicamente en modo de solo lectura.",
       );
     if (leaseRef.current?.requestId !== requestId) await release();
+    acquisitionGenerationRef.current += 1;
     setIsLoading(true);
     setError(null);
     const fence = beginOperation();
@@ -249,6 +281,7 @@ export function useGiofWorkLease() {
   useEffect(
     () => () => {
       operationGenerationRef.current += 1;
+      acquisitionGenerationRef.current += 1;
       const current = leaseRef.current;
       if (!current) return;
       unbindGiofLeaseCredential(current);
@@ -268,6 +301,7 @@ export function useGiofWorkLease() {
     lease,
     acquire,
     release,
+    captureCommittedActionCompletion,
     isLoading,
     error,
     clearError: () => setError(null),
@@ -990,7 +1024,11 @@ export function useGiofOwnershipCommands({
     setError(null);
     try {
       const result = await command();
-      await refreshQueues(requestId);
+      try {
+        await refreshQueues(requestId);
+      } catch {
+        setError(new Error("La asignación terminó, pero no se pudieron actualizar las bandejas. Actualízalas manualmente."));
+      }
       return result;
     } catch (reason) {
       if (reason instanceof ApiRequestError && reason.status === 409) {
@@ -1124,8 +1162,12 @@ export function useGiofSelfClaim({
       });
       invalidateQueryPrefixes([[QUERY_TAGS.GIOF_WORK, "claimable", pool]]);
       invalidateRequestDomain(input.requestId);
-      await refetchPoolQueue({ force: true });
-      await refetchClaimable({ force: true });
+      try {
+        await refetchPoolQueue({ force: true });
+        await refetchClaimable({ force: true });
+      } catch {
+        setError(new Error("La asignación terminó, pero no se pudieron actualizar las bandejas. Actualízalas manualmente."));
+      }
       return result;
     } catch (reason) {
       if (reason instanceof ApiRequestError && reason.status === 409) {

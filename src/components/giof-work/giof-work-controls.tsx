@@ -907,7 +907,7 @@ function GiofManagerBulkAssignmentBar({
       setTargetId("");
       setNote("");
       onClear();
-      await onSuccess();
+      await Promise.resolve(onSuccess()).catch(() => undefined);
     } catch (reason) {
       setBlockers(readBlockers(reason));
       setError(getGiofConflictMessage(reason));

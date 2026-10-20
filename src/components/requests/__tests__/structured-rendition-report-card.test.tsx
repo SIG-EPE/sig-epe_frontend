@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   refetchReportOrThrow: vi.fn(),
   report: null as RequestRenditionReport | null,
   reportError: null as Error | null,
+  reportLoading: false,
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
@@ -59,7 +60,7 @@ vi.mock("sonner", () => ({
 vi.mock("@/hooks/use-requests", () => ({
   useRequestDocuments: () => ({ documents: mocks.documents, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchDocuments }),
   useRequestReceiptReviews: () => ({ receipts: mocks.receipts, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchReceipts }),
-  useRequestRenditionReport: () => ({ report: mocks.report, error: mocks.reportError, isLoading: false, isRefreshing: false, refetch: mocks.refetchReport, refetchOrThrow: mocks.refetchReportOrThrow, upsertReportRow: vi.fn() }),
+  useRequestRenditionReport: () => ({ report: mocks.report, error: mocks.reportError, isLoading: mocks.reportLoading, isRefreshing: false, refetch: mocks.refetchReport, refetchOrThrow: mocks.refetchReportOrThrow, upsertReportRow: vi.fn() }),
   useRequestRenditionReportActions: () => ({
     addReceiptRow: mocks.addReceiptRow,
     createManualRow: mocks.createManualRow,
@@ -291,6 +292,7 @@ function createDeferred<T>() {
 
 describe("StructuredRenditionReportCard", () => {
   beforeEach(() => {
+    mocks.reportLoading = false;
     vi.clearAllMocks();
     Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", { value: vi.fn(), configurable: true });
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
@@ -298,6 +300,21 @@ describe("StructuredRenditionReportCard", () => {
     mocks.receipts = [];
     mocks.report = makeReport();
     mocks.reportError = null;
+  });
+
+  it("phase6 report KPIs do not invent zero or Preparing during loading/error but retain loaded zero", () => {
+    mocks.report = null; mocks.reportLoading = true;
+    const { rerender } = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    const kpis = screen.getByRole("region", { name: "Resumen del informe" });
+    expect(kpis).toHaveAttribute("aria-busy", "true");
+    expect(kpis).not.toHaveTextContent("Preparando");
+    expect(within(kpis).queryByText("0")).not.toBeInTheDocument();
+    mocks.reportLoading = false; mocks.reportError = new Error("offline");
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(within(kpis).getAllByText("No disponible")).toHaveLength(4);
+    mocks.reportError = null; mocks.report = makeReport({ rows: [], allocation_coverage: [] });
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(within(kpis).getAllByText("0")).toHaveLength(2);
   });
 
   it("renderiza filas, totales y cobertura por línea POA", () => {

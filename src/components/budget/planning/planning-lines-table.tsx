@@ -23,13 +23,13 @@ import { StatusBadge } from "./status-badge";
 import { RejectModal } from "./reject-modal";
 import { useAuthStore } from "@/stores/auth-store";
 import type { PlanningLine } from "@/types/budget";
-import { api } from "@/lib/api-client";
 import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import {
   getPlanningLineMutationErrorMessage,
   recoverFromPlanningLineStateConflict,
   approvePlanningLine,
+  submitPlanningLine,
 } from "@/hooks/use-budget";
 import { Badge } from "@/components/ui/badge";
 import { ROLE_CODE, ROUTES } from "@/lib/constants";
@@ -112,9 +112,8 @@ export function PlanningLinesTable({ lines, isLoading, onRefetch }: PlanningLine
   async function handleSubmit(line: PlanningLine) {
     setLoadingLineId(line.id);
     try {
-      await api.post(`/budget/planning-lines/${line.id}/submit`);
+      await submitPlanningLine(line.id, line.fiscal_year_id);
       toast.success("Linea enviada");
-      onRefetch();
     } catch (error) {
       const conflictMessage = recoverFromPlanningLineStateConflict(error);
       toast.error(conflictMessage ?? getPlanningLineMutationErrorMessage(error) ?? "Error al enviar la linea");

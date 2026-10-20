@@ -7,6 +7,7 @@ import {
   useUploadRequestDocument,
 } from "@/hooks/use-requests";
 import { api } from "@/lib/api-client";
+import { setQueryCacheAuthNamespace } from "@/lib/query-cache";
 import {
   REQUEST_DOCUMENT_CATEGORY,
   REQUEST_TYPE,
@@ -85,6 +86,44 @@ function evidence(
 
 describe("useSupplierDocumentEvidence", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("retains confirmed evidence on refresh failure but keeps authorization blocked", async () => {
+    const refresh = deferred<SupplierDocumentEvidenceProjection>();
+    vi.mocked(api.get).mockResolvedValueOnce(evidence(true)).mockReturnValueOnce(refresh.promise);
+    const { result } = renderHook(() => useSupplierDocumentEvidence("request-1", REQUEST_TYPE.SUPPLIER_PAYMENT));
+    await waitFor(() => expect(result.current.isBlocking).toBe(false));
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.refetch(); });
+    expect(result.current.isRefreshing).toBe(true);
+    expect(result.current.evidence?.primary_satisfied).toBe(true);
+    expect(result.current.isBlocking).toBe(true);
+    await act(async () => { refresh.reject(new Error("offline")); await pending; });
+    expect(result.current.evidence?.primary_satisfied).toBe(true);
+    expect(result.current.error?.message).toBe("offline");
+    expect(result.current.isBlocking).toBe(true);
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["request", "session"])("clears confirmed evidence when %s identity changes and ignores the old response", async (change) => {
+    setQueryCacheAuthNamespace("phase6-a");
+    const old = deferred<SupplierDocumentEvidenceProjection>();
+    const next = deferred<SupplierDocumentEvidenceProjection>();
+    vi.mocked(api.get).mockResolvedValueOnce(evidence(true)).mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
+    const { result, rerender } = renderHook(({ id }) => useSupplierDocumentEvidence(id, REQUEST_TYPE.SUPPLIER_PAYMENT), { initialProps: { id: "request-1" } });
+    await waitFor(() => expect(result.current.isBlocking).toBe(false));
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.refetch(); });
+    if (change === "session") setQueryCacheAuthNamespace("phase6-b");
+    rerender({ id: change === "request" ? "request-2" : "request-1" });
+    expect(result.current.evidence).toBeNull();
+    expect(result.current.isInitialLoading).toBe(true);
+    await act(async () => { old.resolve(evidence(true, "old")); await pending; });
+    expect(result.current.evidence).toBeNull();
+    await act(async () => { next.resolve(evidence(false, "new")); await next.promise; });
+    expect(result.current.evidence?.documents[0]?.id).toBe("new");
+    expect(result.current.isBlocking).toBe(true);
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
 
   it("upserts committed evidence immediately and ignores the older GET", async () => {
     const stale = deferred<SupplierDocumentEvidenceProjection>();

@@ -59,21 +59,19 @@ describe("useBalance", () => {
     await waitFor(() => expect(result.current.isInitialLoading).toBe(false));
 
     expect(api.get).toHaveBeenCalledTimes(1);
-    expect(api.get).toHaveBeenCalledWith("/budget/balance/fy-1?org_unit_id=org-1");
+    expect(api.get).toHaveBeenCalledWith("/budget/balance/fy-1?org_unit_id=org-1", { signal: expect.any(AbortSignal) });
     expect(result.current.data?.available).toBe(70);
   });
 
-  it("mantiene datos previos durante refetch forzado e ignora respuestas obsoletas", async () => {
+  it("mantiene datos previos y espera una sola lectura forzada concurrente", async () => {
     vi.mocked(api.get).mockResolvedValueOnce(makeBalance({ available: 70 }));
     const { result } = renderHook(() => useBalance("fy-1"));
 
     await waitFor(() => expect(result.current.data?.available).toBe(70));
 
     const slow = deferred<BalanceData>();
-    const fast = deferred<BalanceData>();
     vi.mocked(api.get)
-      .mockReturnValueOnce(slow.promise)
-      .mockReturnValueOnce(fast.promise);
+      .mockReturnValueOnce(slow.promise);
 
     let slowRefetch!: Promise<void>;
     let fastRefetch!: Promise<void>;
@@ -87,13 +85,15 @@ describe("useBalance", () => {
       fastRefetch = result.current.refetch({ force: true });
     });
 
+    expect(api.get).toHaveBeenCalledTimes(2);
+    const settled = vi.fn();
+    void slowRefetch.then(settled);
+    void fastRefetch.then(settled);
+    await act(async () => { await Promise.resolve(); });
+    expect(settled).not.toHaveBeenCalled();
     await act(async () => {
-      fast.resolve(makeBalance({ available: 90 }));
-      await fastRefetch;
-    });
-    await act(async () => {
-      slow.resolve(makeBalance({ available: 10 }));
-      await slowRefetch;
+      slow.resolve(makeBalance({ available: 90 }));
+      await Promise.all([slowRefetch, fastRefetch]);
     });
 
     expect(result.current.data?.available).toBe(90);

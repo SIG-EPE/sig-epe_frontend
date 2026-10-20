@@ -4,12 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api-client";
 import { formatRequestCurrency } from "@/lib/requests";
 import { RequestDetailPage } from "@/components/requests/request-detail-page";
-import { REQUEST_TYPE, type FxValuation, type PaymentRequest, type RequestPayment } from "@/types/requests";
+import { REQUEST_TYPE, type FxValuation, type RequestDetail, type RequestDetailPayment } from "@/types/requests";
+import { makeDetail, makeDetailPayment } from "./fixtures/detail-fixtures";
+import { makeEditor } from "./fixtures/editor-fixtures";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   refetch: vi.fn(),
   useRequest: vi.fn(),
+  role: "SOLICITANTE_EPE",
+  documentsCard: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -20,13 +24,14 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/stores/auth-store", () => ({
   useAuthStore: (selector: (state: unknown) => unknown) => selector({
-    user: { id: "user-1", role: { code: "SOLICITANTE_EPE" } },
+    user: { id: "user-1", role: { code: mocks.role } },
   }),
 }));
 
+vi.mock("@/hooks/use-request-detail", () => ({ useRequestDetail: () => mocks.useRequest() }));
 vi.mock("@/hooks/use-requests", () => ({
-  useRequest: () => mocks.useRequest(),
   useRequestDocuments: () => ({ documents: [], isLoading: false, refetch: vi.fn() }),
+  useRequestReceiptReviews: () => ({ receipts: [], isLoading: false, error: null, refetch: vi.fn() }),
   useRequestRenditionReport: () => ({ report: null, isLoading: false, refetch: vi.fn() }),
   useSettlementContext: () => ({ context: null, isLoading: false, refetch: vi.fn() }),
   useApproveRequest: () => ({ approveRequest: vi.fn(), isLoading: false }),
@@ -37,7 +42,7 @@ vi.mock("@/hooks/use-requests", () => ({
 }));
 
 vi.mock("@/hooks/use-giof-work", () => ({
-  useAutoAcquireGiofWorkLease: () => ({ release: vi.fn() }),
+  useAutoAcquireGiofWorkLease: () => ({ release: vi.fn(), captureCommittedActionCompletion: () => vi.fn() }),
 }));
 
 vi.mock("@/hooks/use-drive-projection-polling", () => ({
@@ -45,7 +50,7 @@ vi.mock("@/hooks/use-drive-projection-polling", () => ({
 }));
 
 vi.mock("@/components/requests/request-documents-card", () => ({
-  RequestDocumentsCard: () => null,
+  RequestDocumentsCard: (props: unknown) => { mocks.documentsCard(props); return null; },
 }));
 vi.mock("@/components/requests/request-extra-documents-modal", () => ({
   RequestExtraDocumentsModal: () => null,
@@ -60,11 +65,11 @@ const valuation: FxValuation = {
   final_confirmed_by: null, origin_execution_id: null,
 };
 
-function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
-  return {
+function makeRequest(overrides: Partial<RequestDetail> = {}): RequestDetail {
+  return makeDetail({
     id: "request-secret", request_code: "USD-100", sequential_number: null,
     request_type: REQUEST_TYPE.SUPPLIER_PAYMENT, status: "PAID", fiscal_year: 2026,
-    requested_amount: 100, currency: "USD", concept: "Detalle mensual",
+    requested_amount: "100.00", currency: "USD", concept: "Detalle mensual",
     requester_id: "user-1", budget_planning_line_id: null, budget_month: 9,
     organizational_unit_id: null, scheduled_rendition_at: null,
     related_request_id: null, supplier_ruc: null, supplier_name: null,
@@ -78,22 +83,21 @@ function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
     fx_policy_version: "MONTHLY_V1", valuation,
     monthly_fx_applied_close_month: null, monthly_fx_applied_close_rate: null,
     ...overrides,
-  };
+  });
 }
 
-function makePayment(overrides: Partial<RequestPayment> = {}): RequestPayment {
-  return {
+function makePayment(overrides: Partial<RequestDetailPayment> = {}): RequestDetailPayment {
+  return makeDetailPayment({
     id: "payment-1", payment_request_id: "request-secret",
     paid_at: "2026-09-15T10:00:00Z", operation_reference: null,
-    amount_paid: 100, bank_commission: null, notes: null,
-    proof_document_id: null, registered_by_id: "giof-1",
-    created_at: "2026-09-15T10:00:00Z", updated_at: "2026-09-15T10:00:00Z",
+    amount_paid: 100,
+    proof_document_id: null,
     valuation, monthly_fx_reference: { year: 2026, month: 9, reference_rate: "3.75" },
     ...overrides,
-  };
+  });
 }
 
-function loadRequest(request: PaymentRequest): void {
+function loadRequest(request: RequestDetail): void {
   mocks.useRequest.mockReturnValue({
     request, isInitialLoading: false, isRefreshing: false, error: null,
     refetch: mocks.refetch, patchRequest: vi.fn(),
@@ -205,6 +209,44 @@ describe("RequestDetailPage actual valuation integration", () => {
     expect(screen.getByText(/PEN 100.00.*Identidad PEN/)).toBeInTheDocument();
     expect(screen.getByText(formatRequestCurrency(100, "PEN").replace(/\s/g, " "))).toBeInTheDocument();
     expect(screen.queryByText(/Referencia bancaria|TC de cierre|TC final confirmado/)).not.toBeInTheDocument();
+  });
+});
+
+describe("RequestDetailPage contrato DETAIL y flujo de lectura", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.role = "SOLICITANTE_EPE"; });
+
+  it.each(["DRAFT", "SUBMITTED", "OBSERVED", "PAID", "BANK_REJECTED"] as const)("%s preserva datos bancarios, POA raíz y documentos readonly", (status) => {
+    const line = makeEditor().allocations[0].planning_line;
+    loadRequest(makeRequest({ status: status === "BANK_REJECTED" ? "APPROVED" : status,
+      payment: status === "BANK_REJECTED" ? makeDetailPayment({ status: "BANK_REJECTED" }) : null,
+      planning_line: line, bank_account: "123-456", bank_cci: "00212345678901234567" }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText("123-456")).toBeInTheDocument();
+    expect(screen.getByText("00212345678901234567")).toBeInTheDocument();
+    expect(screen.getByText(/POA-1.*Línea de prueba/)).toBeInTheDocument();
+    expect(mocks.documentsCard).toHaveBeenLastCalledWith(expect.objectContaining({ readOnly: true, documentsResource: expect.objectContaining({ documents: [] }) }));
+    expect(screen.queryByText("Acciones de revisión")).not.toBeInTheDocument();
+  });
+
+  it("OBSERVED muestra observación y actor desde el DTO sin grafo FULL", () => {
+    loadRequest(makeRequest({ status: "OBSERVED", observations: [{
+      id: "ob-1", payment_request_id: "request-secret", observer_id: "reviewer", observer: { id: "reviewer", firstName: "Ana", lastName: "Revisora" },
+      field_reference: "Concepto", comment: "Corregir concepto", is_resolved: false, resolved_at: null,
+      created_at: "2026-09-03T10:00:00Z", updated_at: "2026-09-03T10:00:00Z",
+    }], statusHistory: [{ id: "history-1", payment_request_id: "request-secret", from_status: "SUBMITTED", to_status: "OBSERVED",
+      actor_id: "reviewer", actor_role: "GIOF_GESTOR", actor: { first_name: "Ana", last_name: "Revisora" }, reason: null, comment: "Historial real", created_at: "2026-09-03T10:00:00Z" }] }));
+    render(<RequestDetailPage />);
+    expect(screen.getAllByText("Corregir concepto")).toHaveLength(2);
+    expect(screen.getByText("Revisor: Ana Revisora")).toBeInTheDocument();
+  });
+
+  it("GIOF SUBMITTED de otro actor conserva banner readonly y oculta revisión", () => {
+    mocks.role = "GIOF_GESTOR";
+    loadRequest(makeRequest({ status: "SUBMITTED", giof_work: { pool: "REQUEST", assignmentVersion: "2", assigneeId: "other",
+      assigneeName: "Otra persona", canEdit: false, canAcquire: false, readOnly: true } }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText(/Vista de solo lectura/)).toBeInTheDocument();
+    expect(screen.queryByText("Acciones de revisión")).not.toBeInTheDocument();
   });
 });
 

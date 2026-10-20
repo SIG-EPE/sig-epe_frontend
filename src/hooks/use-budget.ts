@@ -5,13 +5,16 @@
 // Hooks para consumo del API de presupuesto
 // -------------------------------------------------------
 
-import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { beginPoaMutation, beginPoaFundingMutation, beginPoaAllocationMutation, rememberPoaAllocation, usePoaLineMutationVersion, poaYearTag, rememberPoaLine, usePoaMutationVersion } from "@/hooks/use-poa-mutation-version";
+import { usePoaCachedResource } from "@/hooks/use-poa-cached-resource";
 import { toast } from "sonner";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { useCachedResource } from "@/hooks/use-cached-resource";
 import type { PlanningType } from "@/lib/planning-types";
 import {
   cachedQuery,
+  getQueryCacheAuthNamespace,
   invalidateQueryTag,
   logQueryCacheDiagnostic,
   QUERY_CACHE_TTL_MS,
@@ -42,11 +45,16 @@ export const PLANNING_LINE_STATE_CONFLICT_CODE = "PLANNING_LINE_STATE_CONFLICT";
 export const PLANNING_LINE_STATE_CONFLICT_MESSAGE =
   "La línea POA cambió de estado y la operación ya no puede completarse. Actualiza para ver su estado actual.";
 
-const EMPTY_PLANNING_LINE_STATS: PlanningLineStats = {
-  DRAFT: { count: 0, total: 0 },
-  SUBMITTED: { count: 0, total: 0 },
-  APPROVED: { count: 0, total: 0 },
-  REJECTED: { count: 0, total: 0 },
+interface PlanningLineStatDisplayBucket {
+  count: number | undefined;
+  total: number | undefined;
+}
+type PlanningLineStatsDisplay = Record<keyof PlanningLineStats, PlanningLineStatDisplayBucket>;
+const EMPTY_PLANNING_LINE_STATS: PlanningLineStatsDisplay = {
+  DRAFT: { count: undefined, total: undefined },
+  SUBMITTED: { count: undefined, total: undefined },
+  APPROVED: { count: undefined, total: undefined },
+  REJECTED: { count: undefined, total: undefined },
 };
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -61,7 +69,7 @@ function isPlanningLineStatsResponse(
 
 function normalizePlanningLineStats(
   response: PlanningLineStats | PlanningLineStatsResponse,
-): PlanningLineStats {
+): PlanningLineStatsDisplay {
   const source = isPlanningLineStatsResponse(response)
     ? response.stats
     : response;
@@ -69,13 +77,13 @@ function normalizePlanningLineStats(
     ? source
     : {};
 
-  return PLANNING_LINE_STAT_KEYS.reduce<PlanningLineStats>((acc, key) => {
+  return PLANNING_LINE_STAT_KEYS.reduce<PlanningLineStatsDisplay>((acc, key) => {
     const bucket = sourceRecord[key];
     const bucketRecord = isObjectRecord(bucket) ? bucket : {};
     const count =
-      typeof bucketRecord.count === "number" ? bucketRecord.count : 0;
+      typeof bucketRecord.count === "number" ? bucketRecord.count : undefined;
     const total =
-      typeof bucketRecord.total === "number" ? bucketRecord.total : 0;
+      typeof bucketRecord.total === "number" ? bucketRecord.total : undefined;
 
     return {
       ...acc,
@@ -102,6 +110,9 @@ export function useBalance(
   fiscalYearId: string,
   filters?: BalanceFilters,
 ): UseBalanceReturn {
+  const version = usePoaMutationVersion(fiscalYearId);
+  const session = getQueryCacheAuthNamespace();
+  const [loadedSession, setLoadedSession] = useState<string | null>(null);
   const [data, setData] = useState<BalanceData | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -132,15 +143,20 @@ export function useBalance(
         const path = `/budget/balance/${fiscalYearId}${queryString ? `?${queryString}` : ""}`;
 
         const result = await cachedQuery({
-          key: ["budget", "balance", fiscalYearId, filters ?? {}],
+          key: ["budget", "balance", fiscalYearId, filters ?? {}, version],
           ttlMs: QUERY_CACHE_TTL_MS.DASHBOARD,
           tags: ["budget", "dashboard"],
           force: options?.force === true,
-          queryFn: () => api.get<BalanceData>(path),
+          queryFn: async (signal) => {
+            const result = await api.get<BalanceData>(path, { signal });
+            if (signal.aborted || session !== getQueryCacheAuthNamespace()) throw new DOMException("Lectura obsoleta", "AbortError");
+            return result;
+          },
         });
-        if (requestSequenceRef.current === requestSequence) {
+        if (requestSequenceRef.current === requestSequence && session === getQueryCacheAuthNamespace()) {
           dataRef.current = result;
           setData(result);
+          setLoadedSession(session);
         } else {
           logQueryCacheDiagnostic("stale-response-ignore", [
             "budget",
@@ -150,7 +166,7 @@ export function useBalance(
           ]);
         }
       } catch (e) {
-        if (requestSequenceRef.current === requestSequence) {
+        if (requestSequenceRef.current === requestSequence && session === getQueryCacheAuthNamespace()) {
           setError(
             e instanceof Error
               ? e
@@ -168,6 +184,8 @@ export function useBalance(
       fiscalYearId,
       authIsLoading,
       accessToken,
+      version,
+      session,
       filters?.org_unit_id,
       filters?.territory_id,
     ],
@@ -176,10 +194,11 @@ export function useBalance(
   useEffect(() => {
     if (authIsLoading || !accessToken) return;
     void refetch();
+    return () => { requestSequenceRef.current += 1; };
   }, [refetch, authIsLoading, accessToken]);
 
   return {
-    data,
+    data: loadedSession === session ? data : null,
     isLoading: isInitialLoading,
     isInitialLoading,
     isRefreshing,
@@ -454,22 +473,6 @@ export interface PlanningLinesResponse {
   limit: number;
 }
 
-// Notificación acotada a aprobaciones; invalidar el caché por sí solo no actualiza hooks montados.
-let approvalGeneration = 0;
-const approvalListeners = new Set<() => void>();
-function subscribeApproval(listener: () => void) {
-  approvalListeners.add(listener);
-  return () => { approvalListeners.delete(listener); };
-}
-function getApprovalGeneration() { return approvalGeneration; }
-function notifyApproval() {
-  approvalGeneration += 1;
-  approvalListeners.forEach((listener) => listener());
-}
-function useApprovalGeneration() {
-  return useSyncExternalStore(subscribeApproval, getApprovalGeneration, () => 0);
-}
-
 // -------------------------------------------------------
 // usePlanningLines — lista paginada con filtros
 // GET /budget/planning-lines
@@ -483,15 +486,16 @@ export function usePlanningLines(filters?: {
   code?: string;
   page?: number;
 }) {
-  const approvalVersion = useApprovalGeneration();
+  const approvalVersion = usePoaMutationVersion(filters?.fiscal_year_id);
+  const session = getQueryCacheAuthNamespace();
   const code = filters?.code?.trim() || undefined;
   const normalizedFilters = filters ? { ...filters, code } : {};
-  const resource = useCachedResource<PlanningLinesResponse>({
+  const resource = useCachedResource<{ session: string; response: PlanningLinesResponse }>({
     key: [QUERY_TAGS.BUDGET, "planning-lines", normalizedFilters, approvalVersion],
     ttlMs: QUERY_CACHE_TTL_MS.MUTABLE_LIST,
-    tags: [QUERY_TAGS.BUDGET, QUERY_TAGS.POA],
+    tags: [QUERY_TAGS.BUDGET, QUERY_TAGS.POA, poaYearTag(filters?.fiscal_year_id)],
     errorMessage: "Error al cargar lineas",
-    queryFn: (signal) => {
+    queryFn: async (signal) => {
       const params = new URLSearchParams();
       if (filters?.fiscal_year_id)
         params.set("fiscal_year_id", filters.fiscal_year_id);
@@ -502,10 +506,13 @@ export function usePlanningLines(filters?: {
       if (filters?.page) params.set("page", String(filters.page));
 
       const query = params.toString() ? `?${params.toString()}` : "";
-      return api.get<PlanningLinesResponse>(`/budget/planning-lines${query}`, { signal });
+      const response = await api.get<PlanningLinesResponse>(`/budget/planning-lines${query}`, { signal });
+      if (getQueryCacheAuthNamespace() !== session || signal.aborted) throw new DOMException("Lectura obsoleta", "AbortError");
+      response.lines.forEach((line) => rememberPoaLine(line, session));
+      return { session, response };
     },
   });
-  const data = resource.data;
+  const data = resource.data?.session === session ? resource.data.response : null;
 
   return {
     lines: data?.lines ?? [],
@@ -529,6 +536,10 @@ export function usePlanningLine(
   id: string,
   options: { measureAuthority?: "source" | "operational" } = {},
 ) {
+  const fundingVersion = usePoaLineMutationVersion(id, true);
+  const session = getQueryCacheAuthNamespace();
+  const callbackSession = session;
+  const [loadedSession, setLoadedSession] = useState<string | null>(null);
   const [data, setData] = useState<PlanningLine | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -539,6 +550,9 @@ export function usePlanningLine(
   const accessToken = useAuthStore((state) => state.accessToken);
 
   const refetch = useCallback(async () => {
+    if (!id || authIsLoading || !accessToken) return null;
+    if (callbackSession !== getQueryCacheAuthNamespace()) return null;
+    const session = getQueryCacheAuthNamespace();
     const sequence = ++requestSequenceRef.current;
     requestControllerRef.current?.abort();
     const controller = new AbortController();
@@ -554,14 +568,20 @@ export function usePlanningLine(
         `/budget/planning-lines/${id}${query}`,
         { signal: controller.signal },
       );
-      if (requestSequenceRef.current === sequence) setData(result);
+      if (requestSequenceRef.current === sequence && session === getQueryCacheAuthNamespace()) {
+        rememberPoaLine(result, session);
+        setData(result);
+        setLoadedSession(`${session}:${id}`);
+        return result;
+      }
     } catch (e) {
-      if (requestSequenceRef.current === sequence && !controller.signal.aborted)
+      if (requestSequenceRef.current === sequence && !controller.signal.aborted && session === getQueryCacheAuthNamespace())
         setError(e instanceof Error ? e.message : "Error al cargar linea");
     } finally {
       if (requestSequenceRef.current === sequence) setIsLoading(false);
     }
-  }, [id, options.measureAuthority]);
+    return null;
+  }, [id, options.measureAuthority, authIsLoading, accessToken, fundingVersion, callbackSession]);
 
   useEffect(() => {
     if (!id || authIsLoading || !accessToken) return;
@@ -571,14 +591,16 @@ export function usePlanningLine(
   }, [id, refetch, authIsLoading, accessToken]);
 
   const applyApprovedLine = (approvedLine: PlanningLine) => {
+    if (session !== getQueryCacheAuthNamespace() || approvedLine.id !== id) return;
     requestSequenceRef.current += 1;
     requestControllerRef.current?.abort();
     setData(approvedLine);
+    setLoadedSession(`${getQueryCacheAuthNamespace()}:${id}`);
     setError(null);
     setIsLoading(false);
   };
 
-  return { line: data, isLoading, error, refetch, applyApprovedLine };
+  return { line: loadedSession === `${session}:${id}` ? data : null, isLoading, error, refetch, applyApprovedLine };
 }
 
 // -------------------------------------------------------
@@ -586,15 +608,19 @@ export function usePlanningLine(
 // POST /budget/planning-lines/:id/submit
 // -------------------------------------------------------
 
+export async function submitPlanningLine(id: string, fiscalYearId?: string): Promise<void> {
+  const publish = beginPoaMutation(id, fiscalYearId);
+  const result = await api.post<PlanningLine>(`/budget/planning-lines/${id}/submit`);
+  publish(result);
+}
+
 export function useSubmitPlanningLine(id: string) {
   const [isLoading, setIsLoading] = useState(false);
 
   const submit = async (): Promise<void> => {
     setIsLoading(true);
     try {
-      await api.post(`/budget/planning-lines/${id}/submit`);
-      invalidateQueryTag("poa");
-      invalidateQueryTag("budget");
+      await submitPlanningLine(id);
     } finally {
       setIsLoading(false);
     }
@@ -666,10 +692,9 @@ export function getSubmitPlanningLineErrorMessage(
 // -------------------------------------------------------
 
 export async function approvePlanningLine(id: string): Promise<PlanningLine> {
+  const publish = beginPoaMutation(id);
   const result = await api.post<PlanningLine>(`/budget/planning-lines/${id}/approve`);
-  invalidateQueryTag("poa");
-  invalidateQueryTag("budget");
-  notifyApproval();
+  publish(result);
   return result;
 }
 
@@ -697,11 +722,11 @@ export function useRejectPlanningLine(id: string) {
   const [isLoading, setIsLoading] = useState(false);
 
   const reject = async (body: { rejection_reason: string }): Promise<void> => {
+    const publish = beginPoaMutation(id);
     setIsLoading(true);
     try {
-      await api.post(`/budget/planning-lines/${id}/reject`, body);
-      invalidateQueryTag("poa");
-      invalidateQueryTag("budget");
+      const result = await api.post<PlanningLine>(`/budget/planning-lines/${id}/reject`, body);
+      publish(result);
     } finally {
       setIsLoading(false);
     }
@@ -983,17 +1008,23 @@ export type UpdatePartnerAllocationDto = UpdateFundingSourceAllocationDto;
 // -------------------------------------------------------
 
 export function useFundingSourceAllocations(fiscalYearId?: string) {
-  const resource = useCachedResource<FundingSourceAllocation[]>({
+  const version = usePoaMutationVersion(fiscalYearId);
+  const resource = usePoaCachedResource<FundingSourceAllocation[]>({
     enabled: Boolean(fiscalYearId),
     key: [QUERY_TAGS.BUDGET, "funding-source-allocations", fiscalYearId],
     ttlMs: QUERY_CACHE_TTL_MS.MUTABLE_LIST,
     tags: [QUERY_TAGS.BUDGET],
     errorMessage: "Error al obtener aportes",
-    queryFn: () =>
-      api.get<FundingSourceAllocation[]>(
+    queryFn: async (signal) => {
+      const session = getQueryCacheAuthNamespace();
+      const result = await api.get<FundingSourceAllocation[]>(
         `/budget/funding-source-allocations?fiscal_year_id=${fiscalYearId}`,
-      ),
-  });
+        { signal },
+      );
+      result.forEach((allocation) => rememberPoaAllocation(allocation.id, allocation.fiscal_year_id, session));
+      return result;
+    },
+  }, version);
 
   return {
     data: resource.data,
@@ -1019,13 +1050,14 @@ export function useCreateFundingSourceAllocation() {
   const create = async (
     dto: CreateFundingSourceAllocationDto,
   ): Promise<FundingSourceAllocation> => {
+    const publish = beginPoaAllocationMutation(undefined, dto.fiscal_year_id);
     setIsLoading(true);
     try {
       const result = await api.post<FundingSourceAllocation>(
         "/budget/funding-source-allocations",
         dto,
       );
-      invalidateBudgetMutationCaches();
+      publish({ id: result.id, fiscal_year_id: result.fiscal_year_id });
       return result;
     } finally {
       setIsLoading(false);
@@ -1049,13 +1081,14 @@ export function useUpdateFundingSourceAllocation(id: string) {
   const update = async (
     dto: UpdateFundingSourceAllocationDto,
   ): Promise<FundingSourceAllocation> => {
+    const publish = beginPoaAllocationMutation(id);
     setIsLoading(true);
     try {
       const result = await api.patch<FundingSourceAllocation>(
         `/budget/funding-source-allocations/${id}`,
         dto,
       );
-      invalidateBudgetMutationCaches();
+      publish({ id: result.id, fiscal_year_id: result.fiscal_year_id });
       return result;
     } finally {
       setIsLoading(false);
@@ -1077,10 +1110,11 @@ export function useDeleteFundingSourceAllocation() {
   const [isLoading, setIsLoading] = useState(false);
 
   const remove = async (id: string): Promise<void> => {
+    const publish = beginPoaAllocationMutation(id);
     setIsLoading(true);
     try {
       await api.delete(`/budget/funding-source-allocations/${id}`);
-      invalidateBudgetMutationCaches();
+      publish();
     } finally {
       setIsLoading(false);
     }
@@ -1286,6 +1320,7 @@ export function useUpdatePlanningLineTerritory(id: string) {
   const update = async (
     territorySelection: PlanningLineTerritorySelectionInput,
   ): Promise<PlanningLine> => {
+    const publish = beginPoaMutation(id);
     setIsLoading(true);
     try {
       const result = await api.patch<PlanningLine>(
@@ -1294,7 +1329,7 @@ export function useUpdatePlanningLineTerritory(id: string) {
           territory_selection: territorySelection,
         },
       );
-      invalidateBudgetMutationCaches();
+      publish(result);
       return result;
     } finally {
       setIsLoading(false);
@@ -1310,12 +1345,13 @@ export function useUpdateDraftPlanningLineCost(id: string) {
   const pending = useRef(false);
 
   const update = async (dto: { unit_price: number; quantity: number }): Promise<PlanningLine> => {
+    const publish = beginPoaMutation(id);
     if (pending.current) throw new Error("Operación en curso");
     pending.current = true;
     setIsLoading(true);
     try {
       const result = await api.patch<PlanningLine>(`/budget/planning-lines/${id}`, dto);
-      invalidateBudgetMutationCaches();
+      publish(result);
       return result;
     } finally {
       pending.current = false;
@@ -1332,13 +1368,14 @@ export function useCreatePlanningLine() {
   const create = async (
     dto: CreatePlanningLineDto,
   ): Promise<{ id: string }> => {
+    const publish = beginPoaMutation(undefined, dto.fiscal_year_id);
     setIsLoading(true);
     try {
       const result = await api.post<{ id: string }>(
         "/budget/planning-lines",
         dto,
       );
-      invalidateBudgetMutationCaches();
+      publish(result);
       return result;
     } finally {
       setIsLoading(false);
@@ -1397,6 +1434,10 @@ export interface PartnerSuggestion {
 // -------------------------------------------------------
 
 export function useLineFundingSources(lineId: string) {
+  const version = usePoaLineMutationVersion(lineId);
+  const session = getQueryCacheAuthNamespace();
+  const sequenceRef = useRef(0);
+  const [loadedSession, setLoadedSession] = useState<string | null>(null);
   const [data, setData] = useState<LineFundingSource[] | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -1406,30 +1447,35 @@ export function useLineFundingSources(lineId: string) {
 
   const refetch = useCallback(async () => {
     if (!lineId || authIsLoading || !accessToken) return;
+    const sequence = ++sequenceRef.current;
     setIsLoading(true);
     setError(null);
     try {
       const result = await api.get<LineFundingSource[]>(
         `/budget/planning-lines/${lineId}/funding-sources`,
       );
-      setData(result);
+      if (sequence === sequenceRef.current && session === getQueryCacheAuthNamespace()) {
+        setData(result);
+        setLoadedSession(`${session}:${lineId}`);
+      }
     } catch (e) {
-      setError(
+      if (sequence === sequenceRef.current && session === getQueryCacheAuthNamespace()) setError(
         e instanceof Error
           ? e
           : new Error("Error al obtener fuentes de financiamiento de la línea"),
       );
     } finally {
-      setIsLoading(false);
+      if (sequence === sequenceRef.current) setIsLoading(false);
     }
-  }, [lineId, authIsLoading, accessToken]);
+  }, [lineId, authIsLoading, accessToken, version, session]);
 
   useEffect(() => {
     if (authIsLoading || !accessToken) return;
     void refetch();
+    return () => { sequenceRef.current += 1; };
   }, [refetch, authIsLoading, accessToken]);
 
-  return { data, isLoading, error, refetch };
+  return { data: loadedSession === `${session}:${lineId}` ? data : null, isLoading, error, refetch };
 }
 
 /** @deprecated Use useLineFundingSources */
@@ -1478,6 +1524,7 @@ export function useAddLineFundingSource() {
     lineId: string,
     fundingSourceId: string,
   ): Promise<LineFundingSource> => {
+    const publish = beginPoaFundingMutation(lineId);
     setIsLoading(true);
     try {
       const result = await api.post<LineFundingSource>(
@@ -1486,7 +1533,7 @@ export function useAddLineFundingSource() {
           funding_source_id: fundingSourceId,
         },
       );
-      invalidateBudgetMutationCaches();
+      publish();
       return result;
     } finally {
       setIsLoading(false);
@@ -1511,12 +1558,13 @@ export function useRemoveLineFundingSource() {
     lineId: string,
     fundingSourceId: string,
   ): Promise<void> => {
+    const publish = beginPoaFundingMutation(lineId);
     setIsLoading(true);
     try {
       await api.delete(
         `/budget/planning-lines/${lineId}/funding-sources/${fundingSourceId}`,
       );
-      invalidateBudgetMutationCaches();
+      publish();
     } finally {
       setIsLoading(false);
     }
@@ -1543,11 +1591,13 @@ export function useUpsertMonthly() {
   const upsert = async (
     lineId: string,
     dto: UpsertMonthlyDto,
-  ): Promise<void> => {
+  ): Promise<MonthlyEntry[]> => {
+    const publish = beginPoaMutation(lineId);
     setIsLoading(true);
     try {
-      await api.put(`/budget/planning-lines/${lineId}/monthly`, dto);
-      invalidateBudgetMutationCaches();
+      const result = await api.put<MonthlyEntry[]>(`/budget/planning-lines/${lineId}/monthly`, dto);
+      publish();
+      return result;
     } finally {
       setIsLoading(false);
     }
@@ -1565,8 +1615,11 @@ export function usePlanningLineStats(
   fiscalYearId?: string,
   orgUnitId?: string,
 ) {
-  const approvalVersion = useApprovalGeneration();
-  const [data, setData] = useState<PlanningLineStats | null>(null);
+  const approvalVersion = usePoaMutationVersion(fiscalYearId);
+  const session = getQueryCacheAuthNamespace();
+  const identity = `${session}:${fiscalYearId}:${orgUnitId}`;
+  const [data, setData] = useState<PlanningLineStatsDisplay | null>(null);
+  const [loadedSession, setLoadedSession] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const requestSequenceRef = useRef(0);
@@ -1584,6 +1637,7 @@ export function usePlanningLineStats(
       return;
     }
     if (authIsLoading || !accessToken) return;
+    const session = getQueryCacheAuthNamespace();
     const controller = new AbortController();
     requestControllerRef.current = controller;
     setIsLoading(true);
@@ -1595,18 +1649,20 @@ export function usePlanningLineStats(
       const result = await api.get<
         PlanningLineStats | PlanningLineStatsResponse
       >(`/budget/planning-lines/stats?${params.toString()}`, { signal: controller.signal });
-      if (requestSequenceRef.current === sequence) setData(normalizePlanningLineStats(result));
+      if (requestSequenceRef.current === sequence && session === getQueryCacheAuthNamespace()) {
+        setData(normalizePlanningLineStats(result));
+        setLoadedSession(identity);
+      }
     } catch (e) {
       if (requestSequenceRef.current !== sequence || controller.signal.aborted) return;
-      // Si el endpoint aún no existe, no crashear — retornar null silenciosamente
-      setData(null);
+      // Un fallo de refresco no convierte el último dato confirmado en cero.
       setError(
         e instanceof Error ? e : new Error("Error al obtener estadísticas"),
       );
     } finally {
       if (requestSequenceRef.current === sequence) setIsLoading(false);
     }
-  }, [fiscalYearId, orgUnitId, authIsLoading, accessToken]);
+  }, [fiscalYearId, orgUnitId, authIsLoading, accessToken, identity]);
 
   useEffect(() => {
     if (authIsLoading || !accessToken) return;
@@ -1614,7 +1670,7 @@ export function usePlanningLineStats(
     return () => { requestSequenceRef.current += 1; requestControllerRef.current?.abort(); };
   }, [refetch, authIsLoading, accessToken, approvalVersion]);
 
-  return { data, isLoading, error, refetch };
+  return { data: loadedSession === identity ? data : null, isLoading, error, refetch };
 }
 
 // -------------------------------------------------------
@@ -1685,13 +1741,14 @@ export function useAddManualExecution(lineId: string) {
       onError?: (e: Error) => void;
     },
   ): Promise<void> => {
+    const publish = beginPoaMutation(lineId);
     setIsLoading(true);
     try {
       await api.post<ManualExecution>(
         `/budget/planning-lines/${lineId}/manual-executions`,
         dto,
       );
-      invalidateBudgetMutationCaches();
+      publish();
       options?.onSuccess?.();
     } catch (e) {
       options?.onError?.(
@@ -1714,12 +1771,13 @@ export function useDeleteManualExecution(lineId: string) {
   const [isLoading, setIsLoading] = useState(false);
 
   const remove = async (execId: string): Promise<void> => {
+    const publish = beginPoaMutation(lineId);
     setIsLoading(true);
     try {
       await api.delete(
         `/budget/planning-lines/${lineId}/manual-executions/${execId}`,
       );
-      invalidateBudgetMutationCaches();
+      publish();
     } finally {
       setIsLoading(false);
     }

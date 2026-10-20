@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildBudgetExecutionDashboardPath,
@@ -6,7 +6,6 @@ import {
   buildOrgUnitExecutionDashboardPath,
   buildOrgUnitExecutionExportPath,
   buildOrgUnitExecutionDashboardOptionsPath,
-  downloadOrgUnitExecutionReport,
   getBudgetExecutionDashboard,
   getGiofOperationsDashboard,
   getOrgUnitExecutionDashboard,
@@ -33,6 +32,11 @@ it("labels POA exports as exact source plus current data", () => {
 });
 
 describe("dashboard API clients", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.stubGlobal("fetch", vi.fn());
@@ -161,6 +165,12 @@ describe("dashboard API clients", () => {
   });
 
   it("downloads org unit execution export through authenticated client", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "https://dashboard-test.invalid");
+    // API_URL se captura al importar: cargar el cliente con la base explícita del caso.
+    vi.resetModules();
+    const { downloadOrgUnitExecutionReport } = await import("@/lib/dashboard");
+    const { useAuthStore: downloadAuthStore } = await import("@/stores/auth-store");
+    downloadAuthStore.setState({ user: null, accessToken: "dashboard-token", isLoading: false });
     vi.mocked(fetch).mockResolvedValue(
       new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x78, 0x6c, 0x73, 0x78]), {
         status: 200,
@@ -174,11 +184,15 @@ describe("dashboard API clients", () => {
     const result = await downloadOrgUnitExecutionReport({ fiscal_year: 2026, selected_month: 7, org_unit_id: "org-1", search: "beca", top_n: 10 });
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:3001/budget/dashboard/org-unit-execution/export.xlsx?fiscal_year=2026&org_unit_id=org-1&selected_month=7&search=beca",
+      "https://dashboard-test.invalid/budget/dashboard/org-unit-execution/export.xlsx?fiscal_year=2026&org_unit_id=org-1&selected_month=7&search=beca",
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
     expect(getLastRequestHeaders().get("Authorization")).toBe("Bearer dashboard-token");
     expect(result.filename).toBe("programado-ejecutado.xlsx");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(
+      new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x78, 0x6c, 0x73, 0x78]),
+    );
   });
 
   it("sends auth header to org unit execution options endpoint", async () => {

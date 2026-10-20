@@ -132,7 +132,7 @@ export function PlanningLinesPage() {
   }, [debouncedCode]);
 
   // Stats para KPI cards
-  const { data: stats, isLoading: statsLoading } = usePlanningLineStats(
+  const { data: stats, isLoading: statsLoading, error: statsError, refetch: refetchStats } = usePlanningLineStats(
     effectiveFiscalYearId,
     orgUnitId || undefined,
   );
@@ -169,22 +169,22 @@ export function PlanningLinesPage() {
       key: "DRAFT",
       label: "Borrador",
       icon: FileText,
-      count: stats?.DRAFT.count ?? 0,
-      total: stats?.DRAFT.total ?? 0,
+      count: stats?.DRAFT?.count,
+      total: stats?.DRAFT?.total,
     },
     {
       key: "SUBMITTED",
       label: "Enviados",
       icon: Send,
-      count: stats?.SUBMITTED.count ?? 0,
-      total: stats?.SUBMITTED.total ?? 0,
+      count: stats?.SUBMITTED?.count,
+      total: stats?.SUBMITTED?.total,
     },
     {
       key: "APPROVED",
       label: "Aprobados",
       icon: CheckCircle2,
-      count: stats?.APPROVED.count ?? 0,
-      total: stats?.APPROVED.total ?? 0,
+      count: stats?.APPROVED?.count,
+      total: stats?.APPROVED?.total,
     },
   ] as const;
 
@@ -277,8 +277,14 @@ export function PlanningLinesPage() {
       </div>
 
       {/* KPI Cards */}
-      {statsLoading ? (
-        <div className="grid grid-cols-3 gap-4">
+      {statsError && <div role="alert" className="text-sm text-destructive">
+        <span>No se pudieron actualizar las estadísticas.</span>
+        {stats && <span> Se muestra el último estado confirmado.</span>}
+        <Button variant="outline" size="sm" disabled={statsLoading} onClick={() => void refetchStats().catch(() => undefined)}>Reintentar estadísticas</Button>
+      </div>}
+      {statsLoading && stats && <p role="status" className="text-sm text-muted-foreground">Actualizando estadísticas…</p>}
+      {statsLoading && !stats ? (
+        <div className="grid grid-cols-3 gap-4" aria-busy="true" aria-label="Cargando estadísticas">
           {Array.from({ length: 3 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full rounded-lg" />
           ))}
@@ -301,12 +307,12 @@ export function PlanningLinesPage() {
                       <Icon className="h-5 w-5 text-primary" />
                     </div>
                     <p className="text-3xl font-bold text-foreground">
-                      {count}
+                      {typeof count === "number" && Number.isFinite(count) ? count : "No disponible"}
                     </p>
                   </div>
                   <p className="mt-4 text-sm text-muted-foreground">{label}</p>
                   <p className="text-sm text-muted-foreground">
-                    {formatCurrency(cardTotal)}
+                    {typeof cardTotal === "number" && Number.isFinite(cardTotal) ? formatCurrency(cardTotal) : "No disponible"}
                   </p>
                 </CardContent>
               </Card>

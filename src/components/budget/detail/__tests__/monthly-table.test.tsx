@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -98,6 +98,83 @@ async function renderExpandedTable(entries: MonthlyEntry[]) {
 }
 
 describe("MonthlyTable", () => {
+  it("uses the new authoritative planned amount and balance in read mode", () => {
+    const { rerender } = render(<MonthlyTable lineId="line-1" entries={[makeMonthlyEntry()]} />);
+    rerender(<MonthlyTable lineId="line-1" entries={[makeMonthlyEntry({ planned_amount: 800 })]} />);
+    const row = screen.getByText("Mayo").closest("tr")!;
+    expect(within(row).getByText(/800\.00/)).toBeInTheDocument();
+    expect(within(row).getByText(/676\.55/)).toBeInTheDocument();
+    expect(within(row).getByText(/123\.45/)).toBeInTheDocument();
+  });
+
+  it("adopts clean revisions, preserves dirty drafts and resets on line changes", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry()]} />);
+    rerender(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry({ planned_amount: 800 })]} />);
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(800);
+    await user.clear(screen.getAllByRole("spinbutton")[4]);
+    await user.type(screen.getAllByRole("spinbutton")[4], "250");
+    rerender(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry({ planned_amount: 900 })]} />);
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(250);
+    rerender(<MonthlyTable lineId="line-2" editable entries={[makeMonthlyEntry({ planned_amount: 700 })]} />);
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(700);
+  });
+
+  it("resets a dirty draft on fiscal-year change without leaking it into read mode", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MonthlyTable lineId="line-1" fiscalYearId="fy-1" editable entries={[makeMonthlyEntry()]} />);
+    await user.clear(screen.getAllByRole("spinbutton")[4]);
+    await user.type(screen.getAllByRole("spinbutton")[4], "250");
+    rerender(<MonthlyTable lineId="line-1" fiscalYearId="fy-1" entries={[makeMonthlyEntry({ planned_amount: 800 })]} />);
+    expect(within(screen.getByText("Mayo").closest("tr")!).getByText(/800\.00/)).toBeInTheDocument();
+    rerender(<MonthlyTable lineId="line-1" fiscalYearId="fy-2" editable entries={[makeMonthlyEntry({ planned_amount: 900 })]} />);
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(900);
+  });
+
+  it("awaits authoritative reconciliation and preserves edits made during that read", async () => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    const reading = new Promise<void>((resolve) => { finish = resolve; });
+    const onSaved = vi.fn(() => reading);
+    mocks.upsert.mockResolvedValue([makeMonthlyEntry({ planned_amount: 250 })]);
+    const { rerender } = render(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry()]} onSaved={onSaved} />);
+    await user.clear(screen.getAllByRole("spinbutton")[4]);
+    await user.type(screen.getAllByRole("spinbutton")[4], "250");
+    await user.click(screen.getByRole("button", { name: "Guardar programación" }));
+    expect(onSaved).toHaveBeenCalledOnce();
+    await user.clear(screen.getAllByRole("spinbutton")[4]);
+    await user.type(screen.getAllByRole("spinbutton")[4], "275");
+    rerender(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry({ planned_amount: 250 })]} onSaved={onSaved} />);
+    await act(async () => { finish(); await reading; });
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(275);
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+    expect(mocks.upsert.mock.calls[0][1].distribution[4]).toEqual({ month: 5, planned_amount: 250 });
+  });
+
+  it("keeps the saved response then adopts new authoritative props after a clean save", async () => {
+    const user = userEvent.setup();
+    mocks.upsert.mockResolvedValue([makeMonthlyEntry({ planned_amount: 250 })]);
+    const onSaved = vi.fn(async () => undefined);
+    const { rerender } = render(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry()]} onSaved={onSaved} />);
+    await user.clear(screen.getAllByRole("spinbutton")[4]);
+    await user.type(screen.getAllByRole("spinbutton")[4], "250");
+    await user.click(screen.getByRole("button", { name: "Guardar programación" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(250);
+    rerender(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry({ planned_amount: 300 })]} onSaved={onSaved} />);
+    expect(screen.getAllByRole("spinbutton")[4]).toHaveValue(300);
+  });
+
+  it("reports refresh failure separately without repeating a confirmed PUT", async () => {
+    const user = userEvent.setup();
+    mocks.upsert.mockResolvedValue([makeMonthlyEntry({ planned_amount: 500 })]);
+    const onSaved = vi.fn(async () => { throw new Error("read failed"); });
+    render(<MonthlyTable lineId="line-1" editable entries={[makeMonthlyEntry()]} onSaved={onSaved} />);
+    await user.click(screen.getByRole("button", { name: "Guardar programación" }));
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining("se guardó, pero")));
+    expect(mocks.upsert).toHaveBeenCalledOnce();
+  });
+
   beforeEach(() => {
     mocks.role = "GIOF_MANAGER";
     manualExecutionsMock = [];

@@ -310,7 +310,7 @@ export function LineDetailPage() {
           selection={territoryRead.value}
           legacyLabel={legacyTerritoryLabel}
           canEdit={territoryFeatures.writeEnabled && line.status === "DRAFT" && (isGiof || line.created_by === user?.id)}
-          onUpdated={refetch}
+          onUpdated={async () => { await refetch(); }}
         />
       )}
 
@@ -353,11 +353,15 @@ export function LineDetailPage() {
         <h2 className="text-lg font-medium">Programación mensual</h2>
         <MonthlyTable
           lineId={line.id}
+          fiscalYearId={line.fiscal_year_id}
           totalCost={line.total_cost}
           entries={line.monthlyDistribution ?? line.monthly_distribution}
           editable={isGiof && line.status === "DRAFT"}
           lineStatus={line.status}
           onConflictRefetch={refetch}
+          onSaved={async () => {
+            if (!await refetch()) throw new Error("Detail refresh unavailable");
+          }}
           onExecutionCreated={refetch}
           onOpenManualExecution={canRecordExecution ? openManualExecution : undefined}
           executionRefresh={executionRefresh}

@@ -63,6 +63,10 @@ import {
   type RenditionBucket,
   type AdvanceSettlementCta,
   type PaymentRequest,
+  type RequestDetail,
+  type RequestEditor,
+  type RequestDetailPayment,
+  type RequestDetailProofDocument,
   type RenditionInboxCounts,
   type RenditionInboxRow,
   type RenditionSortDirection,
@@ -1377,7 +1381,7 @@ export function isRenditionDueSoon(row: RenditionDeadlineSource): boolean {
 export interface PaymentProofDisplayItem {
   id: string;
   label: string;
-  document: RequestDocument | null;
+  document: RequestDetailProofDocument | null;
   documentId: string | null;
   filename: string;
   url: string | null;
@@ -1902,7 +1906,7 @@ const OPERATION_NOTES: Partial<Record<RequestDocumentCategory, string>> = {
   [REQUEST_DOCUMENT_CATEGORY.PXQ]:
     "Anticipo: un PXQ activo por solicitud, general o de cualquier línea POA.",
   [REQUEST_DOCUMENT_CATEGORY.RECEIPT]:
-    "Reembolso: requiere comprobante permanente vinculado a la solicitud; no depende del OCR.",
+    "Reembolso: adjunta un documento de pago válido y vincúlalo a esta solicitud.",
 };
 
 export const REQUEST_DOCUMENT_PRESENTATION: Record<
@@ -2261,15 +2265,15 @@ export function getPaymentRequestParty(request: PaymentRequest): string {
 }
 
 export function getPaymentRequestCreatorDisplayName(
-  request: PaymentRequest,
+  request: Pick<PaymentRequest, "created_by_display_name" | "requester_name" | "requester"> | Pick<RequestDetail, "created_by_display_name" | "requester_name" | "requester">,
 ): string {
   const explicitDisplayName =
     request.created_by_display_name?.trim() || request.requester_name?.trim();
   if (explicitDisplayName) return explicitDisplayName;
 
   const requesterName = [
-    request.requester?.firstName,
-    request.requester?.lastName,
+    request.requester && ("first_name" in request.requester ? request.requester.first_name : request.requester.firstName),
+    request.requester && ("last_name" in request.requester ? request.requester.last_name : request.requester.lastName),
   ]
     .filter((value): value is string => Boolean(value?.trim()))
     .join(" ");
@@ -2677,7 +2681,7 @@ export function getPaymentProofDisplayItems(
     | "proofDocument"
     | "proof_entries"
     | "proofs"
-  > | null,
+  > | RequestDetailPayment | null,
 ): PaymentProofDisplayItem[] {
   if (!payment) return [];
 
@@ -2707,7 +2711,7 @@ export function getPaymentProofDisplayItems(
 
   if (items.length > 0) return items;
 
-  getRequestPaymentProofEntries(payment).forEach((proof) => {
+  getRequestPaymentProofEntries("proof_entries" in payment || "proofs" in payment ? payment : null).forEach((proof) => {
     const key =
       getPaymentProofDocumentKey(
         proof.proof_document_id,
@@ -3169,7 +3173,7 @@ export function getRequiredDocumentChecklist(
       category: REQUEST_DOCUMENT_CATEGORY.RECEIPT,
       label: "Comprobante real vinculado",
       description:
-        "Adjunta un comprobante activo vinculado a esta solicitud. No requiere PXQ ni éxito de OCR.",
+        "Adjunta un documento de pago válido y vincúlalo a esta solicitud.",
       required: true,
       satisfied: evidence.primarySatisfied,
       acceptedFormatsLabel: "PDF, JPG, JPEG o PNG",
@@ -3610,7 +3614,7 @@ export function getApiErrorMessages(error: unknown): string[] {
       INSTITUTIONAL_ISSUER_EXCLUDED:
         "El RUC institucional no puede registrarse como emisor de este comprobante. Corrige el proveedor antes de confirmar.",
       OCR_RETRY_IN_PROGRESS:
-        "Ya hay una lectura OCR en curso para este comprobante. Espera su resultado antes de reintentar.",
+        "Ya hay una lectura en curso para este comprobante. Espera su resultado antes de reintentar.",
     };
     if (code && paymentErrorMessages[code]) return [paymentErrorMessages[code]];
     if (error.status === 403)
@@ -3768,6 +3772,11 @@ export function getPlanningLineDisplay(
   const description = line.resource_description?.trim();
   if (code && description) return `${code} — ${description}`;
   return code ?? description ?? "—";
+}
+
+/** Raíz canónica EDITOR/DETAIL; FULL conserva su alias histórico sin modificar el DTO. */
+export function getPlanningLineSummary(request: PaymentRequest | RequestEditor | RequestDetail) {
+  return "view" in request ? request.planning_line : request.budgetPlanningLine;
 }
 
 export function isRequestReviewRole(roleCode?: string | null): boolean {

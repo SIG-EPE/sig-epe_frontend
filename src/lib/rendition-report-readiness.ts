@@ -3,7 +3,7 @@ import { LINE_RETURN_VALIDATION_STATUS, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUM
 
 // El DTO de cobertura no expone la ejecución ni el report_id de la devolución:
 // VALID es la validación canónica del servidor, no el estado editable del registro.
-export function getRenditionReportReadiness(request: PaymentRequest, report: RequestRenditionReport | null, documents: RequestDocument[]) {
+export function getRenditionReportReadiness(request: Pick<import("@/types/requests").RequestReadRequest, "id" | "request_type" | "currency" | "relatedRequest" | "related_request_id" | "allocations">, report: RequestRenditionReport | null, documents: RequestDocument[]) {
   const zeroIds = report?.zero_expense_allocation_ids ?? [];
   const coverage = report?.allocation_coverage ?? [];
   const covered = Boolean(report && report.request_id === request.id

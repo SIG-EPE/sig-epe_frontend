@@ -40,7 +40,6 @@ export function AllocationPage() {
 
   const [selectedFiscalYearId, setSelectedFiscalYearId] = useState<string>("");
   const [showCreate, setShowCreate] = useState(false);
-  const [refetchKey, setRefetchKey] = useState(0);
 
   // Seleccionar primer año fiscal disponible automáticamente
   useEffect(() => {
@@ -107,9 +106,9 @@ export function AllocationPage() {
       {/* Tabla */}
       {selectedFiscalYearId ? (
         <AllocationTable
-          key={`${selectedFiscalYearId}-${refetchKey}`}
+          key={selectedFiscalYearId}
           fiscalYearId={selectedFiscalYearId}
-          onRefetch={() => setRefetchKey((k) => k + 1)}
+          onRefetch={() => setShowCreate(false)}
         />
       ) : (
         <p className="py-8 text-center text-sm text-muted-foreground">
@@ -126,7 +125,7 @@ export function AllocationPage() {
           <AllocationForm
             fiscalYearId={selectedFiscalYearId}
             onClose={() => setShowCreate(false)}
-            onSuccess={() => setRefetchKey((k) => k + 1)}
+            onSuccess={() => setShowCreate(false)}
           />
         </DialogContent>
       </Dialog>

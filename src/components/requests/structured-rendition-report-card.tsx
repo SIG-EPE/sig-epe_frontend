@@ -35,6 +35,8 @@ import {
   REXAN_OUTCOME,
   type CreateManualRenditionRowInput,
   type PaymentRequest,
+  type RequestReadRequest,
+  type RequestFormAllocation,
   type RequestAllocation,
   type RequestDocument,
   type RequestReceiptReview,
@@ -45,7 +47,7 @@ import {
 } from "@/types/requests";
 
 interface StructuredRenditionReportCardProps {
-  request: PaymentRequest;
+  request: RequestReadRequest;
   guidanceAllocations?: RequestAllocation[];
   refreshSignal?: number;
   readOnly?: boolean;
@@ -91,7 +93,7 @@ interface RowFormState {
 interface AllocationOption {
   id: string;
   label: string;
-  allocation: RequestAllocation | null;
+  allocation: RequestFormAllocation | null;
 }
 
 const RENDITION_CHECKLIST_RESPONSIBLE = {
@@ -150,7 +152,7 @@ const EMPTY_ROW_FORM: RowFormState = {
   amount: "",
 };
 
-function getAllocationLabel(allocation: RequestAllocation, index: number): string {
+function getAllocationLabel(allocation: RequestFormAllocation, index: number): string {
   const lineLabel = getPlanningLineDisplay(allocation.planning_line ?? allocation.budgetPlanningLine);
   const amountLabel = Number(allocation.amount) > 0 ? ` · ${formatRequestCurrency(Number(allocation.amount), allocation.currency)}` : "";
   return `Línea ${index + 1}: ${lineLabel}${amountLabel}`;
@@ -167,7 +169,7 @@ function toDateInputValue(value?: string | null): string {
   return dateOnly;
 }
 
-function getAllocationOptions(request: PaymentRequest, report: RequestRenditionReport | null): AllocationOption[] {
+function getAllocationOptions(request: RequestReadRequest, report: RequestRenditionReport | null): AllocationOption[] {
   const options = new Map<string, AllocationOption>();
   const fallbackCurrency = report?.currency || request.currency;
 
@@ -487,7 +489,7 @@ function isActiveReturnProofDocument(document: RequestDocument): boolean {
 }
 
 export function StructuredRenditionReportCard({ request, guidanceAllocations = [], refreshSignal = 0, readOnly = false, hideBudgetClassification = false, reportResource, documentsResource, receiptsResource, onChanged, onReadinessChange, onLockChange }: StructuredRenditionReportCardProps) {
-  const internalReportState = useRequestRenditionReport(request.id);
+  const internalReportState = useRequestRenditionReport(request.id, !reportResource);
   const internalDocumentsState = useRequestDocuments(request.id, {
     enabled: !documentsResource,
   });
@@ -733,7 +735,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     ? loadedSpentAmount : null;
   const globalPreview = currentValidationUsable && !areMutationActionsBlocked
     ? reportReadiness.preview : null;
-  const payment = request.payment;
+  const payment = "payment" in request ? request.payment : undefined;
   const excessPaid = globalPreview?.outcome === REXAN_OUTCOME.EXCESS && request.status === REQUEST_STATUS.PAID
     && payment?.payment_request_id === request.id && Boolean(payment.paid_at)
     && toMoneyCents(payment.amount_paid) === toMoneyCents(globalPreview.balanceAmount)
@@ -764,7 +766,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
   useEffect(() => {
     if (refreshSignal === 0) return;
-    void refreshAll();
+    void refreshAll().catch((error: unknown) => toast.error(getApiErrorMessage(error)));
   }, [refreshSignal]);
 
   useEffect(() => {
@@ -1320,22 +1322,22 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         <CardDescription>Revisa comprobantes, completa filas y genera el informe final desde la información validada.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        {reportState.isLoading && !report ? <p className="rounded-md border p-4 text-sm text-muted-foreground">Cargando informe...</p> : null}
+        {reportState.isLoading && !report ? <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">Cargando informe...</p> : null}
         {reportState.isRefreshing ? <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="status">Actualizando informe en segundo plano…</p> : null}
         {reportState.error && !hasUnknownMutationResult ? (
           <Alert variant="destructive"><AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <span>No se pudo cargar el informe. Intenta nuevamente.</span>
-            <Button type="button" variant="outline" disabled={reportState.isLoading || reportState.isRefreshing} onClick={() => void reportState.refetch()}>
+            <span>No se pudo cargar el informe. Intenta nuevamente.{report ? " Se muestra el último estado confirmado." : ""}</span>
+            <Button type="button" variant="outline" disabled={reportState.isLoading || reportState.isRefreshing} onClick={() => void reportState.refetch().catch(() => undefined)}>
               Reintentar carga del informe
             </Button>
           </AlertDescription></Alert>
         ) : null}
 
-        <section className="grid gap-3 md:grid-cols-4">
-          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Gasto sustentado</p><p className="text-lg font-semibold">{spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report?.currency || request.currency)}</p></div>
-          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Filas registradas</p><p className="text-lg font-semibold">{rows.length}</p></div>
-          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Líneas POA pendientes</p><p className="text-lg font-semibold">{missingAllocations.length}</p></div>
-          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Estado</p><p className="text-lg font-semibold">{hasUnvalidatedZeroChanges || validationFailed ? "Pendiente de validación" : getReportStatusLabel(report)}</p></div>
+        <section aria-label="Resumen del informe" aria-busy={reportState.isLoading || reportState.isRefreshing} className="grid gap-3 md:grid-cols-4">
+          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Gasto sustentado</p><p className="text-lg font-semibold">{!report ? reportState.isLoading ? "Cargando…" : "No disponible" : spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report.currency || request.currency)}</p></div>
+          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Filas registradas</p><p className="text-lg font-semibold">{report ? rows.length : reportState.isLoading ? "Cargando…" : "No disponible"}</p></div>
+          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Líneas POA pendientes</p><p className="text-lg font-semibold">{report ? missingAllocations.length : reportState.isLoading ? "Cargando…" : "No disponible"}</p></div>
+          <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Estado</p><p className="text-lg font-semibold">{!report ? reportState.isLoading ? "Cargando…" : "No disponible" : hasUnvalidatedZeroChanges || validationFailed ? "Pendiente de validación" : getReportStatusLabel(report)}</p></div>
         </section>
 
         {request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? (

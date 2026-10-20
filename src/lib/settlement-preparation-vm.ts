@@ -4,6 +4,8 @@ import {
   REQUEST_RENDITION_REPORT_STATUS,
   REQUEST_STATUS,
   type PaymentRequest,
+  type RequestFormRequest,
+  type RequestFormAllocation,
   type RequestAllocation,
   type RequestDocument,
   type RequestReceiptReview,
@@ -119,7 +121,7 @@ export interface SettlementPreparationVm {
 }
 
 export interface BuildSettlementPreparationVmInput {
-  request: PaymentRequest;
+  request: Pick<RequestFormRequest, "allocations" | "status" | "currency">;
   activeStep: SettlementPreparationStep;
   documents: RequestDocument[];
   receipts: RequestReceiptReview[];
@@ -137,11 +139,11 @@ const STEP_LABELS: Record<SettlementPreparationStep, string> = {
   [SETTLEMENT_PREPARATION_STEP.GENERATE_AND_SUBMIT]: "Genera y envía",
 };
 
-function getAllocations(request: PaymentRequest, guidanceAllocations: RequestAllocation[]): RequestAllocation[] {
+function getAllocations(request: Pick<RequestFormRequest, "allocations">, guidanceAllocations: RequestAllocation[]): RequestFormAllocation[] {
   return (request.allocations?.length ?? 0) > 0 ? request.allocations ?? [] : guidanceAllocations;
 }
 
-function getAllocationLabel(allocation: RequestAllocation, index: number): string {
+function getAllocationLabel(allocation: RequestFormAllocation, index: number): string {
   const line = allocation.planning_line ?? allocation.budgetPlanningLine;
   const code = line?.line_code?.trim();
   const description = line?.resource_description?.trim();
@@ -155,7 +157,7 @@ function isActiveReceiptDocument(document: RequestDocument): boolean {
 }
 
 function buildLineTask(
-  allocation: RequestAllocation,
+  allocation: RequestFormAllocation,
   index: number,
   documents: RequestDocument[],
   receipts: RequestReceiptReview[],
@@ -226,7 +228,7 @@ function buildLineTask(
   };
 }
 
-function isGeneratedReportAligned(report: RequestRenditionReport | null, allocations: RequestAllocation[]): boolean {
+function isGeneratedReportAligned(report: RequestRenditionReport | null, allocations: RequestFormAllocation[]): boolean {
   if (!report?.settlement_report_document_id) return false;
   if (report.status !== REQUEST_RENDITION_REPORT_STATUS.EXPORTED && report.status !== REQUEST_RENDITION_REPORT_STATUS.SUBMITTED) return false;
   if (report.rows.length === 0 || report.totals.missing_allocations.length > 0) return false;

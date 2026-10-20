@@ -96,7 +96,7 @@ export interface BulkMarkPaidOrchestratorDependencies {
   saveRun: (scope: BulkMarkPaidRunScope, run: BulkMarkPaidRunState) => void;
   removeRun: (scope: BulkMarkPaidRunScope) => void;
   classifyPostError?: (error: unknown) => BulkMarkPaidPostErrorKind;
-  reconcileRun?: (run: BulkMarkPaidRunState) => Promise<MarkPaidItemResult[]>;
+  reconcileRun?: (run: BulkMarkPaidRunState, signal: AbortSignal) => Promise<MarkPaidItemResult[]>;
   now?: () => string;
 }
 
@@ -124,6 +124,7 @@ export interface BulkMarkPaidOrchestrator {
   resumeRecovery: () => Promise<BulkMarkPaidRunState>;
   cancel: () => void;
   discard: () => void;
+  abortRecovery: () => void;
 }
 
 function defaultId(): string {
@@ -401,6 +402,7 @@ export function createBulkMarkPaidOrchestrator(
 ): BulkMarkPaidOrchestrator {
   let state = initialRun;
   let executing = false;
+  let recoveryController: AbortController | null = null;
   if (getBulkMarkPaidScopeFingerprint(scope) !== initialRun.scopeFingerprint)
     throw new Error("La ejecución no pertenece a la sesión y página actuales.");
   const now = dependencies.now ?? (() => new Date().toISOString());
@@ -676,9 +678,15 @@ export function createBulkMarkPaidOrchestrator(
     resumeRecovery: async () => {
       if (state.phase !== BULK_MARK_PAID_RUN_PHASE.RECOVERY_REQUIRED)
         return state;
+      recoveryController?.abort();
+      const controller = new AbortController();
+      recoveryController = controller;
+      try {
       await refetch(true);
+      controller.signal.throwIfAborted();
       if (dependencies.reconcileRun) {
-        const reconciled = await dependencies.reconcileRun(state);
+        const reconciled = await dependencies.reconcileRun(state, controller.signal);
+        controller.signal.throwIfAborted();
         if (reconciled.length > 0) {
           update({
             type: BULK_MARK_PAID_RUN_ACTION.APPLY_RESULTS,
@@ -699,8 +707,12 @@ export function createBulkMarkPaidOrchestrator(
         }
       }
       return resumeFrom(BULK_MARK_PAID_RUN_PHASE.RECOVERY_REQUIRED);
+      } finally {
+        if (recoveryController === controller) recoveryController = null;
+      }
     },
     cancel: () => {
+      recoveryController?.abort();
       update({
         type: BULK_MARK_PAID_RUN_ACTION.PATCH,
         patch: { cancelRequested: true },
@@ -729,5 +741,6 @@ export function createBulkMarkPaidOrchestrator(
       }
     },
     discard: () => dependencies.removeRun(scope),
+    abortRecovery: () => recoveryController?.abort(),
   };
 }

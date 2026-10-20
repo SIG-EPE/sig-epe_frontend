@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { BULK_MARK_PAID_RUN_STORAGE_PREFIX } from "@/lib/bulk-mark-paid-run-storage";
 import { useAuthStore } from "../auth-store";
 import type { AuthUser } from "@/types/auth";
+import { cachedQuery, getQueryCacheAuthNamespace, readCachedQuery } from "@/lib/query-cache";
 
 const USER: AuthUser = {
   id: "user-1",
@@ -75,5 +76,18 @@ describe("auth scope for persisted bulk mark-paid runs", () => {
       ),
     ).toBeNull();
     expect(sessionStorage.getItem("unrelated")).toBe("retained");
+  });
+
+  it("isolates a replacement session of the same user but reuses cache on token renewal", async () => {
+    const store = useAuthStore.getState();
+    store.setAuth(USER, "token-a", { sessionExpiresAt: "2026-09-15T10:00:00.000Z" });
+    const original = getQueryCacheAuthNamespace();
+    await cachedQuery({ key: ["private"], ttlMs: 60_000, queryFn: async () => "old-session" });
+    store.setAuth(USER, "renewed-token", { sessionExpiresAt: "2026-09-15T10:00:00.000Z" });
+    expect(getQueryCacheAuthNamespace()).toBe(original);
+    expect(readCachedQuery(["private"])).toBe("old-session");
+    store.setAuth(USER, "new-session-token", { sessionExpiresAt: "2026-09-16T10:00:00.000Z" });
+    expect(getQueryCacheAuthNamespace()).not.toBe(original);
+    expect(readCachedQuery(["private"])).toBeNull();
   });
 });

@@ -4,7 +4,8 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useRequest, useSettlementContext } from "@/hooks/use-requests";
+import { useSettlementContext } from "@/hooks/use-requests";
+import { useRequestEditor } from "@/hooks/use-request-editor";
 import { ROUTES } from "@/lib/constants";
 import { getRequestEditStep, REQUEST_EDIT_STEP } from "@/lib/requests";
 import { REQUEST_STATUS, REQUEST_TYPE } from "@/types/requests";
@@ -16,7 +17,7 @@ export function EditRequestPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { request, isInitialLoading, isRefreshing, error, refetch } = useRequest(params.id);
+  const { request, isInitialLoading, isRefreshing, error, refetch } = useRequestEditor(params.id);
   const user = useAuthStore((state) => state.user);
   const isSettlement = request?.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT;
   const settlementContext = useSettlementContext(params.id, Boolean(isSettlement));
@@ -125,11 +126,11 @@ export function EditRequestPage() {
         settlementContextLoading={settlementContext.isLoading}
         onRetrySettlementContext={settlementContext.refetch}
         onRequestChanged={async () => {
-          await Promise.all([refetch({ background: true }), settlementContext.refetch({ background: true })]);
+          await Promise.all([refetch({ background: true, force: true }), settlementContext.refetch({ background: true })]);
         }}
         onRequestStateConflict={async () => {
           try {
-            await refetch({ background: true });
+            await refetch({ background: true, force: true });
           } catch {
             // El detalle vuelve a consultar su estado; no conservar el editor obsoleto.
           }

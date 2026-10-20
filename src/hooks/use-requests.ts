@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiRequestError } from "@/lib/api-client";
+import type { ReviewActionResponse, ReviewActionResult } from "@/types/requests";
 export { useBudgetPreview } from "@/hooks/use-request-currency";
 import {
   useCachedResource,
@@ -10,6 +11,7 @@ import {
 } from "@/hooks/use-cached-resource";
 import {
   cachedQuery,
+  getQueryCacheAuthNamespace,
   QUERY_CACHE_TTL_MS,
   stableSerialize,
 } from "@/lib/query-cache";
@@ -43,7 +45,6 @@ import type {
   CompletePaymentDetailsResponse,
   CreateManualRenditionRowInput,
   ApproveRequestDto,
-  CreateRequestDto,
   ObserveRequestDto,
   PaymentRequest,
   PaymentQueueFilters,
@@ -84,7 +85,6 @@ import type {
   SettlementContextResponse,
   SupplierDocumentEvidenceProjection,
   RequestType,
-  UpdateRequestDto,
   ExtraRequestDocumentMutationContext,
   ValidateRenditionReportInput,
 } from "@/types/requests";
@@ -842,124 +842,6 @@ export function useStartAdvanceSettlement() {
   return { startAdvanceSettlement, isLoading, error };
 }
 
-export function useRequest(id?: string) {
-  const [request, setRequest] = useState<PaymentRequest | null>(null);
-  const hasLoadedRequestRef = useRef(false);
-  const rexanPollCountRef = useRef(0);
-  const generationRef = useRef(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const [isInitialLoading, setIsInitialLoading] = useState(Boolean(id));
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-
-  const authIsLoading = useAuthStore((state) => state.isLoading);
-  const accessToken = useAuthStore((state) => state.accessToken);
-
-  const refetch = useCallback(
-    async (options?: RequestResourceRefetchOptions) => {
-      if (!id || authIsLoading || !accessToken) return;
-      const generation = ++generationRef.current;
-      abortControllerRef.current?.abort();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-      const background =
-        options?.background === true || hasLoadedRequestRef.current;
-      setIsInitialLoading(!background);
-      setIsRefreshing(background);
-      setError(null);
-      try {
-        const nextRequest = await api.get<PaymentRequest>(`/requests/${id}`, {
-          signal: controller.signal,
-        });
-        if (
-          generation !== generationRef.current ||
-          controller.signal.aborted
-        )
-          return;
-        setRequest(nextRequest);
-        hasLoadedRequestRef.current = true;
-      } catch (e) {
-        if (
-          generation !== generationRef.current ||
-          controller.signal.aborted ||
-          (e instanceof Error && e.name === "AbortError")
-        )
-          return;
-        setError(
-          e instanceof Error ? e : new Error("Error al cargar la solicitud"),
-        );
-      } finally {
-        if (generation === generationRef.current) {
-          if (abortControllerRef.current === controller)
-            abortControllerRef.current = null;
-          setIsInitialLoading(false);
-          setIsRefreshing(false);
-        }
-      }
-    },
-    [accessToken, authIsLoading, id],
-  );
-
-  useEffect(() => {
-    hasLoadedRequestRef.current = false;
-    rexanPollCountRef.current = 0;
-    setRequest(null);
-    setError(null);
-    if (!id || authIsLoading || !accessToken) {
-      setIsInitialLoading(false);
-      setIsRefreshing(false);
-      return;
-    }
-    void refetch();
-    return () => {
-      generationRef.current += 1;
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
-    };
-  }, [accessToken, authIsLoading, id, refetch]);
-
-  useEffect(() => {
-    const status = request?.rexan_activation?.status;
-    const shouldPoll =
-      status === "PENDING" || status === "PROCESSING" || status === "RETRYING";
-    if (!shouldPoll || rexanPollCountRef.current >= 10) {
-      if (!shouldPoll) rexanPollCountRef.current = 0;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      rexanPollCountRef.current += 1;
-      void refetch({ background: true });
-    }, 1_500);
-    return () => window.clearTimeout(timer);
-  }, [
-    refetch,
-    request?.rexan_activation?.attempt_count,
-    request?.rexan_activation?.status,
-  ]);
-
-  const patchRequest = (nextRequest: PaymentRequest): void => {
-    generationRef.current += 1;
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    hasLoadedRequestRef.current = true;
-    setRequest(nextRequest);
-    setError(null);
-    setIsInitialLoading(false);
-    setIsRefreshing(false);
-  };
-
-  return {
-    request,
-    data: request,
-    isInitialLoading,
-    isRefreshing,
-    isLoading: isInitialLoading,
-    error,
-    refetch,
-    patchRequest,
-  };
-}
-
 export function useSettlementContext(requestId?: string, enabled = true) {
   const [context, setContext] = useState<SettlementContextResponse | null>(
     null,
@@ -1035,6 +917,8 @@ export function useRequestDocuments(
   const [documents, setDocuments] = useState<RequestDocument[]>([]);
   const hasLoadedDocumentsRef = useRef(false);
   const generationRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const loadedIdentityRef = useRef<string | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(
     Boolean(requestId && enabled),
   );
@@ -1042,12 +926,20 @@ export function useRequestDocuments(
   const [error, setError] = useState<Error | null>(null);
 
   const authIsLoading = useAuthStore((state) => state.isLoading);
-  const accessToken = useAuthStore((state) => state.accessToken);
+  const accessToken = useAuthStore((state) => Boolean(state.accessToken));
+  useAuthStore((state) => state.user);
+  useAuthStore((state) => state.sessionExpiresAt);
+  const session = getQueryCacheAuthNamespace();
+  const identity = stableSerialize([session, requestId, enabled]);
 
   const refetch = useCallback(
     async (options?: RequestResourceRefetchOptions) => {
       if (!requestId || !enabled || authIsLoading || !accessToken) return;
+      if (session !== getQueryCacheAuthNamespace()) return;
       const generation = ++generationRef.current;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       const background =
         options?.background === true || hasLoadedDocumentsRef.current;
       setIsInitialLoading(!background);
@@ -1056,53 +948,68 @@ export function useRequestDocuments(
       try {
         const result = await api.get<RequestDocument[]>(
           `/requests/${requestId}/documents`,
+          { signal: controller.signal },
         );
-        if (generation !== generationRef.current) return;
+        if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
         setDocuments(result);
+        loadedIdentityRef.current = identity;
         hasLoadedDocumentsRef.current = true;
       } catch (e) {
-        if (generation !== generationRef.current) return;
+        if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
         setError(
           e instanceof Error ? e : new Error("Error al cargar documentos"),
         );
       } finally {
         if (generation !== generationRef.current) return;
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
         setIsInitialLoading(false);
         setIsRefreshing(false);
       }
     },
-    [accessToken, authIsLoading, enabled, requestId],
+    [accessToken, authIsLoading, enabled, requestId, session, identity],
   );
 
   useEffect(() => {
-    if (!requestId || !enabled) {
-      generationRef.current += 1;
-      setDocuments([]);
-      hasLoadedDocumentsRef.current = false;
-      setError(null);
+    setDocuments([]);
+    hasLoadedDocumentsRef.current = false;
+    setError(null);
+    if (!requestId || !enabled || authIsLoading || !accessToken) {
       setIsInitialLoading(false);
       setIsRefreshing(false);
       return;
     }
-    if (authIsLoading || !accessToken) return;
     void refetch();
-  }, [accessToken, authIsLoading, enabled, refetch, requestId]);
+    return () => {
+      generationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [accessToken, authIsLoading, enabled, refetch, requestId, identity]);
 
   const upsertDocument = (document: RequestDocument): void => {
+    if (session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
     generationRef.current += 1;
+    abortControllerRef.current?.abort();
+    loadedIdentityRef.current = identity;
     hasLoadedDocumentsRef.current = true;
     setDocuments((current) => upsertById(current, document));
+    setIsInitialLoading(false);
+    setIsRefreshing(false);
   };
   const removeDocument = (documentId: string): void => {
+    if (session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
     generationRef.current += 1;
+    abortControllerRef.current?.abort();
     setDocuments((current) =>
       current.filter((document) => document.id !== documentId),
     );
+    setIsInitialLoading(false);
+    setIsRefreshing(false);
   };
 
   return {
-    documents,
-    data: documents,
+    documents: accessToken && enabled && loadedIdentityRef.current === identity ? documents : [],
+    data: accessToken && enabled && loadedIdentityRef.current === identity ? documents : [],
     isInitialLoading,
     isRefreshing,
     isLoading: isInitialLoading,
@@ -1136,6 +1043,12 @@ export function useSupplierDocumentEvidence(
   const abortControllerRef = useRef<AbortController | null>(null);
   const authIsLoading = useAuthStore((state) => state.isLoading);
   const accessToken = useAuthStore((state) => state.accessToken);
+  const session = useAuthStore(() => getQueryCacheAuthNamespace());
+  const identity = `${session}:${requestId}:${enabled}:${Boolean(accessToken)}:${authIsLoading}`;
+  const identityRef = useRef(identity);
+  const currentIdentityRef = useRef(identity);
+  currentIdentityRef.current = identity;
+  const visibleEvidence = identityRef.current === identity ? evidence : null;
 
   const retry = useCallback(async (): Promise<void> => {
     if (!requestId || !enabled || authIsLoading || !accessToken) return;
@@ -1143,6 +1056,11 @@ export function useSupplierDocumentEvidence(
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    if (identityRef.current !== identity) {
+      identityRef.current = identity;
+      hasLoadedRef.current = false;
+      setEvidence(null);
+    }
     const background = hasLoadedRef.current;
     setIsInitialLoading(!background);
     setIsRefreshing(background);
@@ -1153,18 +1071,18 @@ export function useSupplierDocumentEvidence(
         `/requests/${requestId}/document-evidence`,
         { signal: controller.signal },
       );
-      if (generation !== generationRef.current) return;
+      if (generation !== generationRef.current || currentIdentityRef.current !== identity || session !== getQueryCacheAuthNamespace()) return;
       setEvidence(parseSupplierDocumentEvidence(response));
       hasLoadedRef.current = true;
     } catch (caught) {
       if (
         generation !== generationRef.current ||
+        currentIdentityRef.current !== identity || session !== getQueryCacheAuthNamespace() ||
         controller.signal.aborted ||
         isAbortError(caught)
       ) {
         return;
       }
-      setEvidence(null);
       setError(
         caught instanceof Error
           ? caught
@@ -1176,35 +1094,37 @@ export function useSupplierDocumentEvidence(
         setIsRefreshing(false);
       }
     }
-  }, [accessToken, authIsLoading, enabled, requestId]);
+  }, [accessToken, authIsLoading, enabled, requestId, identity, session]);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || authIsLoading || !accessToken) {
       generationRef.current += 1;
       abortControllerRef.current?.abort();
       abortControllerRef.current = null;
       hasLoadedRef.current = false;
+      identityRef.current = identity;
       setEvidence(null);
       setError(null);
       setIsInitialLoading(false);
       setIsRefreshing(false);
       return;
     }
-    if (authIsLoading || !accessToken) return;
     void retry();
     return () => {
       generationRef.current += 1;
       abortControllerRef.current?.abort();
     };
-  }, [accessToken, authIsLoading, enabled, retry]);
+  }, [accessToken, authIsLoading, enabled, retry, identity]);
 
   const commitEvidence = (
     nextEvidence: SupplierDocumentEvidenceProjection,
   ): void => {
+    if (currentIdentityRef.current !== identity || session !== getQueryCacheAuthNamespace() || !enabled || authIsLoading || !accessToken) return;
     generationRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     hasLoadedRef.current = true;
+    identityRef.current = identity;
     setEvidence(parseSupplierDocumentEvidence(nextEvidence));
     setError(null);
     setIsInitialLoading(false);
@@ -1216,13 +1136,13 @@ export function useSupplierDocumentEvidence(
     (isInitialLoading ||
       isRefreshing ||
       error !== null ||
-      evidence === null ||
-      !evidence.primary_satisfied ||
-      evidence.state !== SUPPLIER_DOCUMENT_PROJECTION_STATE.READY);
+      visibleEvidence === null ||
+      !visibleEvidence.primary_satisfied ||
+      visibleEvidence.state !== SUPPLIER_DOCUMENT_PROJECTION_STATE.READY);
 
   return {
-    evidence,
-    data: evidence,
+    evidence: visibleEvidence,
+    data: visibleEvidence,
     isInitialLoading,
     isRefreshing,
     isLoading: isInitialLoading,
@@ -1241,6 +1161,9 @@ export function useRequestReceiptReviews(
   const enabled = options?.enabled ?? true;
   const [receipts, setReceipts] = useState<RequestReceiptReview[]>([]);
   const hasLoadedReceiptsRef = useRef(false);
+  const generationRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const loadedIdentityRef = useRef<string | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(
     Boolean(requestId && enabled),
   );
@@ -1248,52 +1171,76 @@ export function useRequestReceiptReviews(
   const [error, setError] = useState<Error | null>(null);
 
   const authIsLoading = useAuthStore((state) => state.isLoading);
-  const accessToken = useAuthStore((state) => state.accessToken);
+  const accessToken = useAuthStore((state) => Boolean(state.accessToken));
+  useAuthStore((state) => state.user);
+  useAuthStore((state) => state.sessionExpiresAt);
+  const session = getQueryCacheAuthNamespace();
+  const identity = stableSerialize([session, requestId, enabled]);
 
   const refetch = useCallback(
     async (options?: RequestResourceRefetchOptions) => {
       if (!requestId || !enabled || authIsLoading || !accessToken) return;
+      if (session !== getQueryCacheAuthNamespace()) return;
+      const generation = ++generationRef.current;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       const background =
         options?.background === true || hasLoadedReceiptsRef.current;
       setIsInitialLoading(!background);
       setIsRefreshing(background);
       setError(null);
       try {
-        setReceipts(
-          await api.get<RequestReceiptReview[]>(
-            `/requests/${requestId}/receipts`,
-          ),
+        const result = await api.get<RequestReceiptReview[]>(
+          `/requests/${requestId}/receipts`,
+          { signal: controller.signal },
         );
+        if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
+        setReceipts(result);
+        loadedIdentityRef.current = identity;
         hasLoadedReceiptsRef.current = true;
       } catch (e) {
+        if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
         setError(
           e instanceof Error
             ? e
             : new Error("Error al cargar lectura automática de comprobantes"),
         );
       } finally {
+        if (generation !== generationRef.current) return;
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
         setIsInitialLoading(false);
         setIsRefreshing(false);
       }
     },
-    [accessToken, authIsLoading, enabled, requestId],
+    [accessToken, authIsLoading, enabled, requestId, session, identity],
   );
 
   useEffect(() => {
-    if (!requestId || !enabled) {
-      setReceipts([]);
-      hasLoadedReceiptsRef.current = false;
-      setError(null);
+    setReceipts([]);
+    hasLoadedReceiptsRef.current = false;
+    setError(null);
+    if (!requestId || !enabled || authIsLoading || !accessToken) {
       setIsInitialLoading(false);
       setIsRefreshing(false);
       return;
     }
-    if (authIsLoading || !accessToken) return;
     void refetch();
-  }, [accessToken, authIsLoading, enabled, refetch, requestId]);
+    return () => {
+      generationRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [accessToken, authIsLoading, enabled, refetch, requestId, identity]);
 
   const upsertReceipt = (receipt: RequestReceiptReview): void => {
+    if (session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
+    generationRef.current += 1;
+    abortControllerRef.current?.abort();
+    loadedIdentityRef.current = identity;
     hasLoadedReceiptsRef.current = true;
+    setIsInitialLoading(false);
+    setIsRefreshing(false);
     setReceipts((current) => {
       const existingIndex = current.findIndex(
         (candidate) => candidate.receipt.id === receipt.receipt.id,
@@ -1306,8 +1253,8 @@ export function useRequestReceiptReviews(
   };
 
   return {
-    receipts,
-    data: receipts,
+    receipts: accessToken && enabled && loadedIdentityRef.current === identity ? receipts : [],
+    data: accessToken && enabled && loadedIdentityRef.current === identity ? receipts : [],
     isInitialLoading,
     isRefreshing,
     isLoading: isInitialLoading,
@@ -1415,7 +1362,7 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
   };
 }
 
-export function canDeclareRenditionZeroExpense(request: PaymentRequest): boolean {
+export function canDeclareRenditionZeroExpense(request: Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status">): boolean {
   const { user, accessToken, isLoading } = useAuthStore.getState();
   const work = request.giof_work;
   return Boolean(!isLoading && accessToken && user?.role?.code === ROLE_CODE.GIOF_GESTOR
@@ -1520,7 +1467,7 @@ export function useRequestRenditionReportActions() {
           `${getRenditionReportPath(requestId)}/rows/${rowId}`,
         ),
       ),
-    validateReport: (requestId: string, input?: ValidateRenditionReportInput, request?: PaymentRequest) =>
+    validateReport: (requestId: string, input?: ValidateRenditionReportInput, request?: import("@/types/requests").RequestReadRequest) =>
       run("Error al validar informe de rendición", async () => {
         if (input?.zero_expense_allocation_ids === undefined) {
           return api.post<RequestRenditionValidationResponse>(`${getRenditionReportPath(requestId)}/validate`, undefined, undefined);
@@ -2275,45 +2222,6 @@ export function useHydrateRequestPlanningLines(ids: string[]) {
   };
 }
 
-export function useCreateRequest() {
-  const [isLoading, setIsLoading] = useState(false);
-
-  const createRequest = async (
-    dto: CreateRequestDto,
-  ): Promise<PaymentRequest> => {
-    setIsLoading(true);
-    try {
-      const created = await api.post<PaymentRequest>("/requests", dto);
-      invalidateRequestCaches();
-      return created;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  return { createRequest, isLoading };
-}
-
-export function useUpdateRequest() {
-  const [isLoading, setIsLoading] = useState(false);
-
-  const updateRequest = async (
-    id: string,
-    dto: UpdateRequestDto,
-  ): Promise<PaymentRequest> => {
-    setIsLoading(true);
-    try {
-      const updated = await api.patch<PaymentRequest>(`/requests/${id}`, dto);
-      invalidateRequestCaches();
-      return updated;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  return { updateRequest, isLoading };
-}
-
 export function useSubmitRequest() {
   const [isLoading, setIsLoading] = useState(false);
 
@@ -2333,17 +2241,17 @@ export function useSubmitRequest() {
   return { submitRequest, isLoading };
 }
 
-export function useObserveRequest() {
+export function useObserveRequest<T extends ReviewActionResponse = "full">(response?: T) {
   const [isLoading, setIsLoading] = useState(false);
 
   const observeRequest = async (
     id: string,
     dto: ObserveRequestDto,
-  ): Promise<PaymentRequest> => {
+  ): Promise<ReviewActionResult<T>> => {
     setIsLoading(true);
     try {
-      const observed = await api.post<PaymentRequest>(
-        `/requests/${id}/observe`,
+      const observed = await api.post<ReviewActionResult<T>>(
+        `/requests/${id}/observe${response === "receipt" ? "?response=receipt" : ""}`,
         dto,
       );
       invalidateRequestCaches();
@@ -2356,17 +2264,17 @@ export function useObserveRequest() {
   return { observeRequest, isLoading };
 }
 
-export function useApproveRequest() {
+export function useApproveRequest<T extends ReviewActionResponse = "full">(response?: T) {
   const [isLoading, setIsLoading] = useState(false);
 
   const approveRequest = async (
     id: string,
     dto: ApproveRequestDto = {},
-  ): Promise<PaymentRequest> => {
+  ): Promise<ReviewActionResult<T>> => {
     setIsLoading(true);
     try {
-      const approved = await api.post<PaymentRequest>(
-        `/requests/${id}/approve`,
+      const approved = await api.post<ReviewActionResult<T>>(
+        `/requests/${id}/approve${response === "receipt" ? "?response=receipt" : ""}`,
         dto,
       );
       invalidateRequestCaches();
@@ -2379,17 +2287,17 @@ export function useApproveRequest() {
   return { approveRequest, isLoading };
 }
 
-export function useRejectRequest() {
+export function useRejectRequest<T extends ReviewActionResponse = "full">(response?: T) {
   const [isLoading, setIsLoading] = useState(false);
 
   const rejectRequest = async (
     id: string,
     dto: RejectRequestDto,
-  ): Promise<PaymentRequest> => {
+  ): Promise<ReviewActionResult<T>> => {
     setIsLoading(true);
     try {
-      const rejected = await api.post<PaymentRequest>(
-        `/requests/${id}/reject`,
+      const rejected = await api.post<ReviewActionResult<T>>(
+        `/requests/${id}/reject${response === "receipt" ? "?response=receipt" : ""}`,
         dto,
       );
       invalidateRequestCaches();

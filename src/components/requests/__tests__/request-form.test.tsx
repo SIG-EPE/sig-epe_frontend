@@ -23,6 +23,7 @@ import {
   type RequestFormValues,
 } from "@/components/requests/request-form";
 import { BANK_OPTIONS, REQUEST_EDIT_STEP } from "@/lib/requests";
+import { makeEditor } from "./fixtures/editor-fixtures";
 import {
   ACCOUNT_TYPE,
   BANK_CODE,
@@ -50,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   createRequest: vi.fn(),
   push: vi.fn(),
   refetchDocuments: vi.fn(),
+  refetchReport: vi.fn(),
   requestDocuments: [] as RequestDocument[],
   renditionReport: null as RequestRenditionReport | null,
   renditionReportError: null as Error | null,
@@ -94,6 +96,14 @@ vi.mock("sonner", () => ({
   },
 }));
 
+vi.mock("@/hooks/use-request-editor", () => ({
+  useEditorDraftMutations: () => ({
+    createRequest: mocks.createRequest,
+    updateRequest: mocks.updateRequest,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@/stores/auth-store", () => ({
   useAuthStore: (selector: (state: { user: null }) => unknown) =>
     selector({ user: null }),
@@ -106,10 +116,6 @@ vi.mock("@/hooks/use-requests", () => ({
     error: null,
     isLoading: false,
     refetch: vi.fn(),
-  }),
-  useCreateRequest: () => ({
-    createRequest: mocks.createRequest,
-    isLoading: false,
   }),
   useRequestPlanningLines: mocks.useRequestPlanningLines,
   useHydrateRequestPlanningLines: () => ({
@@ -155,17 +161,14 @@ vi.mock("@/hooks/use-requests", () => ({
     error: mocks.renditionReportError,
     isLoading: false,
     isRefreshing: false,
-    refetch: vi.fn(),
+    refetch: mocks.refetchReport,
+    refetchOrThrow: mocks.refetchReport,
     replaceReport: vi.fn(),
     upsertReportRow: vi.fn(),
     removeReportRow: vi.fn(),
   }),
   useSubmitRequest: () => ({
     submitRequest: mocks.submitRequest,
-    isLoading: false,
-  }),
-  useUpdateRequest: () => ({
-    updateRequest: mocks.updateRequest,
     isLoading: false,
   }),
 }));
@@ -2142,20 +2145,25 @@ describe("RequestForm payload helpers", () => {
       state: "loading",
       evidence: makeSupplierEvidence(true),
       loading: true,
+      refreshing: false,
       error: null,
     },
-    { state: "unknown", evidence: null, loading: false, error: null },
+    { state: "refreshing confirmed", evidence: makeSupplierEvidence(true), loading: false, refreshing: true, error: null },
+    { state: "failed refresh confirmed", evidence: makeSupplierEvidence(true), loading: false, refreshing: false, error: new Error("offline") },
+    { state: "unknown", evidence: null, loading: false, refreshing: false, error: null },
     {
       state: "error",
       evidence: null,
       loading: false,
+      refreshing: false,
       error: new Error("network unavailable"),
     },
   ])(
     "blocks supplier Continue and Submit while evidence is $state",
-    ({ evidence, loading, error }) => {
+    ({ evidence, loading, refreshing, error }) => {
       mocks.supplierEvidence = evidence;
       mocks.supplierEvidenceLoading = loading;
+      mocks.supplierEvidenceRefreshing = refreshing;
       mocks.supplierEvidenceError = error;
       const supplier = makePaymentRequest({
         request_type: REQUEST_TYPE.SUPPLIER_PAYMENT,
@@ -2446,6 +2454,20 @@ describe("RequestForm payload helpers", () => {
     expect(
       screen.getByRole("button", { name: "Enviar corrección" }),
     ).toBeEnabled();
+  });
+
+  it("guarda una corrección EDITOR sin colecciones FULL una sola vez y conserva navegación", async () => {
+    const editor = makeEditor({ status: "OBSERVED", beneficiary_name: "Persona", beneficiary_document_type: "DNI",
+      beneficiary_document_number: "12345678", bank_code: "BCP", bank_name: "BCP", account_type: "SAVINGS",
+      bank_account: "12345678901234", scheduled_rendition_at: "2030-12-31" });
+    mocks.updateRequest.mockResolvedValue({ ...editor, updated_at: "2026-10-19T12:00:00Z" });
+    render(<RequestForm initialRequest={editor} mode="edit" />);
+    fireEvent.click(screen.getByTestId("request-save-draft-button"));
+    await waitFor(() => expect(mocks.updateRequest).toHaveBeenCalledTimes(1));
+    expect(mocks.updateRequest).toHaveBeenCalledWith("editor-1", expect.objectContaining({ allocations: [{ client_key: "allocation-1", budget_planning_line_id: "poa-1", amount: "120.00" }] }));
+    expect(mocks.createRequest).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/requests/editor-1/edit?step=documents"));
+    expect(editor).not.toHaveProperty("documents");
   });
 
   it("muestra toast de corrección guardada al guardar una solicitud observada sin enviarla", async () => {
@@ -3185,7 +3207,7 @@ describe("RequestForm payload helpers", () => {
     ).toBeEnabled();
   });
 
-  it("emite una señal de refresco del informe estructurado cuando cambian documentos REXAN", async () => {
+  it("refresca documentos una vez y deja el informe a su recurso sin emitir una segunda señal REXAN", async () => {
     const user = userEvent.setup();
     render(
       <RequestForm
@@ -3199,17 +3221,18 @@ describe("RequestForm payload helpers", () => {
     expect(
       screen.getByTestId("structured-rendition-report-card"),
     ).toHaveAttribute("data-refresh-signal", "0");
+    mocks.refetchDocuments.mockClear();
+    mocks.refetchReport.mockClear();
 
     await user.click(
       screen.getByRole("button", { name: "Simular cambio de documentos" }),
     );
 
     await waitFor(() =>
-      expect(
-        screen.getByTestId("structured-rendition-report-card"),
-      ).toHaveAttribute("data-refresh-signal", "1"),
+      expect(mocks.refetchDocuments).toHaveBeenCalledTimes(1),
     );
-    expect(mocks.refetchDocuments).toHaveBeenCalled();
+    expect(screen.getByTestId("structured-rendition-report-card")).toHaveAttribute("data-refresh-signal", "0");
+    expect(mocks.refetchReport).not.toHaveBeenCalled();
   });
 
   it("lleva la generación al paso 3 del shell V2 aunque el informe aún esté pendiente", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCachedResource } from "@/hooks/use-cached-resource";
+import { poaYearTag, usePoaMutationVersion } from "@/hooks/use-poa-mutation-version";
+import { usePoaCachedResource } from "@/hooks/use-poa-cached-resource";
 import {
   getBudgetExecutionDashboard,
   getGiofOperationsDashboard,
@@ -38,30 +39,34 @@ function useCachedDashboardQuery<T>({
   tags,
   errorMessage,
   queryFn,
+  version,
 }: {
   enabled: boolean;
   key: readonly unknown[];
   tags: readonly string[];
   errorMessage: string;
   queryFn: (signal: AbortSignal) => Promise<T>;
+  version?: string;
 }): DashboardHookState<T> {
-  return useCachedResource<T>({
+  return usePoaCachedResource<T>({
     enabled,
     key,
     ttlMs: QUERY_CACHE_TTL_MS.DASHBOARD,
     tags,
     errorMessage,
     queryFn,
-  });
+  }, version ?? "static");
 }
 
 export function useBudgetExecutionDashboard(
   filters: BudgetDashboardExecutionFilters | null,
 ): DashboardHookState<BudgetDashboardExecution> {
+  const version = usePoaMutationVersion(filters?.fiscal_year_id);
   return useCachedDashboardQuery({
+    version,
     enabled: Boolean(filters),
     key: ["dashboard", "budget-execution", filters ?? {}],
-    tags: [QUERY_TAGS.DASHBOARD, QUERY_TAGS.BUDGET],
+    tags: [QUERY_TAGS.DASHBOARD, QUERY_TAGS.BUDGET, poaYearTag(filters?.fiscal_year_id)],
     errorMessage: "Error al cargar dashboard presupuestal",
     queryFn: () => getBudgetExecutionDashboard(filters as BudgetDashboardExecutionFilters),
   });
@@ -83,11 +88,13 @@ export function useOrgUnitExecutionDashboard(
   filters: OrgUnitExecutionDashboardFilters | null,
   options: DashboardHookOptions = {},
 ): DashboardHookState<OrgUnitExecutionDashboard> {
+  const version = usePoaMutationVersion(filters?.fiscal_year_id ?? `calendar:${filters?.fiscal_year}`);
   const enabled = (options.enabled ?? true) && Boolean(filters?.org_unit_id);
   return useCachedDashboardQuery({
+    version,
     enabled,
     key: ["dashboard", "org-unit-execution", filters ?? {}],
-    tags: [QUERY_TAGS.DASHBOARD, QUERY_TAGS.BUDGET, QUERY_TAGS.POA],
+    tags: [QUERY_TAGS.DASHBOARD, QUERY_TAGS.BUDGET, QUERY_TAGS.POA, poaYearTag(filters?.fiscal_year_id), poaYearTag(`calendar:${filters?.fiscal_year}`)],
     errorMessage: "Error al cargar Programado vs Ejecutado",
     queryFn: () => getOrgUnitExecutionDashboard(filters as OrgUnitExecutionDashboardFilters),
   });
@@ -97,6 +104,7 @@ export function useOrgUnitExecutionDashboardOptions(
   filters: OrgUnitExecutionDashboardFilters | null,
   options: DashboardHookOptions = {},
 ): DashboardHookState<OrgUnitExecutionOptionsResponse> {
+  const version = usePoaMutationVersion(filters?.fiscal_year_id ?? `calendar:${filters?.fiscal_year}`);
   const optionsFilters = filters ? {
       ...filters,
       level: undefined,
@@ -107,9 +115,10 @@ export function useOrgUnitExecutionDashboardOptions(
   } : null;
   const enabled = (options.enabled ?? true) && Boolean(optionsFilters?.fiscal_year && optionsFilters.selected_month);
   return useCachedDashboardQuery({
+    version,
     enabled,
     key: ["dashboard", "org-unit-execution-options", optionsFilters],
-    tags: [QUERY_TAGS.DASHBOARD_OPTIONS, QUERY_TAGS.BUDGET, QUERY_TAGS.CATALOG],
+    tags: [QUERY_TAGS.DASHBOARD_OPTIONS, QUERY_TAGS.BUDGET, QUERY_TAGS.CATALOG, poaYearTag(filters?.fiscal_year_id), poaYearTag(`calendar:${filters?.fiscal_year}`)],
     errorMessage: "Error al cargar filtros del dashboard",
     queryFn: () => getOrgUnitExecutionDashboardOptions(optionsFilters as OrgUnitExecutionDashboardFilters),
   });

@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { StructuredRenditionReportCard } from "@/components/requests/structured-rendition-report-card";
-import { useRequestRenditionReportActions } from "@/hooks/use-requests";
+import { useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRequestRenditionReportActions } from "@/hooks/use-requests";
+import { RequestDocumentsCard } from "@/components/requests/request-documents-card";
+import { RequestDetailPage } from "@/components/requests/request-detail-page";
 import { ROLE_CODE } from "@/lib/constants";
 import { bindGiofLeaseCredential, clearGiofLeaseCredentials } from "@/lib/giof-work-lease-session";
 import { clearQueryCache } from "@/lib/query-cache";
@@ -10,8 +12,12 @@ import { formatRequestCurrency as formatCurrency } from "@/lib/requests";
 import { useAuthStore } from "@/stores/auth-store";
 import type { AuthUser } from "@/types/auth";
 import type { PaymentRequest, RequestAllocation, RequestDocument, RequestPayment, RequestReceiptReview, RequestRenditionReport, RequestRenditionRow } from "@/types/requests";
+import { makeDetail } from "./fixtures/detail-fixtures";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ id: "settlement" }), useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("@/hooks/use-giof-work", () => ({ useAutoAcquireGiofWorkLease: () => ({ release: vi.fn(), captureCommittedActionCompletion: () => vi.fn() }) }));
+vi.mock("@/hooks/use-drive-projection-polling", () => ({ useDriveProjectionPolling: vi.fn() }));
 
 const ids = ["10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000003"];
 const request = {
@@ -50,16 +56,43 @@ function server(initial = report(), reject = false, receipts: RequestReceiptRevi
   let getGate: Promise<void> | null = null;
   let postGate: Promise<void> | null = null;
   let getFailures = 0;
-  const calls: { path: string; init?: RequestInit }[] = [];
+  let uploadFailures = 0;
+  let documentFailures = 0;
+  const calls: { path: string; search: string; init?: RequestInit }[] = [];
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    calls.push({ path, init });
+    const { pathname: path, search } = new URL(String(input));
+    calls.push({ path, search, init });
     if (path === "/requests/settlement/rendition-report") {
       await getGate;
       if (getFailures > 0) { getFailures -= 1; return new Response(JSON.stringify({ message: "Error de carga", statusCode: 500 }), { status: 500 }); }
       return json(current);
     }
-    if (path === "/requests/settlement/documents") return json(documents);
+    if (path === "/requests/settlement" && search === "?view=detail") return json(makeDetail({
+      id: "settlement", request_type: "ADVANCE_SETTLEMENT", status: "DRAFT", requester_id: "requester",
+      requested_amount: "200.00", concept: "Prueba composición", related_request_id: "advance",
+      giof_work: request.giof_work,
+      allocations: ids.map((id, index) => ({ id, payment_request_id: "settlement", amount: 100,
+        currency: "PEN", budget_month: 10, fiscal_year: 2026, org_unit_id: null,
+        sort_order: index, budget_planning_line_id: `poa-${index}`, planning_line: null, org_unit: null, payment_execution: null })),
+    }));
+    if (path === "/requests/settlement") return json({ ...request, requested_amount: 200, concept: "Prueba composición", created_at: "2026-10-01", updated_at: "2026-10-01" });
+    if (path === "/requests/settlement/settlement-context") return json(null);
+    if (path === "/requests/settlement/documents" && init?.method === "POST") {
+      if (uploadFailures > 0) { uploadFailures -= 1; return new Response(JSON.stringify({ message: "Carga temporal", statusCode: 503 }), { status: 503 }); }
+      const body = init.body as FormData;
+      const file = body.get("file") as File;
+      const saved = { id: `saved-${documents.length}`, payment_request_id: request.id, document_category: body.get("document_category"), original_filename: file.name, safe_filename: file.name, mime_type: file.type, size_bytes: file.size, upload_status: "PERMANENT", storage_provider: "DRIVE", created_at: "2026-10-01" } as RequestDocument;
+      documents = [...documents, saved];
+      return json(saved);
+    }
+    if (path.startsWith("/requests/settlement/documents/") && init?.method === "DELETE") {
+      documents = documents.filter((document) => document.id !== path.split("/").at(-1));
+      return json(null);
+    }
+    if (path === "/requests/settlement/documents") {
+      if (documentFailures > 0) { documentFailures -= 1; return new Response(JSON.stringify({ message: "Error lectura documentos", statusCode: 500 }), { status: 500 }); }
+      return json(documents);
+    }
     if (path === "/requests/settlement/receipts") return json(receipts);
     if (path.startsWith("/requests/settlement/rendition-report/rows/from-receipt/")) {
       await postGate;
@@ -83,6 +116,8 @@ function server(initial = report(), reject = false, receipts: RequestReceiptRevi
   return { calls, setReport: (next: RequestRenditionReport) => { current = next; },
     setDocuments: (next: RequestDocument[]) => { documents = next; },
     failGets: (count: number) => { getFailures = count; },
+    failUploads: (count: number) => { uploadFailures = count; },
+    failDocuments: (count: number) => { documentFailures = count; },
     pauseGet: () => { let release!: () => void; getGate = new Promise<void>((resolve) => { release = resolve; }); return () => { getGate = null; release(); }; },
     pausePost: () => { let release!: () => void; postGate = new Promise<void>((resolve) => { release = resolve; }); return () => { postGate = null; release(); }; },
   };
@@ -135,6 +170,101 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); clearQueryCache(); clearGiofLeaseCredentials(); useAuthStore.getState().clearAuth(); });
+
+  it("reads each parent-owned resource once with both cards mounted and once per explicit refresh", async () => {
+    const fixture = server();
+    function SharedCards({ refreshSignal = 0 }: { refreshSignal?: number }) {
+      const documents = useRequestDocuments(request.id);
+      const receipts = useRequestReceiptReviews(request.id);
+      const reportResource = useRequestRenditionReport(request.id);
+      return <>
+        <StructuredRenditionReportCard request={request} readOnly reportResource={reportResource} documentsResource={documents} receiptsResource={receipts} refreshSignal={refreshSignal} />
+        <RequestDocumentsCard request={request} readOnly documentsResource={documents} receiptsResource={receipts} />
+      </>;
+    }
+    const view = render(<SharedCards />);
+    await screen.findByText("Gasto sustentado");
+    for (const resource of ["documents", "receipts", "rendition-report"]) {
+      expect(fixture.calls.filter((call) => call.path.endsWith(`/${resource}`))).toHaveLength(1);
+    }
+    view.rerender(<SharedCards refreshSignal={1} />);
+    await waitFor(() => {
+      for (const resource of ["documents", "receipts", "rendition-report"]) {
+        expect(fixture.calls.filter((call) => call.path.endsWith(`/${resource}`))).toHaveLength(2);
+      }
+    });
+  });
+
+  it("mounts the actual detail and both actual cards with one GET per resource", async () => {
+    const fixture = server();
+    render(<RequestDetailPage />);
+    await screen.findByText("Gasto sustentado");
+    expect(fixture.calls.filter((call) => call.path === "/requests/settlement" && call.search === "?view=detail")).toHaveLength(1);
+    expect(fixture.calls.filter((call) => call.path === "/requests/settlement" && !call.search)).toHaveLength(0);
+    for (const resource of ["documents", "receipts", "rendition-report"]) {
+      expect(fixture.calls.filter((call) => call.path.endsWith(`/${resource}`) && (!call.init?.method || call.init.method === "GET"))).toHaveLength(1);
+    }
+    expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);
+  });
+
+  it.each([[false, false], [true, false], [false, true], [true, true]])("reconciles actual single upload/delete once per resource with parent resources=%s and read failure=%s", async (parentOwned, readFailure) => {
+    const fixture = server();
+    function Cards() {
+      const documents = useRequestDocuments(request.id, { enabled: parentOwned });
+      const receipts = useRequestReceiptReviews(request.id, { enabled: parentOwned });
+      const reportResource = useRequestRenditionReport(request.id);
+      return <RequestDocumentsCard request={{ ...request, request_type: "REIMBURSEMENT" }} documentsResource={parentOwned ? documents : undefined} receiptsResource={parentOwned ? receipts : undefined} reportResource={reportResource} />;
+    }
+    render(<Cards />);
+    const picker = await screen.findByLabelText(/seleccionar comprobante$/i);
+    await waitFor(() => expect(picker).toBeEnabled());
+    if (readFailure) fixture.failDocuments(1);
+    fireEvent.change(picker, { target: { files: [new File(["fixture"], "simple.pdf", { type: "application/pdf" })] } });
+    await screen.findByText("simple.pdf");
+    const gets = (resource: string) => fixture.calls.filter((call) => call.path.endsWith(`/${resource}`) && (!call.init?.method || call.init.method === "GET")).length;
+    await waitFor(() => { expect(gets("documents")).toBe(2); expect(gets("receipts")).toBe(2); });
+    if (readFailure) expect(await screen.findByText("Error lectura documentos")).toBeInTheDocument();
+    expect(gets("rendition-report")).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar simple.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: /eliminar documento/i }));
+    await waitFor(() => { expect(gets("documents")).toBe(3); expect(gets("receipts")).toBe(3); });
+    expect(gets("rendition-report")).toBe(1);
+    expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
+    expect(fixture.calls.filter((call) => call.init?.method === "DELETE")).toHaveLength(1);
+  });
+
+  it.each([false, true])("reconciles the actual REXAN queue once after partial commit and retry; read failure=%s", async (readFailure) => {
+    const fixture = server();
+    function Cards() {
+      const documents = useRequestDocuments(request.id);
+      const receipts = useRequestReceiptReviews(request.id);
+      const reportResource = useRequestRenditionReport(request.id);
+      return <RequestDocumentsCard request={request} documentsResource={documents} receiptsResource={receipts} reportResource={reportResource} />;
+    }
+    render(<Cards />);
+    const input = await screen.findByLabelText(/^archivo$/i);
+    await waitFor(() => expect(input).toBeEnabled());
+    const gets = (resource: string) => fixture.calls.filter((call) => call.path.endsWith(`/${resource}`) && (!call.init?.method || call.init.method === "GET")).length;
+    // La reapertura editable reconcilia etiquetas aceptadas antes de permitir mutaciones.
+    await waitFor(() => { for (const resource of ["documents", "receipts", "rendition-report"]) expect(gets(resource)).toBe(2); });
+    fixture.failUploads(1);
+    if (readFailure) fixture.failGets(1);
+    fireEvent.change(input, { target: { files: [new File(["one"], "retry.pdf", { type: "application/pdf" }), new File(["two"], "committed.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(screen.getByRole("button", { name: /^adjuntar$/i }));
+    await waitFor(() => { for (const resource of ["documents", "receipts", "rendition-report"]) expect(gets(resource)).toBe(3); });
+    const posts = () => fixture.calls.filter((call) => call.init?.method === "POST");
+    expect(posts()).toHaveLength(2);
+    if (readFailure) expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Los documentos guardados no se volverán a enviar"));
+    expect(toast.success).not.toHaveBeenCalled();
+    const retry = await screen.findByRole("button", { name: "Reintentar retry.pdf" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(() => { for (const resource of ["documents", "receipts", "rendition-report"]) expect(gets(resource)).toBe(4); });
+    expect(posts()).toHaveLength(3);
+    expect((posts()[2].init?.body as FormData).get("file")).toBe((posts()[0].init?.body as FormData).get("file"));
+    expect(new Headers(posts()[2].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts()[0].init?.headers).get("Idempotency-Key"));
+    expect((posts()[1].init?.body as FormData).get("file")).not.toBe((posts()[2].init?.body as FormData).get("file"));
+  });
 
   it("validates own POA UUID with real rows 2/3, waits for canonical GET and persists on remount; explicit clear sends []", async () => {
     const fixture = server();

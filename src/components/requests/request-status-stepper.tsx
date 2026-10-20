@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { REQUEST_STATUS, REQUEST_TYPE, type PaymentRequest, type RequestStatus } from "@/types/requests";
 
 interface RequestStatusStepperProps {
-  request: PaymentRequest;
+  request: Pick<PaymentRequest, "request_type" | "status" | "statusHistory" | "created_at" | "submitted_at" | "observed_at" | "approved_at" | "rejected_at" | "paid_at" | "rexan_outcome">;
 }
 
 function getStepTone(status: RequestStatus, isBranch: boolean): string {

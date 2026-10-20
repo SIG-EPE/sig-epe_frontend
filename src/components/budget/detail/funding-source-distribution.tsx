@@ -28,6 +28,8 @@ import {
   recoverFromPlanningLineStateConflict,
 } from "@/hooks/use-budget";
 import { useCatalogFundingSources } from "@/hooks/use-catalogs";
+import { beginPoaFundingBatch } from "@/hooks/use-poa-mutation-version";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 import { cn } from "@/lib/utils";
 
 // ─── Types ────────────────────────────────────────────────
@@ -53,6 +55,7 @@ export function FundingSourceDistribution({
   const {
     data: lineFundingSources,
     isLoading: loadingFundingSources,
+    error: fundingSourcesError,
     refetch: refetchFundingSources,
   } = useLineFundingSources(lineId);
 
@@ -99,6 +102,7 @@ export function FundingSourceDistribution({
   // ─── Guardar cambios ─────────────────────────────────────
 
   async function handleSave() {
+    const session = getQueryCacheAuthNamespace();
     const currentIds = new Set(
       (lineFundingSources ?? []).map((fs) => fs.funding_source_id),
     );
@@ -107,19 +111,24 @@ export function FundingSourceDistribution({
     const toRemove = [...currentIds].filter((id) => !selectedIds.has(id));
 
     let anyError = false;
+    let committed = false;
+    let conflict = false;
+    const finishBatch = beginPoaFundingBatch(lineId);
 
     for (const id of toAdd) {
       try {
         await add(lineId, id);
+        if (session !== getQueryCacheAuthNamespace()) { finishBatch(); return; }
+        committed = true;
       } catch (err) {
+        if (session !== getQueryCacheAuthNamespace()) { finishBatch(); return; }
         const conflictMessage = recoverFromPlanningLineStateConflict(err);
         const msg = conflictMessage ?? (err instanceof Error ? err.message : `Error al agregar fuente ${id}`);
         toast.error(msg);
         if (conflictMessage) {
           setIsDialogOpen(false);
           setSelectedIds(new Set());
-          void refetchFundingSources();
-          onConflictRefetch?.();
+          conflict = true;
         }
         anyError = true;
         break;
@@ -130,15 +139,17 @@ export function FundingSourceDistribution({
       for (const id of toRemove) {
         try {
           await remove(lineId, id);
+          if (session !== getQueryCacheAuthNamespace()) { finishBatch(); return; }
+          committed = true;
         } catch (err) {
+          if (session !== getQueryCacheAuthNamespace()) { finishBatch(); return; }
           const conflictMessage = recoverFromPlanningLineStateConflict(err);
           const msg = conflictMessage ?? (err instanceof Error ? err.message : `Error al eliminar fuente ${id}`);
           toast.error(msg);
           if (conflictMessage) {
             setIsDialogOpen(false);
             setSelectedIds(new Set());
-            void refetchFundingSources();
-            onConflictRefetch?.();
+            conflict = true;
           }
           anyError = true;
           break;
@@ -146,18 +157,24 @@ export function FundingSourceDistribution({
       }
     }
 
+    finishBatch();
+    if (session !== getQueryCacheAuthNamespace()) return;
+    if (conflict && !committed) {
+      void refetchFundingSources();
+      onConflictRefetch?.();
+    }
     if (!anyError) {
       toast.success("Fuentes de financiamiento actualizadas");
       setIsDialogOpen(false);
-      void refetchFundingSources();
     }
   }
 
   // ─── Render ───────────────────────────────────────────────
 
-  if (loadingFundingSources) {
+  if (loadingFundingSources && lineFundingSources === null) {
     return (
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2" role="status" aria-busy="true">
+        <span className="text-sm text-muted-foreground">Cargando fuentes de financiamiento…</span>
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-32" />
       </div>
@@ -169,7 +186,13 @@ export function FundingSourceDistribution({
   const isSaving = isAdding || isRemoving;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" aria-busy={loadingFundingSources}>
+      {loadingFundingSources && <p role="status" className="text-sm text-muted-foreground">Actualizando fuentes de financiamiento…</p>}
+      {fundingSourcesError && <div role="alert" className="text-sm text-destructive">
+        No se pudieron cargar las fuentes de financiamiento.
+        {lineFundingSources !== null && " Se muestra el último estado confirmado."}
+        <Button variant="outline" size="sm" disabled={loadingFundingSources} onClick={() => void refetchFundingSources().catch(() => undefined)}>Reintentar fuentes</Button>
+      </div>}
       {/* Header con botón de acción */}
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium">Fuentes de financiamiento</h2>
@@ -190,7 +213,9 @@ export function FundingSourceDistribution({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {fundingSources.length === 0 ? (
+            {lineFundingSources === null ? (
+              <TableRow><TableCell className="text-center text-muted-foreground py-8">Fuentes no disponibles</TableCell></TableRow>
+            ) : fundingSources.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={1}

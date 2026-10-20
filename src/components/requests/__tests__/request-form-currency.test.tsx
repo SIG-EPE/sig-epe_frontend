@@ -8,6 +8,7 @@ import {
   type RequestFormValues,
 } from "@/components/requests/request-form";
 import type { PaymentRequest } from "@/types/requests";
+import { makeEditor } from "./fixtures/editor-fixtures";
 
 const values: RequestFormValues = {
   request_type: "SUPPLIER_PAYMENT",
@@ -24,6 +25,22 @@ const values: RequestFormValues = {
   beneficiary_name: "Payee B",
 };
 describe("request currency and supplier payload", () => {
+  it.each(["ADVANCE", "REIMBURSEMENT", "SUPPLIER_PAYMENT", "ADVANCE_SETTLEMENT"] as const)(
+    "acepta EDITOR %s sin colecciones FULL y conserva moneda nula/soles/dólares e IDs",
+    (request_type) => {
+      for (const currency of [null, "PEN", "USD"] as const) {
+        for (const status of ["DRAFT", "OBSERVED"] as const) {
+          const editor = makeEditor({ request_type, currency, status });
+          const defaults = getRequestFormDefaultValues(editor);
+          expect(defaults.currency).toBe(currency);
+          expect(defaults.request_type).toBe(request_type);
+          expect(defaults.allocations[0]).toMatchObject({ client_key: "allocation-1", budget_planning_line_id: "poa-1", amount: "120.00" });
+          expect(editor).not.toHaveProperty("documents");
+          expect(editor.allocations[0]).not.toHaveProperty("documents");
+        }
+      }
+    },
+  );
   it.each([toCreateRequestDto, toUpdateRequestDto])(
     "preserves explicit USD and derives payee from provider",
     (build) => {

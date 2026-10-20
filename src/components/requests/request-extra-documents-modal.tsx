@@ -21,7 +21,7 @@ import { RequestDocumentProvenanceBadge } from "./request-document-provenance-ba
 import { SettlementUploadFileRow } from "./settlement-preparation/settlement-upload-file-row";
 
 interface RequestExtraDocumentsModalProps {
-  request: PaymentRequest;
+  request: Pick<PaymentRequest, "id" | "status" | "request_type" | "extra_document_context">;
   documents: RequestDocument[];
   onRefresh: () => Promise<void>;
   unavailable?: boolean;
@@ -194,6 +194,7 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
   return <Dialog open onOpenChange={(value) => { if (!value) close(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" closeDisabled={busy}>
       <DialogHeader><DialogTitle>Gestión de documentos extra</DialogTitle><DialogDescription>Evidencia complementaria. No modifica pagos, requisitos ni totales del informe. Los documentos ordinarios se mantienen en su flujo habitual.</DialogDescription></DialogHeader>
+      {refreshing && <p role="status" aria-busy="true" className="text-sm text-muted-foreground">Actualizando documentos extra… Las acciones se habilitarán al terminar.</p>}
       {error && <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{error}</p>}
       {discard ? <>
         <p>¿Descartar los archivos pendientes y cerrar? Los documentos ya guardados permanecerán en el servidor.</p>

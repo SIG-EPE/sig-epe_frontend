@@ -15,6 +15,21 @@ interface QueryCacheEntry<T> {
   expiresAt: number;
   tags: Set<string>;
   keyParts: readonly unknown[];
+  editorBytes?: number;
+}
+
+export interface QueryCachePolicy {
+  editor: true;
+  expiresAt?: number;
+}
+
+export interface PublishCachedResourceOptions<T> {
+  key: readonly unknown[];
+  data: T;
+  ttlMs: number;
+  tags?: readonly string[];
+  policy?: QueryCachePolicy;
+  expectedStamp?: string;
 }
 
 interface InFlightQuery<T> {
@@ -32,6 +47,7 @@ export interface CachedQueryOptions<T> {
   force?: boolean;
   signal?: AbortSignal;
   queryFn: (signal: AbortSignal) => Promise<T>;
+  policy?: QueryCachePolicy | ((data: T) => QueryCachePolicy);
 }
 
 const QUERY_CACHE_DEBUG_ENABLED =
@@ -39,6 +55,63 @@ const QUERY_CACHE_DEBUG_ENABLED =
 
 const cache = new Map<string, QueryCacheEntry<unknown>>();
 const inFlight = new Map<string, InFlightQuery<unknown>>();
+// Reloj conservador sin mapa adicional: también cerca invalidaciones sin entrada.
+let publicationEpoch = 0;
+let editorExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Una sola cola de expiración; las entradas genéricas no cambian de política.
+function cleanupEditorCache(): void {
+  if (editorExpiryTimer !== undefined) clearTimeout(editorExpiryTimer);
+  editorExpiryTimer = undefined;
+  let earliest = Infinity;
+  for (const [key, entry] of cache) {
+    if (entry.editorBytes === undefined) continue;
+    if (entry.expiresAt <= Date.now()) cache.delete(key);
+    else earliest = Math.min(earliest, entry.expiresAt);
+  }
+  if (earliest !== Infinity) {
+    editorExpiryTimer = setTimeout(cleanupEditorCache, Math.max(0, earliest - Date.now()));
+  }
+}
+
+function storeResource<T>({ key, data, ttlMs, tags = [], policy }: PublishCachedResourceOptions<T>, cacheKey: string): void {
+  publicationEpoch += 1;
+  cleanupEditorCache();
+  let editorBytes: number | undefined;
+  if (policy?.editor) {
+    // Cuenta bytes UTF-8 serializados, sin clonar ni retener otra copia del DTO.
+    try { editorBytes = new TextEncoder().encode(JSON.stringify(data)).byteLength; }
+    catch { return; }
+    cache.delete(cacheKey);
+    if (editorBytes > 256 * 1024) { cleanupEditorCache(); return; }
+    const entries = [...cache.entries()].filter(([, entry]) => entry.editorBytes !== undefined);
+    let total = entries.reduce((sum, [, entry]) => sum + (entry.editorBytes ?? 0), 0);
+    while (entries.length >= 10 || total + editorBytes > 256 * 1024) {
+      const oldest = entries.shift();
+      if (!oldest) break;
+      total -= oldest[1].editorBytes ?? 0;
+      cache.delete(oldest[0]);
+    }
+  }
+  const expiresAt = Math.min(Date.now() + (policy?.editor ? Math.min(ttlMs, 30_000) : ttlMs), policy?.expiresAt ?? Infinity);
+  if (!policy?.editor || expiresAt > Date.now()) {
+    cache.set(cacheKey, { data, expiresAt, tags: new Set(tags), keyParts: key, editorBytes });
+  }
+  cleanupEditorCache();
+}
+
+export function publishCachedResource<T>(options: PublishCachedResourceOptions<T>): void {
+  if (options.expectedStamp !== undefined && options.expectedStamp !== getQueryCachePublicationStamp(options.key)) return;
+  const cacheKey = buildScopedKey(options.key);
+  const pending = inFlight.get(cacheKey);
+  if (pending) abortInFlight(cacheKey, pending);
+  storeResource(options, cacheKey);
+}
+
+/** Token opaco de sesión/clave; no retiene datos ni entradas por cada lectura FULL. */
+export function getQueryCachePublicationStamp(key: readonly unknown[]): string {
+  return stableSerialize([buildScopedKey(key), publicationEpoch]);
+}
 
 let authNamespace: string = QUERY_CACHE_NAMESPACE_ANONYMOUS;
 let sessionGeneration = 0;
@@ -92,6 +165,7 @@ function getSafeDebugKey(key: readonly unknown[]): string {
 }
 
 function logQueryCacheDebug(event: string, key: readonly unknown[], details?: Record<string, unknown>): void {
+  if (key.some((part) => typeof part === "string" && part.includes(":request-editor:"))) return;
   if (!QUERY_CACHE_DEBUG_ENABLED) return;
   console.debug("[query-cache]", event, { key: getSafeDebugKey(key), ...details });
 }
@@ -107,6 +181,16 @@ function isFresh(entry: QueryCacheEntry<unknown> | undefined, now = Date.now()):
 function abortInFlight(cacheKey: string, entry: InFlightQuery<unknown>): void {
   if (inFlight.get(cacheKey) === entry) inFlight.delete(cacheKey);
   entry.controller.abort();
+}
+
+// La cancelación liquida al consumidor aunque el loader ignore AbortSignal.
+export function awaitQueryWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new DOMException("Lectura cancelada", "AbortError"));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+    void promise.then(resolve, reject).finally(() => signal?.removeEventListener("abort", abort));
+  });
 }
 
 function subscribeToInFlight<T>(cacheKey: string, entry: InFlightQuery<unknown>, signal?: AbortSignal): Promise<T> {
@@ -131,10 +215,12 @@ function subscribeToInFlight<T>(cacheKey: string, entry: InFlightQuery<unknown>,
   else signal?.addEventListener("abort", unsubscribe, { once: true });
 
   void entry.promise.then(unsubscribe, unsubscribe);
-  return entry.promise as Promise<T>;
+  return awaitQueryWithSignal(entry.promise as Promise<T>, signal);
 }
 
-export async function cachedQuery<T>({ key, ttlMs, tags = [], force = false, signal, queryFn }: CachedQueryOptions<T>): Promise<T> {
+export async function cachedQuery<T>({ key, ttlMs, tags = [], force = false, signal, queryFn, policy }: CachedQueryOptions<T>): Promise<T> {
+  cleanupEditorCache();
+  if (signal?.aborted) throw new DOMException("Lectura cancelada", "AbortError");
   const cacheKey = buildScopedKey(key);
   const cached = cache.get(cacheKey);
   if (!force && isFresh(cached)) {
@@ -143,15 +229,13 @@ export async function cachedQuery<T>({ key, ttlMs, tags = [], force = false, sig
   }
 
   const currentInFlight = inFlight.get(cacheKey);
-  if (!force && currentInFlight) {
+  if (currentInFlight) {
     logQueryCacheDebug("dedupe", key);
     return subscribeToInFlight<T>(cacheKey, currentInFlight, signal);
   }
 
   if (force) {
     logQueryCacheDebug("force", key);
-    const forcedEntry = inFlight.get(cacheKey);
-    if (forcedEntry) abortInFlight(cacheKey, forcedEntry);
   }
 
   const startedAt = Date.now();
@@ -159,9 +243,13 @@ export async function cachedQuery<T>({ key, ttlMs, tags = [], force = false, sig
 
   const controller = new AbortController();
   const tagSet = new Set(tags);
-  const promise = queryFn(controller.signal)
+  const namespace = getQueryCacheAuthNamespace();
+  const promise = awaitQueryWithSignal(queryFn(controller.signal), controller.signal)
     .then((data) => {
-      cache.set(cacheKey, { data, expiresAt: Date.now() + ttlMs, tags: tagSet, keyParts: key });
+      if (controller.signal.aborted || namespace !== getQueryCacheAuthNamespace() || inFlight.get(cacheKey) !== entry) {
+        throw new DOMException("Lectura obsoleta", "AbortError");
+      }
+      storeResource({ key, data, ttlMs, tags, policy: typeof policy === "function" ? policy(data) : policy }, cacheKey);
       logQueryCacheDebug("success", key, { latencyMs: Date.now() - startedAt });
       return data;
     })
@@ -188,11 +276,13 @@ export async function cachedQuery<T>({ key, ttlMs, tags = [], force = false, sig
 }
 
 export function readCachedQuery<T>(key: readonly unknown[]): T | null {
+  cleanupEditorCache();
   const entry = cache.get(buildScopedKey(key));
   return isFresh(entry) ? (entry?.data as T) : null;
 }
 
 export function invalidateQueryPrefix(prefix: readonly unknown[]): void {
+  publicationEpoch += 1;
   for (const [key, entry] of cache.entries()) {
     if (prefix.every((part, index) => stableSerialize(entry.keyParts[index]) === stableSerialize(part))) {
       logQueryCacheDebug("invalidate-prefix", entry.keyParts, { prefix: getSafeDebugKey(prefix) });
@@ -204,9 +294,11 @@ export function invalidateQueryPrefix(prefix: readonly unknown[]): void {
       abortInFlight(key, entry);
     }
   }
+  cleanupEditorCache();
 }
 
 export function invalidateQueryTag(tag: string): void {
+  publicationEpoch += 1;
   for (const [key, entry] of cache.entries()) {
     if (entry.tags.has(tag)) {
       logQueryCacheDebug("invalidate-tag", entry.keyParts, { tag });
@@ -218,9 +310,13 @@ export function invalidateQueryTag(tag: string): void {
       abortInFlight(key, entry);
     }
   }
+  cleanupEditorCache();
 }
 
 export function clearQueryCache(): void {
+  publicationEpoch += 1;
+  if (editorExpiryTimer !== undefined) clearTimeout(editorExpiryTimer);
+  editorExpiryTimer = undefined;
   cache.clear();
   const activeEntries = [...inFlight.values()];
   inFlight.clear();

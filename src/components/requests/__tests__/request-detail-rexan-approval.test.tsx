@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RequestDetailPage } from "@/components/requests/request-detail-page";
-import { REQUEST_CURRENCY, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUMENT_SCOPE_TYPE, REQUEST_DOCUMENT_STORAGE_PROVIDER, REQUEST_DOCUMENT_UPLOAD_STATUS, REQUEST_RENDITION_REPORT_STATUS, REQUEST_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type PaymentRequest, type RequestDocument, type RequestRenditionReport, type SettlementContextResponse } from "@/types/requests";
+import { REQUEST_CURRENCY, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUMENT_SCOPE_TYPE, REQUEST_DOCUMENT_STORAGE_PROVIDER, REQUEST_DOCUMENT_UPLOAD_STATUS, REQUEST_RENDITION_REPORT_STATUS, REQUEST_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type RequestDetail, type RequestDocument, type RequestRenditionReport, type SettlementContextResponse } from "@/types/requests";
+import { makeDetail, makeDetailPayment } from "./fixtures/detail-fixtures";
 
 const mocks = vi.hoisted(() => ({
   approveRequest: vi.fn(),
@@ -39,9 +40,10 @@ vi.mock("@/stores/auth-store", () => ({
   }),
 }));
 
+vi.mock("@/hooks/use-request-detail", () => ({ useRequestDetail: (id?: string) => mocks.useRequest(id) }));
 vi.mock("@/hooks/use-requests", () => ({
-  useRequest: (id?: string) => mocks.useRequest(id),
   useRequestDocuments: (id?: string) => mocks.useRequestDocuments(id),
+  useRequestReceiptReviews: () => ({ receipts: [], isLoading: false, error: null, refetch: vi.fn() }),
   useRequestRenditionReport: (id?: string, enabled?: boolean) => mocks.useRequestRenditionReport(id, enabled),
   useSettlementContext: (id?: string, enabled?: boolean) => mocks.useSettlementContext(id, enabled),
   useApproveRequest: () => ({ approveRequest: mocks.approveRequest, isLoading: false }),
@@ -67,15 +69,15 @@ vi.mock("@/components/requests/status-badge", () => ({
   StatusBadge: ({ status }: { status: string }) => <span>{status}</span>,
 }));
 
-function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
-  return {
+function makeRequest(overrides: Partial<RequestDetail> = {}): RequestDetail {
+  return makeDetail({
     id: "rexan-1",
     request_code: "REXAN-1",
     sequential_number: null,
     request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
     status: REQUEST_STATUS.SUBMITTED,
     fiscal_year: 2026,
-    requested_amount: 100,
+    requested_amount: "100.00",
     currency: REQUEST_CURRENCY.PEN,
     concept: "Rendición REXAN",
     requester_id: "user-1",
@@ -118,7 +120,7 @@ function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
     created_at: "2026-05-01T10:00:00.000Z",
     updated_at: "2026-05-01T10:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 function makeDocument(overrides: Partial<RequestDocument> = {}): RequestDocument {
@@ -417,21 +419,15 @@ describe("RequestDetailPage REXAN approval", () => {
         request_code: "SOL-ORIG-1",
         request_type: REQUEST_TYPE.ADVANCE,
         status: REQUEST_STATUS.PAID,
-        payment: {
+        payment: makeDetailPayment({
           id: "payment-1",
           payment_request_id: "advance-1",
           paid_at: "2026-06-01T10:00:00.000Z",
           operation_reference: "OP-123",
           amount_paid: 100,
-          bank_commission: null,
-          notes: null,
           proof_document_id: "payment-proof-1",
           proofDocument: proofDocument,
-          registered_by_id: "giof-1",
-          created_at: "2026-06-01T10:00:00.000Z",
-          updated_at: "2026-06-01T10:00:00.000Z",
-          proof_entries: [],
-        },
+        }),
       }),
       isInitialLoading: false,
       isRefreshing: false,
@@ -457,21 +453,15 @@ describe("RequestDetailPage REXAN approval", () => {
         request_code: "SOL-ORIG-1",
         request_type: REQUEST_TYPE.ADVANCE,
         status: REQUEST_STATUS.PAID,
-        payment: {
+        payment: makeDetailPayment({
           id: "payment-1",
           payment_request_id: "advance-1",
           paid_at: "2026-06-01T10:00:00.000Z",
           operation_reference: "OP-123",
           amount_paid: 100,
-          bank_commission: null,
-          notes: null,
           proof_document_id: "payment-proof-1",
           proofDocument: makeDocument({ id: "payment-proof-1", document_category: REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF, drive_web_url: null }),
-          registered_by_id: "giof-1",
-          created_at: "2026-06-01T10:00:00.000Z",
-          updated_at: "2026-06-01T10:00:00.000Z",
-          proof_entries: [],
-        },
+        }),
       }),
       isInitialLoading: false,
       isRefreshing: false,
@@ -501,21 +491,15 @@ describe("RequestDetailPage REXAN approval", () => {
         status: REQUEST_STATUS.PAID,
         rexan_outcome: REXAN_OUTCOME.EXCESS,
         rexan_balance_amount: 25,
-        payment: {
+        payment: makeDetailPayment({
           id: "rexan-payment-1",
           payment_request_id: "rexan-1",
           paid_at: "2026-06-05T10:00:00.000Z",
           operation_reference: "OP-REXAN",
           amount_paid: 25,
-          bank_commission: null,
-          notes: null,
           proof_document_id: "rexan-proof-1",
           proofDocument: ownProof,
-          registered_by_id: "giof-1",
-          created_at: "2026-06-05T10:00:00.000Z",
-          updated_at: "2026-06-05T10:00:00.000Z",
-          proof_entries: [],
-        },
+        }),
       }),
       isInitialLoading: false,
       isRefreshing: false,

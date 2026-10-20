@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { api, ApiRequestError } from "@/lib/api-client";
-import { invalidateQueryTag } from "@/lib/query-cache";
+import { invalidateQueryPrefix, invalidateQueryTag } from "@/lib/query-cache";
 import {
   PLANNING_LINE_STATE_CONFLICT_CODE,
   isPlanningLineStateConflict,
@@ -31,7 +31,7 @@ vi.mock("@/lib/api-client", async (importActual) => {
 
 vi.mock("@/lib/query-cache", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/query-cache")>();
-  return { ...actual, invalidateQueryTag: vi.fn() };
+  return { ...actual, invalidateQueryTag: vi.fn(), invalidateQueryPrefix: vi.fn() };
 });
 
 function makeApiError(
@@ -141,7 +141,43 @@ describe("POA creation response contract", () => {
       expect.any(Object),
     );
     expect(created?.id).toBe("draft-from-server");
-    expect(invalidateQueryTag).toHaveBeenCalledWith("budget");
+    expect(invalidateQueryTag).toHaveBeenCalledExactlyOnceWith("poa:year:fy-1");
+    expect(vi.mocked(invalidateQueryPrefix).mock.calls).toEqual([
+      [["budget", "balance", "fy-1"]],
+      [["budget", "funding-source-allocations", "fy-1"]],
+      [["dashboard", "org-unit-execution"]],
+      [["dashboard", "org-unit-execution-options"]],
+    ]);
+  });
+
+  it("preserves the committed line id when the subsequent list refresh fails", async () => {
+    clearQueryCache();
+    setQueryCacheAuthNamespace("planning-line-create-refresh-test");
+    vi.mocked(api.get).mockReset();
+    vi.mocked(api.get).mockResolvedValueOnce({ lines: [], total: 0 });
+    const { result } = renderHook(() => ({
+      list: usePlanningLines({ fiscal_year_id: "fy-1" }),
+      mutation: useCreatePlanningLine(),
+    }));
+    await waitFor(() => expect(result.current.list.isLoading).toBe(false));
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("refresh unavailable"));
+    vi.mocked(api.post).mockResolvedValueOnce({ id: "committed-before-refresh" });
+    let created: { id: string } | undefined;
+    await act(async () => {
+      created = await result.current.mutation.create({
+        fiscal_year_id: "fy-1",
+        organizational_unit_id: "org-1",
+        budget_category_id: "cat-1",
+        planning_type: "PROGRAMA",
+        unit_price: 0,
+        quantity: 0,
+      });
+    });
+    await waitFor(() => expect(result.current.list.error).toBe("refresh unavailable"));
+    expect(created?.id).toBe("committed-before-refresh");
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(result.current.mutation.isLoading).toBe(false);
   });
 });
 

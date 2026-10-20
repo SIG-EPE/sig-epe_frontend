@@ -8,13 +8,21 @@ const DRIVE_PROJECTION_OBSERVATION_WINDOW_MS = 180_000;
 interface UseDriveProjectionPollingOptions {
   hasPendingProjection: boolean;
   refetch: () => Promise<unknown> | unknown;
+  resourceKey?: string;
+}
+
+interface ProjectionRead {
+  key: string;
+  promise: Promise<unknown>;
 }
 
 export function useDriveProjectionPolling({
   hasPendingProjection,
   refetch,
+  resourceKey = '',
 }: UseDriveProjectionPollingOptions): void {
   const refetchRef = useRef(refetch);
+  const inFlightRef = useRef<ProjectionRead | null>(null);
   refetchRef.current = refetch;
 
   useEffect(() => {
@@ -22,6 +30,7 @@ export function useDriveProjectionPolling({
 
     const observationEndsAt = Date.now() + DRIVE_PROJECTION_OBSERVATION_WINDOW_MS;
     let intervalId: number | null = null;
+    let active = true;
 
     function stopPolling(): void {
       if (intervalId === null) return;
@@ -38,7 +47,13 @@ export function useDriveProjectionPolling({
           stopPolling();
           return;
         }
-        void refetchRef.current();
+        if (inFlightRef.current?.key === resourceKey) return;
+        const promise = Promise.resolve().then(() => active ? refetchRef.current() : undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
+          });
+        inFlightRef.current = { key: resourceKey, promise };
       }, DRIVE_PROJECTION_POLL_INTERVAL_MS);
     }
 
@@ -54,8 +69,9 @@ export function useDriveProjectionPolling({
     startPolling();
 
     return () => {
+      active = false;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       stopPolling();
     };
-  }, [hasPendingProjection]);
+  }, [hasPendingProjection, resourceKey]);
 }

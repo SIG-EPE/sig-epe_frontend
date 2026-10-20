@@ -68,4 +68,19 @@ describe("useDriveProjectionPolling", () => {
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps one slow read in flight, handles rejection and never extends the 180s window", async () => {
+    let reject!: (reason: Error) => void;
+    const refetch = vi.fn().mockImplementationOnce(() => new Promise<void>((_resolve, fail) => { reject = fail; }))
+      .mockResolvedValue(undefined);
+    const { unmount } = renderHook(() => useDriveProjectionPolling({ hasPendingProjection: true, refetch }));
+    await act(async () => vi.advanceTimersByTimeAsync(45_000));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    await act(async () => reject(new Error('offline')));
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(refetch).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(180_000));
+    expect(refetch).toHaveBeenCalledTimes(9);
+    unmount();
+  });
 });

@@ -78,7 +78,13 @@ export function formatExactMoney(amount: string | number, currency: string): str
   return `${currency} ${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${fraction}`;
 }
 
-export function getExactPayablePrincipal(request: PaymentRequest): string {
+interface PayablePrincipal extends Pick<PaymentRequest,
+  "request_type" | "rexan_outcome" | "rexan_balance_amount" | "original"
+> {
+  requested_amount: string | number;
+}
+
+export function getExactPayablePrincipal(request: PayablePrincipal): string {
   return exactMoney(isRexanExcessRequest(request)
     ? String(request.rexan_balance_amount)
     : request.original?.amount ?? request.requested_amount);

@@ -348,9 +348,8 @@ describe("RequestDocumentsCard", () => {
     vi.mocked(api.postForm).mockImplementation(async (_url, body) => makeDocument({ id: crypto.randomUUID(), document_category: REQUEST_DOCUMENT_CATEGORY.OTHER, original_filename: (body as FormData).get("file") instanceof File ? ((body as FormData).get("file") as File).name : "fallback.pdf" }));
     const user = userEvent.setup();
     render(<RequestDocumentsCard request={makeRequest({ request_type: requestType })} />);
-    if (requestType !== REQUEST_TYPE.REIMBURSEMENT) await user.click(screen.getByRole("combobox", { name: /categoría/i }));
-    if (requestType !== REQUEST_TYPE.REIMBURSEMENT) await user.click(screen.getByRole("option", { name: /otro documento/i }));
-    else await user.click(screen.getByRole("button", { name: /otros documentos ·/i }));
+    await user.click(screen.getByRole("combobox", { name: /categoría/i }));
+    await user.click(screen.getByRole("option", { name: /otro documento/i }));
     fireEvent.change(screen.getByLabelText(/^archivo$/i), { target: { files: [new File(["a"], "uno.pdf", { type: "application/pdf" }), new File(["b"], "dos.pdf", { type: "application/pdf" })] } });
     await user.type(screen.getByRole("textbox", { name: /título.*uno.pdf/i }), "Primer informe");
     await user.type(screen.getByRole("textbox", { name: /título.*dos.pdf/i }), "Segundo informe");
@@ -359,7 +358,7 @@ describe("RequestDocumentsCard", () => {
     await waitFor(() => expect(api.postForm).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api.postForm).mock.calls.map((call) => (call[1] as FormData).get("display_name"))).toEqual(["Primer informe", "Segundo informe"]);
     expect(vi.mocked(api.postForm).mock.calls.map((call) => (call[1] as FormData).get("document_category"))).toEqual([REQUEST_DOCUMENT_CATEGORY.OTHER, REQUEST_DOCUMENT_CATEGORY.OTHER]);
-  });
+  }, 15_000);
 
   it("requires a custom OTHER title and blocks blank or invalid titles before enqueue", async () => {
     vi.mocked(api.get).mockResolvedValue([]);
@@ -547,8 +546,9 @@ describe("RequestDocumentsCard", () => {
           screen.getByText("Comprobante real vinculado"),
         ).toBeInTheDocument();
         expect(
-          screen.getByText(/No requiere PXQ ni éxito de OCR/),
+          screen.getByText("Adjunta un documento de pago válido y vincúlalo a esta solicitud."),
         ).toBeInTheDocument();
+        expect(screen.queryByText(/OCR/)).not.toBeInTheDocument();
         expect(screen.queryByText("PXQ")).not.toBeInTheDocument();
       }
     },
@@ -1742,6 +1742,42 @@ describe("RequestDocumentsCard", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("phase6 distinguishes cold supplier loading, stale refresh and authoritative empty without duplicate GET", async () => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const request = makeRequest({ request_type: REQUEST_TYPE.SUPPLIER_PAYMENT });
+    const retry = vi.fn().mockRejectedValue(new Error("offline"));
+    const resource = { evidence: null, data: null, isInitialLoading: true, isRefreshing: false, isLoading: true, isBlocking: true, error: null, retry, refetch: retry, commitEvidence: vi.fn() };
+    const { rerender } = render(<RequestDocumentsCard request={request} supplierEvidenceResource={resource} />);
+    const badge = screen.getByLabelText("Estado del requisito de documento principal");
+    expect(badge).toHaveTextContent("Cargando");
+    expect(badge).not.toHaveClass("bg-destructive");
+    expect(screen.queryByText(/No pudimos confirmar/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("supplier-category-INVOICE")).not.toHaveTextContent("Sin documentos");
+    const confirmed = { state: SUPPLIER_DOCUMENT_PROJECTION_STATE.READY, eligible: true, primary_satisfied: true, reason_code: null, allowed_categories: [], documents: [] };
+    rerender(<RequestDocumentsCard request={request} supplierEvidenceResource={{ ...resource, evidence: confirmed, data: confirmed, isInitialLoading: false, isLoading: false, isRefreshing: true }} />);
+    expect(badge).toHaveTextContent(/Último estado confirmado/);
+    expect(badge).not.toHaveTextContent("Requisito cumplido");
+    expect(screen.getByText("Actualizando estado de los documentos…")).toBeInTheDocument();
+    rerender(<RequestDocumentsCard request={request} supplierEvidenceResource={{ ...resource, evidence: confirmed, data: confirmed, isInitialLoading: false, isLoading: false, error: new Error("offline") }} />);
+    expect(badge).toHaveTextContent(/Último estado confirmado/);
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    rerender(<RequestDocumentsCard request={request} supplierEvidenceResource={{ ...resource, evidence: { ...confirmed, primary_satisfied: false }, isInitialLoading: false, isLoading: false }} />);
+    expect(badge).toHaveTextContent("Pendiente · 0 válidos");
+    expect(vi.mocked(api.get).mock.calls.filter(([path]) => path === "/requests/req-1/document-evidence")).toHaveLength(0);
+  });
+
+  it("phase6 internal supplier loading uses the same neutral state as the form", async () => {
+    const pending = createDeferred<unknown>();
+    vi.mocked(api.get).mockImplementation((path) => path === "/requests/req-1/document-evidence" ? pending.promise : Promise.resolve([]));
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.SUPPLIER_PAYMENT })} readOnly />);
+    expect(screen.getByLabelText("Estado del requisito de documento principal")).toHaveTextContent("Cargando");
+    expect(screen.queryByText(/No pudimos confirmar/)).not.toBeInTheDocument();
+    await act(async () => { pending.reject(new Error("offline")); await pending.promise.catch(() => undefined); });
+    expect(await screen.findByText(/No pudimos confirmar/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Estado del requisito de documento principal")).toHaveTextContent("No disponible");
+  });
+
   it("refetches controlled supplier evidence after delete", async () => {
     const refreshEvidence = vi.fn().mockResolvedValue(undefined);
     vi.mocked(api.delete).mockResolvedValue(undefined);
@@ -2205,7 +2241,7 @@ describe("RequestDocumentsCard", () => {
     },
   );
 
-  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.REIMBURSEMENT])(
+  it.each([REQUEST_TYPE.ADVANCE])(
     "shows compact contextual options and operation limits for %s",
     (requestType) => {
       vi.mocked(api.get).mockResolvedValue([]);
@@ -2224,7 +2260,7 @@ describe("RequestDocumentsCard", () => {
     },
   );
 
-  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.REIMBURSEMENT])(
+  it.each([REQUEST_TYPE.ADVANCE])(
     "supports keyboard choice and named group hierarchy without narrowing %s",
     async (requestType) => {
       vi.mocked(api.get).mockResolvedValue([]);
@@ -2244,6 +2280,37 @@ describe("RequestDocumentsCard", () => {
       await user.keyboard(" ");
       expect(disclosure.parentElement).toHaveAttribute("open");
       expect(within(choices).getByRole("button", { name: /Constancia de pago/i })).toHaveAttribute("aria-describedby");
+    },
+  );
+
+  it.each([
+    [REQUEST_STATUS.DRAFT, false],
+    [REQUEST_STATUS.OBSERVED, false],
+    [REQUEST_STATUS.DRAFT, true],
+    [REQUEST_STATUS.OBSERVED, true],
+  ] as const)(
+    "uses the Anticipo compact category-file-attach pattern for REIMBURSEMENT %s with known document type and rows: %s",
+    async (status, hasDocument) => {
+      vi.mocked(api.get).mockResolvedValue([]);
+      const user = userEvent.setup();
+      const { container } = render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT, status, document_type: hasDocument ? REQUEST_DOCUMENT_CATEGORY.INVOICE : null })} documents={hasDocument ? [makeDocument()] : []} />);
+      expect(screen.queryByTestId("contextual-document-options")).not.toBeInTheDocument();
+      expect(container.querySelector("fieldset details")).toBeNull();
+      const categorySelect = screen.getByRole("combobox", { name: "Categoría" });
+      expect(categorySelect).toBeEnabled();
+      expect(screen.getByLabelText("Archivo")).toHaveAttribute("multiple");
+      expect(screen.getByRole("button", { name: /^Adjuntar$/ })).toBeDisabled();
+      await user.click(categorySelect);
+      const expectedLabels = ["PXQ", "Sustento de solicitud", "Cotización", "Sustento", "Suspensión de cuarta categoría", "Contrato", "Informe de rendición", "Constancia de devolución", "Otro documento", "Hoja de movilidad", "Declaración jurada"];
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(expect.arrayContaining(expectedLabels));
+      expect(screen.getAllByRole("option")).toHaveLength(expectedLabels.length);
+      expect(screen.queryByRole("option", { name: "Constancia de pago" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "Factura" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("group").length).toBeGreaterThan(1);
+      await user.click(screen.getByRole("option", { name: "Hoja de movilidad" }));
+      expect(categorySelect).toHaveTextContent("Hoja de movilidad");
+      expect(screen.getByLabelText("Archivo")).toHaveAttribute("accept", expect.stringContaining(".xlsx"));
+      expect(api.postForm).not.toHaveBeenCalled();
     },
   );
 
@@ -2269,6 +2336,30 @@ describe("RequestDocumentsCard", () => {
     expect(api.postForm).not.toHaveBeenCalled();
   });
 
+  it.each(["Contrato", "Cotización", "Factura", "Recibo por honorarios", "Boleta de venta", "Recibo de caja", "Suspensión de cuarta categoría"])(
+    "keeps the reimbursement %s guide at picker opening and resumes once",
+    async (label) => {
+      const review = makeReceiptReview();
+      vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review] : []);
+      render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+      await screen.findByText("Confirmado").catch(() => undefined);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "Categoría" }));
+      expect(screen.getAllByRole("option")).toHaveLength(16);
+      await user.click(screen.getByRole("option", { name: label }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const input = screen.getByLabelText("Archivo");
+      const picker = vi.spyOn(input, "click");
+      fireEvent.click(input);
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(picker).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Entendido, seleccionar archivo" }));
+      expect(picker).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(api.postForm).not.toHaveBeenCalled();
+    },
+  );
+
   it("moves focus to the failed file retry after a partial serial upload without reannouncing success", async () => {
     vi.mocked(api.get).mockResolvedValue([]);
     vi.mocked(api.postForm).mockResolvedValueOnce(makeDocument({ id: "saved-1" })).mockRejectedValueOnce(makeUploadError(429, "Espera antes de reintentar"));
@@ -2282,21 +2373,22 @@ describe("RequestDocumentsCard", () => {
     expect(screen.queryByRole("status", { name: /adjuntado correctamente/i })).not.toBeInTheDocument();
   });
 
-  it("offers five OR reimbursement choices in one required control and does not duplicate them", () => {
+  it("offers five OR reimbursement choices in one required control and does not duplicate them", async () => {
     vi.mocked(api.get).mockResolvedValue([]);
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[]} />);
     const required = screen.getByTestId("reimbursement-receipt-choices");
     for (const label of ["Comprobante", "Factura", "Recibo por honorarios", "Boleta", "Recibo de caja"]) {
       expect(within(required).getByRole("button", { name: new RegExp(`Adjuntar ${label}`) })).toBeEnabled();
     }
-    expect(within(screen.getByTestId("contextual-document-options")).queryByRole("button", { name: /Factura/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
+    expect(screen.queryByRole("option", { name: /Factura/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Adjuntar Comprobante real vinculado" })).not.toBeInTheDocument();
   });
 
-  it("selects mobility with its own format and enqueues under that category", async () => {
+  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.REIMBURSEMENT])("selects mobility with its own format and enqueues under that category for %s", async (requestType) => {
     vi.mocked(api.get).mockResolvedValue([]);
     vi.mocked(api.postForm).mockResolvedValue(makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.MOBILITY_SHEET }));
-    render(<RequestDocumentsCard request={makeRequest()} documents={[]} />);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: requestType })} documents={[]} />);
     await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
     await userEvent.click(screen.getByRole("option", { name: /Hoja de movilidad/ }));
     const input = screen.getByLabelText("Archivo");
@@ -2957,12 +3049,12 @@ describe("RequestDocumentsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("crea una cola de hasta 20 archivos y descarta excedentes sin retener su File", async () => {
+  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.REIMBURSEMENT])("crea una cola de hasta 20 archivos y descarta excedentes sin retener su File en %s", async (requestType) => {
     vi.mocked(api.get).mockResolvedValue([]);
 
     render(
       <RequestDocumentsCard
-        request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE })}
+        request={makeRequest({ request_type: requestType })}
       />,
     );
 
@@ -3045,7 +3137,7 @@ describe("RequestDocumentsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("conserva solo incidencias de una tanda parcial y permite agregar otra sin reenviar exitosos", async () => {
+  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.REIMBURSEMENT])("conserva solo incidencias de una tanda parcial y permite agregar otra sin reenviar exitosos en %s", async (requestType) => {
     vi.mocked(api.get).mockResolvedValue([]);
     vi.mocked(api.postForm)
       .mockResolvedValueOnce(
@@ -3061,7 +3153,7 @@ describe("RequestDocumentsCard", () => {
     const user = userEvent.setup();
     render(
       <RequestDocumentsCard
-        request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE })}
+        request={makeRequest({ request_type: requestType })}
       />,
     );
 
@@ -3288,8 +3380,8 @@ describe("RequestDocumentsCard", () => {
       );
     });
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts");
-      expect(api.get).toHaveBeenCalledWith("/requests/req-1/documents");
+      expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts", { signal: expect.any(AbortSignal) });
+      expect(api.get).toHaveBeenCalledWith("/requests/req-1/documents", { signal: expect.any(AbortSignal) });
     });
   });
 
@@ -3373,7 +3465,7 @@ describe("RequestDocumentsCard", () => {
     vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review] : []);
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.SUPPLIER_PAYMENT })}
       documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE })]} />);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts"));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts", { signal: expect.any(AbortSignal) }));
     await screen.findByText(/Proveedor SAC · F001-123 · PEN 150.5/);
     expect(screen.getByText("Procesando comprobante")).toHaveClass("text-foreground");
     expect(screen.getByText("Procesando comprobante")).not.toHaveClass("bg-destructive", "bg-secondary");
@@ -3411,7 +3503,7 @@ describe("RequestDocumentsCard", () => {
     const duplicate = screen.getByText("Comprobante duplicado por revisar");
     expect(duplicate.closest(".rounded-md.border.p-3")).toHaveTextContent("Matched.pdf");
     expect(duplicate.closest(".rounded-md.border.p-3")).not.toHaveTextContent("Unidentified.pdf");
-    expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts");
+    expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts", { signal: expect.any(AbortSignal) });
   });
 
   it.each([

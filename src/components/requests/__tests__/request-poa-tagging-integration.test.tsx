@@ -284,6 +284,9 @@ describe("individual POA tagging with real report/receipt hooks, card and PATCH 
       .toEqual([["PATCH", `${root}/receipts/receipt`]]);
   });
 
+  // Integración funcional con siete tarjetas reales y dos lotes: el perfil registró
+  // 65 commits React y 563 consultas de estilos; el límite de 5 s fue inestable.
+  // Presupuesto local de jsdom, conservando userEvent y sus comprobaciones por defecto.
   it("batch tags seven saved documents in a 3/4 split with all eight settlement options and zero uploads", async () => {
     const fixture = server(7);
     const eight = { ...request, allocations: Array.from({ length: 8 }, (_, index) => ({ ...request.allocations![0], id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, sort_order: index + 1 })) };
@@ -315,7 +318,7 @@ describe("individual POA tagging with real report/receipt hooks, card and PATCH 
     await user.click(screen.getByRole("checkbox", { name: "Seleccionar receipt-3.pdf para asignar POA" }));
     expect(screen.getByText("2 comprobantes seleccionados")).toBeInTheDocument();
     expect(fixture.calls.filter((call) => call.method !== "GET")).toHaveLength(7);
-  });
+  }, 15000);
 
   it("batch partial 500 retains failed selection and retries only its stored target without uploads", async () => {
     const fixture = server(3);

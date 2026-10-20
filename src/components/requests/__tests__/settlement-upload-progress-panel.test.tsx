@@ -69,6 +69,19 @@ function makeState(overrides: Partial<RequestDocumentUploadQueueState> = {}): Re
 }
 
 describe("SettlementUploadProgressPanel", () => {
+  it("explica el procesamiento sin términos técnicos ni acciones de reintento", () => {
+    const state = makeState();
+    const controller = makeController({
+      ...state,
+      items: [{ ...state.items[0], state: REQUEST_DOCUMENT_UPLOAD_FILE_STATE.PROCESSING }],
+    });
+    const { container } = render(<SettlementUploadProgressPanel queue={controller} />);
+
+    expect(screen.getByText("El comprobante está siendo procesado. Espera a que termine para revisar sus datos.")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/OCR|Drive/);
+    expect(screen.queryByRole("button", { name: /Reintentar/ })).not.toBeInTheDocument();
+  });
+
   it("muestra guardados/total, progreso por archivos, estados textuales y retry individual/global", async () => {
     const user = userEvent.setup();
     const controller = makeController(makeState({ batchState: REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.SETTLED }));

@@ -16,7 +16,6 @@ import {
   useCompletePaymentDetails,
   useHydrateRequestPlanningLines,
   useRegisterPayment,
-  useRequest,
   useRequestReview,
   usePaymentQueue,
   useRequestDocuments,
@@ -34,6 +33,8 @@ import {
   useStartAdvanceSettlement,
 } from "@/hooks/use-requests";
 import { api, ApiRequestError } from "@/lib/api-client";
+import { useRequestDetail } from "@/hooks/use-request-detail";
+import { makeDetail } from "@/components/requests/__tests__/fixtures/detail-fixtures";
 import * as queryTags from "@/lib/query-tags";
 import { clearQueryCache } from "@/lib/query-cache";
 import { parseRenditionsQueueUrl } from "@/lib/queue-filters/renditions";
@@ -1308,16 +1309,16 @@ describe("request hook URL helpers", () => {
 
   it("mantiene la solicitud visible durante un refetch en segundo plano", async () => {
     vi.mocked(api.get).mockResolvedValueOnce(
-      makeRequest({ concept: "Inicial" }),
+      makeDetail({ id: "request-1", concept: "Inicial" }),
     );
-    const { result } = renderHook(() => useRequest("request-1"));
+    const { result } = renderHook(() => useRequestDetail("request-1"));
 
     await waitFor(() =>
       expect(result.current.request?.concept).toBe("Inicial"),
     );
     expect(result.current.isInitialLoading).toBe(false);
 
-    const background = deferred<PaymentRequest>();
+    const background = deferred<ReturnType<typeof makeDetail>>();
     vi.mocked(api.get).mockReturnValueOnce(background.promise);
 
     let refetchPromise!: Promise<void>;
@@ -1328,7 +1329,7 @@ describe("request hook URL helpers", () => {
     expect(result.current.request?.concept).toBe("Inicial");
 
     await act(async () => {
-      background.resolve(makeRequest({ concept: "Actualizada" }));
+      background.resolve(makeDetail({ id: "request-1", concept: "Actualizada" }));
       await refetchPromise;
     });
 

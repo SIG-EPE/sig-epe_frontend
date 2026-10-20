@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { api } from "@/lib/api-client";
-import { invalidateQueryTag } from "@/lib/query-cache";
+import { beginPoaMutation } from "@/hooks/use-poa-mutation-version";
 import type { ApprovedAmendmentRequest } from "@/lib/approved-amendment";
 import type { PlanningLine, PlanningLineHierarchyInput } from "@/types/budget";
 
@@ -59,15 +59,14 @@ export function useApprovedAmendment(lineId: string) {
   const save = async (
     body: ApprovedAmendmentRequest,
   ): Promise<ApprovedAmendmentResult> => {
+    const publish = beginPoaMutation(lineId);
     setIsSaving(true);
     try {
       const result = await api.patch<ApprovedAmendmentResult>(
         `/budget/planning-lines/${lineId}/approved-amendment`,
         body,
       );
-      invalidateQueryTag("budget");
-      invalidateQueryTag("poa");
-      invalidateQueryTag("dashboard");
+      publish(result.line);
       return result;
     } finally {
       setIsSaving(false);

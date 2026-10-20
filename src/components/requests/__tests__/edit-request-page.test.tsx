@@ -21,8 +21,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/hooks/use-requests", () => ({
-  useRequest: () => ({ request: mocks.request, isInitialLoading: false, isRefreshing: false, error: null, refetch: mocks.refetchRequest }),
   useSettlementContext: () => ({ context: mocks.settlementContext, isLoading: false, error: mocks.settlementContextError, refetch: mocks.refetchSettlementContext }),
+}));
+
+vi.mock("@/hooks/use-request-editor", () => ({
+  useRequestEditor: () => ({ request: mocks.request, isInitialLoading: false, isRefreshing: false, error: null, refetch: mocks.refetchRequest }),
 }));
 
 vi.mock("@/components/requests/request-form", () => ({
@@ -148,7 +151,7 @@ describe("EditRequestPage", () => {
 
     render(<EditRequestPage />);
     fireEvent.click(screen.getByTestId("request-form"));
-    expect(mocks.refetchRequest).toHaveBeenCalledWith({ background: true });
+    expect(mocks.refetchRequest).toHaveBeenCalledWith({ background: true, force: true });
     expect(mocks.replace).not.toHaveBeenCalled();
 
     await act(async () => finishRefetch?.());

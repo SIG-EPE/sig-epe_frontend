@@ -28,6 +28,25 @@ function deferred<T>() {
 describe("POA approval hot refresh", () => {
   beforeEach(() => { vi.clearAllMocks(); clearQueryCache(); });
 
+  it("returns the completed authoritative detail from direct refetch, not a scheduled shared-cache refresh", async () => {
+    vi.mocked(api.get).mockResolvedValueOnce(submitted);
+    const detail = renderHook(() => usePlanningLine("line-1"));
+    await waitFor(() => expect(detail.result.current.line).toEqual(submitted));
+    const read = deferred<PlanningLine>();
+    vi.mocked(api.get).mockReturnValueOnce(read.promise);
+    let settled = false;
+    let completion!: Promise<PlanningLine | null>;
+    act(() => { completion = detail.result.current.refetch().then((result) => { settled = true; return result; }); });
+    expect(settled).toBe(false);
+    expect(detail.result.current.line).toEqual(submitted);
+    await act(async () => { read.resolve(approved); expect(await completion).toEqual(approved); });
+    expect(detail.result.current.line).toEqual(approved);
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("read failed"));
+    await act(async () => { expect(await detail.result.current.refetch()).toBeNull(); });
+    expect(detail.result.current.error).toBe("read failed");
+    detail.unmount();
+  });
+
   it("uses the returned approved detail without another GET and ignores an older GET", async () => {
     const old = deferred<PlanningLine>();
     vi.mocked(api.get).mockReturnValueOnce(old.promise);

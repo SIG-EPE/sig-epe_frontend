@@ -13,9 +13,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useApproveRequest, useObserveRequest, useRejectRequest, useRequest, useRequestDocuments, useRequestRenditionReport, useRetryRexanActivation, useSettlementContext, useStartAdvanceSettlement } from "@/hooks/use-requests";
+import { useApproveRequest, useObserveRequest, useRejectRequest, useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRetryRexanActivation, useSettlementContext, useStartAdvanceSettlement } from "@/hooks/use-requests";
+import { useRequestDetail } from "@/hooks/use-request-detail";
 import { useAutoAcquireGiofWorkLease } from "@/hooks/use-giof-work";
 import { useDriveProjectionPolling } from "@/hooks/use-drive-projection-polling";
+import { getQueryCacheAuthNamespace } from '@/lib/query-cache';
 import { GiofWorkStatus } from "@/components/giof-work/giof-work-controls";
 import { canEditAssignedGiofWork, canManageGiofAssignments, canOperateAssignedGiofWork, canRetryGiofWork, isGiofOperationalRole } from "@/lib/role-capabilities";
 import { ROUTES } from "@/lib/constants";
@@ -39,6 +41,7 @@ import {
   getRequestDisplayCode,
   getRenditionNextStepGuidance,
   getPlanningLineDisplay,
+  getPlanningLineSummary,
   getRenditionStatusLabel,
   getReturnProofDocuments,
   getRexanOutcomeBadgeTone,
@@ -264,18 +267,20 @@ export function RequestDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { request, isInitialLoading, isRefreshing, error, refetch, patchRequest } = useRequest(params.id);
+  const { request, isInitialLoading, isRefreshing, error, refetch } = useRequestDetail(params.id);
   const hasPendingDriveProjection =
     request?.payment?.drive_projection_status === "PENDING"
     || request?.payment?.drive_projection_status === "PROCESSING";
 
   useDriveProjectionPolling({
+    resourceKey: `${getQueryCacheAuthNamespace()}:${params.id}`,
     hasPendingProjection: hasPendingDriveProjection,
     refetch: () => refetch({ background: true }),
   });
   const requestDocuments = useRequestDocuments(params.id);
   const settlementContextState = useSettlementContext(params.id, request?.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT);
   const structuredReportState = useRequestRenditionReport(params.id, request?.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT);
+  const requestReceipts = useRequestReceiptReviews(params.id);
   const user = useAuthStore((state) => state.user);
   const roleCode = user?.role?.code;
   const isGiofOperational = isGiofOperationalRole(roleCode);
@@ -284,13 +289,13 @@ export function RequestDetailPage() {
   const leaseSession = useAutoAcquireGiofWorkLease({
     requestId: request?.id,
     work: request?.giof_work,
-    aliases: [request?.payment?.id ?? request?.payment_id ?? ""],
+    aliases: [request?.payment?.id ?? ""],
     enabled: Boolean(
       request
       && shouldProcess
       && canOperateAssignedGiofWork(request.giof_work, user?.id),
     ),
-    onAcquired: () => refetch({ background: true }),
+    onAcquired: () => refetch({ background: true, force: true }),
     onError: (leaseError) => toast.error(leaseError.message),
   });
   const [observeOpen, setObserveOpen] = useState(false);
@@ -309,9 +314,9 @@ export function RequestDetailPage() {
   const [validatedSpentAmount, setValidatedSpentAmount] = useState("");
   const [returnProofDocumentId, setReturnProofDocumentId] = useState("");
   const [rejectReason, setRejectReason] = useState("");
-  const { observeRequest, isLoading: observing } = useObserveRequest();
-  const { approveRequest, isLoading: approving } = useApproveRequest();
-  const { rejectRequest, isLoading: rejecting } = useRejectRequest();
+  const { observeRequest, isLoading: observing } = useObserveRequest("receipt");
+  const { approveRequest, isLoading: approving } = useApproveRequest("receipt");
+  const { rejectRequest, isLoading: rejecting } = useRejectRequest("receipt");
   const { startAdvanceSettlement, isLoading: startingSettlement } = useStartAdvanceSettlement();
   const { retryRexanActivation, isLoading: retryingRexan } = useRetryRexanActivation();
 
@@ -448,18 +453,19 @@ export function RequestDetailPage() {
       toast.error("Ingresa un comentario para observar la solicitud.");
       return;
     }
+    const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
-      const observed = await observeRequest(request.id, {
+      await observeRequest(request.id, {
         comment,
         field_reference: fieldReference.trim() || undefined,
       });
-      patchRequest(observed);
-      await leaseSession.release();
+      completeLease();
+      const refresh = refetch({ background: true, force: true });
       toast.success("Solicitud observada correctamente");
       setObserveOpen(false);
       setObserveComment("");
       setFieldReference("");
-      await refetch({ background: true });
+      await refresh;
     } catch (reviewError) {
       toast.error(getApiErrorMessage(reviewError));
     }
@@ -520,16 +526,17 @@ export function RequestDetailPage() {
       }
     }
     approvalInFlight.current = true;
+    const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
-      const approved = await approveRequest(request.id, payload);
-      patchRequest(approved);
-      await leaseSession.release();
+      await approveRequest(request.id, payload);
+      completeLease();
+      const refresh = refetch({ background: true, force: true });
       toast.success(isAdvanceSettlement && rexanPreviewOutcome !== REXAN_OUTCOME.EXCESS ? "Rendición aprobada correctamente" : "Solicitud enviada a gestión de pago");
       setApproveOpen(false);
       setApproveComment("");
       setValidatedSpentAmount("");
       setReturnProofDocumentId("");
-      await refetch({ background: true });
+      await refresh;
       await requestDocuments.refetch({ background: true });
     } catch (reviewError) {
       if (request.fx_policy_version === FX_POLICY_VERSION.MONTHLY_V1 &&
@@ -561,14 +568,15 @@ export function RequestDetailPage() {
       toast.error("Ingresa el motivo del rechazo.");
       return;
     }
+    const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
-      const rejected = await rejectRequest(request.id, { reason });
-      patchRequest(rejected);
-      await leaseSession.release();
+      await rejectRequest(request.id, { reason });
+      completeLease();
+      const refresh = refetch({ background: true, force: true });
       toast.success("Solicitud rechazada correctamente");
       setRejectOpen(false);
       setRejectReason("");
-      await refetch({ background: true });
+      await refresh;
     } catch (reviewError) {
       toast.error(getApiErrorMessage(reviewError));
     }
@@ -710,8 +718,8 @@ export function RequestDetailPage() {
                   data-testid="retry-rexan-button"
                   onClick={async () => {
                     try {
-                      await retryRexanActivation(request.id);
-                      await refetch({ background: true });
+      await retryRexanActivation(request.id);
+                      await refetch({ background: true, force: true });
                       toast.success("Activación REXAN reprogramada.");
                     } catch (retryError) {
                       toast.error(getApiErrorMessage(retryError));
@@ -836,9 +844,9 @@ export function RequestDetailPage() {
         </Card>
       )}
 
-      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly reportResource={structuredReportState} documentsResource={requestDocuments} onChanged={() => requestDocuments.refetch({ background: true })} />}
+      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
 
-      <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} />
+      <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} receiptsResource={requestReceipts} />
       <RequestExtraDocumentsModal
         initialOpen={searchParams.get("manageExtra") === "1"}
         request={request}
@@ -868,7 +876,7 @@ export function RequestDetailPage() {
           <div><p className="text-xs text-muted-foreground">Mes</p><p className="font-medium">{getRequestMonthLabel(request.budget_month)}</p></div>
           <div><p className="text-xs text-muted-foreground">Fecha de creación</p><p className="font-medium">{formatRequestDate(request.created_at)}</p></div>
           <div><p className="text-xs text-muted-foreground">Registrado por</p><p className="font-medium">{createdByDisplayName}</p></div>
-          <div className="md:col-span-2"><p className="text-xs text-muted-foreground">Línea POA</p><p className="font-medium">{getPlanningLineDisplay(request.budgetPlanningLine)}</p></div>
+          <div className="md:col-span-2"><p className="text-xs text-muted-foreground">Línea POA</p><p className="font-medium">{getPlanningLineDisplay(getPlanningLineSummary(request))}</p></div>
           <div className="md:col-span-2"><p className="text-xs text-muted-foreground">Concepto</p><p className="font-medium">{request.concept}</p></div>
         </CardContent>
       </Card>
@@ -878,8 +886,8 @@ export function RequestDetailPage() {
           <CardHeader><CardTitle>Distribución POA</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {request.allocations?.map((allocation, index) => {
-              const line = allocation.planning_line ?? allocation.budgetPlanningLine;
-              const financiers = allocation.financiers ?? allocation.funding_sources ?? line?.financiers ?? line?.funding_sources ?? [];
+              const line = allocation.planning_line;
+              const financiers = line?.financiers ?? line?.funding_sources ?? [];
               return (
                 <div key={allocation.id ?? `${allocation.budget_planning_line_id}-${index}`} className="rounded-md border p-3 text-sm">
                   <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">

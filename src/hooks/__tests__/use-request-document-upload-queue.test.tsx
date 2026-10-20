@@ -92,6 +92,30 @@ describe("useRequestDocumentUploadQueue", () => {
     vi.clearAllMocks();
   });
 
+  it("conserva el commit si falla la reconciliación, termina sin éxito falso y no reenvía al reintentar", async () => {
+    const uploadDocument = vi.fn().mockResolvedValue(makeDocument("committed"));
+    const refreshDocuments = vi.fn().mockRejectedValue(new Error("lectura caída"));
+    const refreshReceipts = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRequestDocumentUploadQueue({
+      requestId: "request-1", uploadDocument, refreshDocuments, refreshReceipts, interFileDelayMs: 0,
+    }));
+    act(() => {
+      result.current.enqueue([makeFile("guardado.pdf")], { category: REQUEST_DOCUMENT_CATEGORY.EVIDENCE });
+      result.current.start();
+    });
+    await waitFor(() => expect(result.current.state.batchState).toBe(REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.SETTLED));
+    expect(result.current.items[0]).toMatchObject({ state: REQUEST_DOCUMENT_UPLOAD_FILE_STATE.SAVED, persistedDocumentId: "committed", retryable: false });
+    expect(result.current.summary.saved).toBe(1);
+    expect(result.current.isRunning).toBe(false);
+    expect(refreshDocuments).toHaveBeenCalledTimes(1);
+    expect(refreshReceipts).toHaveBeenCalledTimes(1);
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("Los documentos guardados no se volverán a enviar"));
+    act(() => { result.current.retryFailed(); result.current.retry(result.current.items[0].id); result.current.start(); });
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+    expect(refreshDocuments).toHaveBeenCalledTimes(1);
+  });
+
   it("ejecuta una sola secuencia, refresca recursos y conserva progreso entre renders", async () => {
     const first = createDeferred<RequestDocument>();
     const second = createDeferred<RequestDocument>();

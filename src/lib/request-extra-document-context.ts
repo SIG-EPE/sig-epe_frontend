@@ -8,7 +8,7 @@ import {
 // Adaptador de lectura: nunca toma otra asignación ni adquiere un lease.
 // La autorización definitiva (incluido el estado activo del actor) es transaccional en el servidor.
 export function getExtraDocumentMutationContext(
-  request: PaymentRequest,
+  request: Pick<PaymentRequest, "id" | "status" | "extra_document_context">,
   actorId?: string,
   role?: string,
 ): ExtraRequestDocumentMutationContext | undefined {

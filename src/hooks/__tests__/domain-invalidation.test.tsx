@@ -2,7 +2,9 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCreateBudgetProgram, useDeactivateTerritory, useUpdateFundingSource } from "@/hooks/use-catalogs";
-import { useCreateRequest, useRegisterPayment, useRequestRenditionReportActions } from "@/hooks/use-requests";
+import { useRegisterPayment, useRequestRenditionReportActions } from "@/hooks/use-requests";
+import { useEditorDraftMutations } from "@/hooks/use-request-editor";
+import { makeEditor } from "@/components/requests/__tests__/fixtures/editor-fixtures";
 import { useCreateUser } from "@/hooks/use-users";
 import { api } from "@/lib/api-client";
 import { invalidateCatalogDomain, invalidateRequestDomain, invalidateUserDomain } from "@/lib/query-tags";
@@ -79,15 +81,15 @@ describe("domain mutation invalidation", () => {
   });
 
   it("invalida solicitudes, pagos y rendiciones desde mutaciones del dominio solicitudes", async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({ id: "request-1" }).mockResolvedValueOnce({ report: { id: "report-1" } });
+    vi.mocked(api.post).mockResolvedValueOnce(makeEditor({ id: "request-1" })).mockResolvedValueOnce({ report: { id: "report-1" } });
     vi.mocked(api.postForm).mockResolvedValueOnce({ id: "payment-1" });
-    const { result: createRequest } = renderHook(() => useCreateRequest());
+    const { result: createRequest } = renderHook(() => useEditorDraftMutations());
     const { result: registerPayment } = renderHook(() => useRegisterPayment());
     const { result: renditionActions } = renderHook(() => useRequestRenditionReportActions());
     const paymentLease = makePaymentLease("request-1");
 
     await act(async () => {
-      await createRequest.current.createRequest({ concept: "Solicitud" } as never);
+      await createRequest.current.createRequest({ request_type: "ADVANCE", currency: "PEN", concept: "Solicitud" });
       await registerPayment.current.registerPayment(
         "request-1",
         {

@@ -32,15 +32,14 @@ import { useRequestDocumentUploadQueue } from "@/hooks/use-request-document-uplo
 import { useUploadNavigationGuard } from "@/hooks/use-upload-navigation-guard";
 import {
   useBudgetPreview,
-  useCreateRequest,
   useHydrateRequestPlanningLines,
   useRequestDocuments,
   useRequestReceiptReviews,
   useRequestRenditionReport,
   useSupplierDocumentEvidence,
   useSubmitRequest,
-  useUpdateRequest,
 } from "@/hooks/use-requests";
+import { useEditorDraftMutations } from "@/hooks/use-request-editor";
 import { getBusinessDateString } from "@/lib/business-timezone";
 import { ROUTES } from "@/lib/constants";
 import {
@@ -94,6 +93,7 @@ import {
   type BeneficiaryDocumentType,
   type CreateRequestDto,
   type PaymentRequest,
+  type RequestFormRequest,
   type RequestPlanningLineLookupItem,
   type RequestStatus,
   type RequestType,
@@ -580,7 +580,7 @@ function toRequestSubmitData(
   };
 }
 
-function getRequestIdentifier(request: PaymentRequest): string {
+function getRequestIdentifier(request: RequestFormRequest): string {
   return request.request_code ?? request.sequential_number ?? request.id;
 }
 
@@ -614,7 +614,7 @@ function withSupplierAsPayee(values: RequestFormValues): RequestFormValues {
   };
 }
 
-export function getRequestSaveSuccessToast(request: PaymentRequest): string {
+export function getRequestSaveSuccessToast(request: RequestFormRequest): string {
   const identifier = getRequestIdentifier(request);
   if (request.status === REQUEST_STATUS.OBSERVED)
     return `Corrección guardada: ${identifier}`;
@@ -688,7 +688,7 @@ function mapRequestPlanningLineToLookup(
 }
 
 function getInitialAllocationValues(
-  initialRequest?: PaymentRequest,
+  initialRequest?: RequestFormRequest,
 ): RequestFormValues["allocations"] {
   const allocations = initialRequest?.allocations ?? [];
   if (allocations.length > 0) {
@@ -708,13 +708,13 @@ function getInitialAllocationValues(
 }
 
 function getInitialSelectedLines(
-  initialRequest?: PaymentRequest,
+  initialRequest?: RequestFormRequest,
 ): Array<RequestPlanningLineLookupItem | null> {
   const allocations = initialRequest?.allocations ?? [];
   if (allocations.length > 0) {
     return allocations.map((allocation) => {
       const line =
-        allocation.planning_line ?? allocation.budgetPlanningLine ?? null;
+        allocation.planning_line ?? ("budgetPlanningLine" in allocation ? allocation.budgetPlanningLine : null);
       if (!line) return null;
       return {
         id: line.id,
@@ -733,24 +733,24 @@ function getInitialSelectedLines(
         territory: line.territory,
         program: line.program,
         action: line.action,
-        monthly_summary: line.monthly_summary ?? [],
+        monthly_summary: "monthly_summary" in line ? line.monthly_summary : [],
         funding_sources: line.funding_sources,
         financiers:
-          allocation.financiers ??
-          allocation.funding_sources ??
-          line.financiers ??
+          ("financiers" in allocation ? allocation.financiers : undefined) ??
+          ("funding_sources" in allocation ? allocation.funding_sources : undefined) ??
+          ("financiers" in line ? line.financiers : undefined) ??
           line.funding_sources,
       };
     });
   }
   const legacyLine = mapRequestPlanningLineToLookup(
-    initialRequest?.budgetPlanningLine,
+    initialRequest && "budgetPlanningLine" in initialRequest ? initialRequest.budgetPlanningLine : undefined,
   );
   return legacyLine ? [legacyLine] : [];
 }
 
 export function getRequestFormDefaultValues(
-  initialRequest?: PaymentRequest,
+  initialRequest?: RequestFormRequest,
 ): RequestFormValues {
   const supplierIdentity = initialRequest
     ? resolveSupplierIdentity(initialRequest)
@@ -791,7 +791,7 @@ export const REQUEST_BUDGET_CEILING_BLOCK_MESSAGE =
   "El monto supera el techo presupuestal disponible de la unidad orgánica. Ajusta el monto o selecciona otra línea POA antes de continuar.";
 
 interface RequestFormProps {
-  initialRequest?: PaymentRequest;
+  initialRequest?: RequestFormRequest;
   mode?: "create" | "edit";
   activeStep?: RequestEditStep;
   settlementContext?: SettlementContextResponse | null;
@@ -818,7 +818,7 @@ export function RequestForm({
   const [draftId, setDraftId] = useState<string | null>(
     initialRequest?.id ?? null,
   );
-  const [currentRequest, setCurrentRequest] = useState<PaymentRequest | null>(
+  const [currentRequest, setCurrentRequest] = useState<RequestFormRequest | null>(
     initialRequest ?? null,
   );
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
@@ -835,8 +835,6 @@ export function RequestForm({
   const [structuredReportMessages, setStructuredReportMessages] = useState<
     string[]
   >([]);
-  const [structuredReportRefreshSignal, setStructuredReportRefreshSignal] =
-    useState(0);
   const [confirmedSupplierPayeeKey, setConfirmedSupplierPayeeKey] = useState<
     string | null
   >(null);
@@ -947,8 +945,8 @@ export function RequestForm({
           amount: allocation.amount,
         })),
   });
-  const { createRequest, isLoading: creating } = useCreateRequest();
-  const { updateRequest, isLoading: updating } = useUpdateRequest();
+  const { createRequest, updateRequest, isLoading: creating } = useEditorDraftMutations();
+  const updating = creating;
   const { submitRequest, isLoading: submitting } = useSubmitRequest();
   const reviewDocuments = useRequestDocuments(draftId ?? undefined);
   const reviewReceipts = useRequestReceiptReviews(draftId ?? undefined);
@@ -967,7 +965,10 @@ export function RequestForm({
     receipts: reviewReceipts.receipts,
     upsertDocument: reviewDocuments.upsertDocument,
     commitSupplierEvidence: supplierEvidence.commitEvidence,
-    refreshDocuments: () => reviewDocuments.refetch({ background: true }),
+    refreshDocuments: () => Promise.all([
+      reviewDocuments.refetch({ background: true }),
+      isAdvanceSettlement ? renditionReport.refetchOrThrow({ background: true }) : undefined,
+    ]).then(() => undefined),
     refreshSupplierEvidence: supplierEvidence.refetch,
     refreshReceipts: () => reviewReceipts.refetch({ background: true }),
   });
@@ -1038,11 +1039,7 @@ export function RequestForm({
   async function refreshDocumentsAndStructuredReport(): Promise<void> {
     await Promise.all([
       reviewDocuments.refetch({ background: true }),
-      reviewReceipts.refetch({ background: true }),
     ]);
-    if (isAdvanceSettlement) {
-      setStructuredReportRefreshSignal((current) => current + 1);
-    }
   }
   const hasBudgetCeilingSubmitError = dataStepBlockingMessages.includes(
     REQUEST_BUDGET_CEILING_BLOCK_MESSAGE,
@@ -1459,7 +1456,7 @@ export function RequestForm({
     return true;
   }
 
-  async function saveDraft(values: RequestFormValues): Promise<PaymentRequest> {
+  async function saveDraft(values: RequestFormValues): Promise<RequestFormRequest> {
     if (needsSupplierPayeeConsent)
       throw new Error(
         "Confirma el proveedor como beneficiario antes de guardar.",
@@ -1638,7 +1635,7 @@ export function RequestForm({
       return;
     }
 
-    let saved: PaymentRequest;
+    let saved: RequestFormRequest;
     try {
       saved = await saveDraft(values);
       toast.success(getRequestSubmitSavingToast(saved.status));
@@ -2254,13 +2251,9 @@ export function RequestForm({
           settlementPreparationExperience ===
           SETTLEMENT_PREPARATION_EXPERIENCE.V2_FOUNDATION
         }
-        refreshSignal={structuredReportRefreshSignal}
         reportResource={renditionReport}
         documentsResource={reviewDocuments}
         receiptsResource={reviewReceipts}
-        onChanged={async () => {
-          await reviewDocuments.refetch({ background: true });
-        }}
         onReadinessChange={(ready, messages) => {
           setStructuredReportReady(ready);
           setStructuredReportMessages(messages);
@@ -2375,7 +2368,7 @@ export function RequestForm({
     );
   }
 
-  function renderAllocationSummary(request: PaymentRequest): ReactNode {
+  function renderAllocationSummary(request: RequestFormRequest): ReactNode {
     const allocationsToRender = request.allocations ?? [];
     if (allocationsToRender.length === 0) return null;
 
@@ -2387,11 +2380,11 @@ export function RequestForm({
         <div className="space-y-2">
           {allocationsToRender.map((allocation, index) => {
             const line =
-              allocation.planning_line ?? allocation.budgetPlanningLine;
+               allocation.planning_line ?? ("budgetPlanningLine" in allocation ? allocation.budgetPlanningLine : null);
             const financiers =
-              allocation.financiers ??
-              allocation.funding_sources ??
-              line?.financiers ??
+              ("financiers" in allocation ? allocation.financiers : undefined) ??
+              ("funding_sources" in allocation ? allocation.funding_sources : undefined) ??
+              (line && "financiers" in line ? line.financiers : undefined) ??
               line?.funding_sources ??
               [];
             return (
@@ -2410,8 +2403,8 @@ export function RequestForm({
                     <p className="text-xs text-muted-foreground">
                       Unidad:{" "}
                       {formatOptionalCodeName(
-                        allocation.org_unit?.code ?? line?.org_unit?.code,
-                        allocation.org_unit?.name ?? line?.org_unit?.name,
+                        ("org_unit" in allocation ? allocation.org_unit?.code : undefined) ?? line?.org_unit?.code,
+                        ("org_unit" in allocation ? allocation.org_unit?.name : undefined) ?? line?.org_unit?.name,
                       )}{" "}
                       · Año fiscal: {allocation.fiscal_year}
                     </p>
@@ -2480,10 +2473,10 @@ export function RequestForm({
       );
     }
 
-    const planningLine = currentRequest.budgetPlanningLine;
+    const planningLine = "planning_line" in currentRequest ? currentRequest.planning_line : currentRequest.budgetPlanningLine;
     const orgUnit =
-      planningLine?.organizationalUnit ??
-      currentRequest.organizationalUnit ??
+      (planningLine && "org_unit" in planningLine ? planningLine.org_unit : planningLine?.organizationalUnit) ??
+      ("organizationalUnit" in currentRequest ? currentRequest.organizationalUnit : null) ??
       null;
     const beneficiaryDocument = currentRequest.beneficiary_document_type
       ? `${BENEFICIARY_DOCUMENT_TYPE_LABELS[currentRequest.beneficiary_document_type]} ${formatOptionalText(currentRequest.beneficiary_document_number)}`
@@ -2551,11 +2544,11 @@ export function RequestForm({
               )}
               {renderSummaryItem(
                 "Año fiscal",
-                planningLine?.fiscalYear?.year ?? currentRequest.fiscal_year,
+                (planningLine && "fiscal_year" in planningLine ? planningLine.fiscal_year?.year : planningLine?.fiscalYear?.year) ?? currentRequest.fiscal_year,
               )}
               {renderSummaryItem(
                 "Categoría presupuestal",
-                planningLine?.budgetCategory?.name ?? "—",
+                (planningLine && "category" in planningLine ? planningLine.category?.name : planningLine?.budgetCategory?.name) ?? "—",
               )}
               {renderSummaryItem(
                 "Programa",
@@ -2563,7 +2556,7 @@ export function RequestForm({
               )}
               {renderSummaryItem(
                 "Acción operativa",
-                planningLine?.operativeAction?.name ?? "—",
+                (planningLine && "action" in planningLine ? planningLine.action?.name : planningLine?.operativeAction?.name) ?? "—",
               )}
               {renderSummaryItem(
                 "Territorio",
@@ -2692,13 +2685,9 @@ export function RequestForm({
                 request={currentRequest}
                 readOnly
                 guidanceAllocations={settlementGuidanceAllocations}
-                refreshSignal={structuredReportRefreshSignal}
                 reportResource={renditionReport}
                 documentsResource={reviewDocuments}
                 receiptsResource={reviewReceipts}
-                onChanged={async () => {
-                  await reviewDocuments.refetch({ background: true });
-                }}
                 onReadinessChange={(ready, messages) => {
                   setStructuredReportReady(ready);
                   setStructuredReportMessages(messages);
