@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -169,6 +169,7 @@ describe("SettlementPreparationFlow", () => {
       allocationId: "allocation-1",
     }];
     vm.totals = { allocatedAmount: 500, reportedAmount: 100, differenceAmount: 400, currency: "PEN" };
+    vm.progress = { resourcesReady: true, completedLines: 0, tasks: [] };
 
     render(
       <SettlementPreparationFlow
@@ -184,14 +185,21 @@ describe("SettlementPreparationFlow", () => {
     );
 
     expect(screen.getByTestId("settlement-pending-panel")).toBeInTheDocument();
-    expect(screen.getByTestId("settlement-line-task-allocation-1")).toBeInTheDocument();
+    expect(screen.queryByText("Tareas por línea POA")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settlement-line-task-allocation-1")).not.toBeInTheDocument();
     expect(screen.getByText("Confirmar OCR y agregar al informe permanecen aquí")).toBeVisible();
     expect(screen.queryByText("Bloqueos, devoluciones y generación permanecen aquí")).not.toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Ver detalle" }));
     expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();
     expect(onGoToTask).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
+    const detail = screen.getByRole("region", { name: "Detalle de líneas POA" });
+    expect(detail).toHaveTextContent("Línea 1: POA-001");
+    expect(detail).toHaveTextContent("Falta confirmar el OCR.");
+    expect(within(detail).queryByRole("button")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cerrar" }));
+    expect(onGoToTask).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Extras/ }));
     expect(screen.getByText("OP-001")).toBeVisible();

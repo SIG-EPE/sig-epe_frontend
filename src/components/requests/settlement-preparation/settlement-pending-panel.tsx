@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRequestCurrency } from "@/lib/requests";
 import { cn } from "@/lib/utils";
-import type { SettlementPendingItem, SettlementPreparationProgress, SettlementPreparationTotals, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
+import type { SettlementLineTask, SettlementPendingItem, SettlementPreparationProgress, SettlementPreparationTotals, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
 
 interface SettlementPendingPanelProps {
   items: SettlementPendingItem[];
   totals: SettlementPreparationTotals;
   progress?: SettlementPreparationProgress;
   disabled?: boolean;
+  lineTasks?: SettlementLineTask[];
+  onGoToTask?: (item: SettlementPendingItem) => void;
 }
 
 const STATE_LABEL = {
@@ -72,12 +74,16 @@ function ProgressTotals({ totals, ready }: { totals: SettlementPreparationTotals
   );
 }
 
-export function SettlementPendingPanel({ items, totals, progress, disabled = false }: SettlementPendingPanelProps) {
+export function SettlementPendingPanel({ items, totals, progress, disabled = false, lineTasks }: SettlementPendingPanelProps) {
   const [detailOpen, setDetailOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const contentId = useId();
   const ready = progress?.resourcesReady === true;
   const totalsReady = ready && progress?.totalsAvailable !== false;
+  const completedLines = progress?.completedLines ?? lineTasks?.filter(task => task.state === "complete").length;
+  const counterStyle = !ready || !lineTasks?.length
+    ? "bg-muted text-foreground"
+    : completedLines === lineTasks.length ? STATE_STYLE.complete : STATE_STYLE.pending;
   const tasks = progress?.tasks ?? [{
     id: "review",
     label: "Revisar preparación",
@@ -94,6 +100,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         </Button>
       </div>
       <div id={contentId} hidden={minimized} className="space-y-3">
+        {lineTasks ? <p role="status" aria-live="polite" className={cn("inline-flex rounded-md px-2 py-1 text-sm font-semibold", counterStyle)}>{!ready ? "Revisando…" : lineTasks.length === 0 ? "Sin líneas POA" : `${completedLines}/${lineTasks.length} líneas POA completadas`}</p> : null}
         <ProgressTotals totals={totals} ready={totalsReady} />
         <ProgressTasks tasks={tasks} />
       </div>
@@ -110,10 +117,23 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
           <DialogBody className="space-y-5 break-words">
             <ProgressTotals totals={totals} ready={totalsReady} />
             <ProgressTasks tasks={tasks} detail />
+            {lineTasks ? <section aria-label="Detalle de líneas POA" className="space-y-2">
+              <h3 className="text-sm font-semibold">Líneas POA</h3>
+              <ul className="divide-y">
+                {lineTasks.map(task => (
+                  <li key={task.id} className="space-y-1 py-3 text-sm [overflow-wrap:anywhere]">
+                    <p className="font-medium">{task.label}</p>
+                    <p>{!ready ? "Revisando…" : task.state === "complete" ? "Completada" : "Pendiente"}</p>
+                    {ready && task.blocker ? <p className="text-muted-foreground">{task.blocker}</p> : null}
+                  </li>
+                ))}
+              </ul>
+              {ready && lineTasks.length === 0 ? <p className="text-sm">Sin líneas POA</p> : null}
+            </section> : null}
             {ready && items.length > 0 ? (
               <section className="space-y-2" aria-label="Pendientes de preparación conocidos">
                 <h3 className="text-sm font-semibold">Pendientes de preparación conocidos</h3>
-                {items.map((item) => <p key={item.id} className="text-sm"><span className="font-medium">{item.label}: </span>{item.message}</p>)}
+                {items.filter(item => !lineTasks || !item.allocationId).map((item) => <p key={item.id} className="text-sm"><span className="font-medium">{item.label}: </span>{item.message}</p>)}
               </section>
             ) : null}
             <p className="text-sm text-muted-foreground">Los bloqueos de validación y envío se revisan en el paso Genera y envía.</p>

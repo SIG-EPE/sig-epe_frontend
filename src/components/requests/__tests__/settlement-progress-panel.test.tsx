@@ -17,6 +17,59 @@ const progress: SettlementPreparationProgress = {
 };
 
 describe("Tu avance compacto", () => {
+  it("muestra todas las líneas, estados y motivos sin acciones por línea y conserva apertura y cierre", async () => {
+    const user = userEvent.setup();
+    const lineTasks = [
+      { id: "a", label: "POA-001 — Nombre completo de la línea terminada", amount: 100, state: "complete" as const, nextAction: null, blocker: null },
+      { id: "b", label: "POA-002 — Nombre completo de la línea pendiente", amount: 100, state: "needs-report-row" as const, nextAction: "Registrar gasto", blocker: "Falta guardar el gasto manual." },
+      { id: "c", label: "POA-003 — Nombre completo de la línea sin comprobante", amount: 100, state: "needs-receipt" as const, nextAction: "Adjunta un comprobante", blocker: "Falta un comprobante." },
+      { id: "d", label: "POA-004 — Nombre completo de la línea por revisar", amount: 100, state: "needs-confirmation" as const, nextAction: "Revisar línea", blocker: "Falta confirmar el comprobante." },
+    ];
+    const item = { id: "line-b", label: lineTasks[1].label, message: lineTasks[1].blocker!, allocationId: "b", targetStep: "register-receipts" as const };
+    const go = vi.fn();
+    const items = lineTasks.slice(1).map(task => ({ ...item, id: `line-${task.id}`, label: task.label, allocationId: task.id, message: task.blocker! }));
+    render(<SettlementPendingPanel items={items} totals={totals} progress={{ ...progress, completedLines: 1 }} lineTasks={lineTasks} onGoToTask={go} />);
+    expect(screen.getByRole("status")).toHaveTextContent("1/4 líneas POA completadas");
+    const trigger = screen.getByRole("button", { name: "Ver detalle" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Tu avance" });
+    const detail = within(screen.getByRole("region", { name: "Detalle de líneas POA" }));
+    expect(detail.getAllByRole("listitem")).toHaveLength(4);
+    lineTasks.forEach(task => {
+      expect(detail.getByText(task.label)).toBeVisible();
+      if (task.blocker) expect(detail.getByText(task.blocker)).toBeVisible();
+    });
+    expect(detail.getByText("Completada")).toBeVisible();
+    expect(detail.getAllByText("Pendiente")).toHaveLength(3);
+    expect(detail.queryByRole("button")).not.toBeInTheDocument();
+    expect(detail.queryByRole("link")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole("button")).toEqual([within(dialog).getByRole("button", { name: "Cerrar" })]);
+    await user.click(within(dialog).getByRole("button", { name: "Cerrar" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("da contraste ámbar al contador pendiente, verde al completo y neutral al desconocido o vacío", () => {
+    const lineTasks = Array.from({ length: 4 }, (_, index) => ({ id: `line-${index}`, label: `POA-00${index + 1}`, amount: 50, state: "needs-receipt" as const, nextAction: "Adjunta un comprobante", blocker: "Falta un comprobante." }));
+    const { rerender } = render(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, completedLines: 0 }} lineTasks={lineTasks} />);
+    const counter = screen.getByRole("status");
+    expect(counter).toHaveTextContent("0/4 líneas POA completadas");
+    expect(counter).toHaveAttribute("aria-live", "polite");
+    expect(counter).toHaveClass("inline-flex", "rounded-md", "bg-amber-50", "text-amber-900", "dark:bg-amber-950", "dark:text-amber-200");
+    expect(counter.className).not.toMatch(/red|destructive/);
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, completedLines: 4 }} lineTasks={lineTasks.map(task => ({ ...task, state: "complete", nextAction: null, blocker: null }))} />);
+    expect(counter).toHaveTextContent("4/4 líneas POA completadas");
+    expect(counter).toHaveClass("bg-emerald-50", "text-emerald-800", "dark:bg-emerald-950", "dark:text-emerald-200");
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, resourcesReady: false, completedLines: null }} lineTasks={lineTasks} />);
+    expect(counter).toHaveTextContent("Revisando…");
+    expect(counter).toHaveClass("bg-muted", "text-foreground");
+    expect(counter).not.toHaveTextContent(/\d\/\d/);
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={progress} lineTasks={[]} />);
+    expect(counter).toHaveTextContent("Sin líneas POA");
+    expect(counter).toHaveClass("bg-muted", "text-foreground");
+    expect(counter.className).not.toMatch(/emerald|amber/);
+  });
   afterEach(() => vi.restoreAllMocks());
   it("sigue el scroll solo en escritorio amplio sin overlay y muestra checklist y métricas", () => {
     render(<SettlementPendingPanel items={[]} totals={totals} progress={progress} />);
