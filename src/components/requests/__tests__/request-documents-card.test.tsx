@@ -251,6 +251,30 @@ function makeUploadError(
 }
 
 describe("RequestDocumentsCard", () => {
+  it.each([REXAN_OUTCOME.DEVOLUCION, REXAN_OUTCOME.EXCESS])("reserva constancias de pago al flujo de pago en REXAN %s y conserva documentos históricos", async (outcome) => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    render(<RequestDocumentsCard request={makeRequest({
+      request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+      rexan_outcome: outcome,
+      payment: null,
+      related_request_id: "advance-paid",
+      relatedRequest: { ...makeRequest({ id: "advance-paid", status: REQUEST_STATUS.PAID }), request_code: "ANT-1", concept: "Anticipo pagado", currency: REQUEST_CURRENCY.PEN },
+    })} documents={[makeDocument({
+      document_category: REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF,
+      original_filename: "constancia-historica.pdf",
+      drive_web_url: "https://drive.google.com/file/d/historical/view",
+    })]} />);
+    expect(await screen.findByText("constancia-historica.pdf")).toBeInTheDocument();
+    expect(screen.getByText("Las constancias de pago se gestionan desde el pago correspondiente.")).toBeVisible();
+    await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
+    expect(screen.queryByRole("option", { name: "Constancia de pago" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Constancia de devolución" })).not.toBeInTheDocument();
+    for (const label of ["Factura", "Recibo por honorarios", "Boleta de venta", "Recibo de caja", "Cotización", "Suspensión de cuarta categoría", "Otro documento"])
+      expect(screen.getByRole("option", { name: label })).toBeInTheDocument();
+    expect(api.postForm).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
   it("keeps ordinary source View separate from the authorized candidate action", async () => {
     const currentUser = useAuthStore.getState().user!;
     useAuthStore.setState({

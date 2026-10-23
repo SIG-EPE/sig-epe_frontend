@@ -2040,6 +2040,45 @@ describe("requests helpers", () => {
     ]);
   });
 
+  it("traduce PAYMENT_STATE_UNRESOLVED antes del fallback de campos", () => {
+    const error = new ApiRequestError(409, {
+      statusCode: 409,
+      code: "PAYMENT_STATE_UNRESOLVED",
+      message: "A registered payment is required for payment proof uploads.",
+      error: "Conflict",
+      timestamp: "2026-05-01T10:00:00.000Z",
+      path: "/requests/req-1/documents",
+    });
+    expect(getApiErrorMessages(error)).toEqual([
+      "La constancia de pago requiere un pago registrado en esta solicitud. Gestiona la constancia desde el pago correspondiente.",
+    ]);
+    expect(error.status).toBe(409);
+  });
+
+  it.each([
+    [409, undefined, "payment must be registered before uploading"],
+    [409, "UNKNOWN_BUSINESS_CONFLICT", "A registered payment is required."],
+    [400, "UNKNOWN_BUSINESS_RULE", "payment must match the approved amount"],
+    [400, undefined, "A registered payment is required."],
+  ])("preserva el significado del error de negocio %s/%s", (status, code, message) => {
+    const error = new ApiRequestError(status, {
+      statusCode: status, code, message, error: "Business error",
+      timestamp: "2026-05-01T10:00:00.000Z", path: "/requests/req-1/documents",
+    });
+    expect(getApiErrorMessages(error)).toEqual([message]);
+  });
+
+  it.each([400, 422])("conserva el fallback para validación real HTTP %s", (status) => {
+    const error = new ApiRequestError(status, {
+      statusCode: status, message: ["unknown_field is required", "concept is required"],
+      error: "Bad Request", timestamp: "2026-05-01T10:00:00.000Z", path: "/requests/req-1/submit",
+    });
+    expect(getApiErrorMessages(error)).toEqual([
+      "Revisa los datos ingresados. Hay un campo obligatorio o con formato inválido.",
+      "Describe el concepto o justificación.",
+    ]);
+  });
+
   it("aplica salida segura para errores técnicos desconocidos fuera de ApiRequestError", () => {
     expect(
       getApiErrorMessages(new Error("raw_backend_field should not be empty")),

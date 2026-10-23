@@ -3560,6 +3560,8 @@ export function getApiErrorMessages(error: unknown): string[] {
         "Esta solicitud ya tiene un pago registrado. Actualiza la cola para ver su estado.",
       PAYMENT_PROOF_ALREADY_EXISTS:
         "Esta solicitud ya tiene una constancia global de pago.",
+      PAYMENT_STATE_UNRESOLVED:
+        "La constancia de pago requiere un pago registrado en esta solicitud. Gestiona la constancia desde el pago correspondiente.",
       PAYMENT_COMPLETION_COMMAND_CONFLICT:
         "La finalización del pago ya fue aceptada con otro comando o contenido.",
       PAYMENT_ALREADY_COMPLETED:
@@ -3629,11 +3631,14 @@ export function getApiErrorMessages(error: unknown): string[] {
         "No tienes permiso para realizar esta acción o tu asignación ya no está vigente.",
       ];
     const message = error.body.message;
+    const allowValidationFallback =
+      (error.status === 400 || error.status === 422) && !code;
     if (Array.isArray(message))
       return message
         .filter((item): item is string => typeof item === "string")
-        .map(mapApiValidationMessage);
-    if (typeof message === "string") return [mapApiValidationMessage(message)];
+        .map((item) => mapApiValidationMessage(item, allowValidationFallback));
+    if (typeof message === "string")
+      return [mapApiValidationMessage(message, allowValidationFallback)];
   }
 
   if (error instanceof Error && error.message.trim().length > 0) {
@@ -3643,7 +3648,7 @@ export function getApiErrorMessages(error: unknown): string[] {
   return ["Ocurrió un error inesperado. Intenta nuevamente."];
 }
 
-function mapApiValidationMessage(message: string): string {
+function mapApiValidationMessage(message: string, allowFallback = true): string {
   const validationMessageMap: Record<string, string> = {
     "budget_planning_line_id is required": "Selecciona una línea POA.",
     "budget_month must be between 1 and 12":
@@ -3672,7 +3677,8 @@ function mapApiValidationMessage(message: string): string {
 
   if (validationMessageMap[message]) return validationMessageMap[message];
   if (
-    /^[a-z_]+\b.*\b(is required|must|should|invalid|exactly|between)\b/i.test(
+    allowFallback &&
+    /^[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\s+(is required|must|should|invalid|exactly|between)\b/.test(
       message,
     )
   ) {

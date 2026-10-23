@@ -1307,6 +1307,7 @@ export function RequestDocumentsCard({
     isAdvanceSettlement && hasDisplayAllocationGroups;
   const genericExcludedCategories = new Set<RequestDocumentCategory>();
   if (isAdvanceSettlement) {
+    genericExcludedCategories.add(REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF);
     genericExcludedCategories.add(REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF);
     genericExcludedCategories.add(REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT);
   }
@@ -3485,6 +3486,7 @@ export function RequestDocumentsCard({
                 </p>
                 {isAdvanceSettlement ? (
                   <div className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
+                    <p>Las constancias de pago se gestionan desde el pago correspondiente.</p>
                     <p>
                       Las constancias de devolución se adjuntan desde Saldos por
                       línea POA → Registrar devolución para que queden

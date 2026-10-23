@@ -70,6 +70,30 @@ function createDeferred<T>() {
 }
 
 describe("useRequestDocumentUploadQueue", () => {
+  it("explica el pago requerido y no reenvía una constancia rechazada con 409", async () => {
+    const uploadDocument = vi.fn().mockRejectedValue(new ApiRequestError(409, {
+      statusCode: 409, code: "PAYMENT_STATE_UNRESOLVED",
+      message: "A registered payment is required for payment proof uploads.",
+      error: "Conflict", timestamp: "2026-05-01T10:00:00.000Z", path: "/requests/request-1/documents",
+    }));
+    const { result } = renderHook(() => useRequestDocumentUploadQueue({
+      requestId: "request-1", requestType: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+      uploadDocument, interFileDelayMs: 0,
+    }));
+    act(() => {
+      result.current.enqueue([new File(["synthetic"], "pago.jpg", { type: "image/jpeg" })], {
+        category: REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF,
+      });
+      result.current.start();
+    });
+    await waitFor(() => expect(result.current.state.batchState).toBe(REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.SETTLED));
+    expect(result.current.items[0]).toMatchObject({
+      state: REQUEST_DOCUMENT_UPLOAD_FILE_STATE.ERROR, retryable: false,
+      errorMessage: "La constancia de pago requiere un pago registrado en esta solicitud. Gestiona la constancia desde el pago correspondiente.",
+    });
+    act(() => { result.current.retryFailed(); result.current.retry(result.current.items[0].id); result.current.start(); });
+    expect(uploadDocument).toHaveBeenCalledTimes(1);
+  });
   it("never sends display_name for a non-OTHER file even when given a title", async () => {
     const uploadDocument = vi.fn().mockResolvedValue(makeDocument("ordinary"));
     const { result } = renderHook(() => useRequestDocumentUploadQueue({ requestId: "request-1", uploadDocument, interFileDelayMs: 0 }));
