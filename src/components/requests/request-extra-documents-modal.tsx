@@ -13,7 +13,7 @@ import { ROLE_CODE } from "@/lib/constants";
 import { getExtraDocumentMutationContext } from "@/lib/request-extra-document-context";
 import { invalidateRequestDomain } from "@/lib/query-tags";
 import { REQUEST_DOCUMENT_UPLOAD_FILE_STATE } from "@/lib/request-document-upload-queue";
-import { deleteExtraRequestDocument, getApiErrorMessage, getOtherDocumentBusinessMetadata, getRequestDocumentAccept, getRequestDocumentAcceptedFormatsLabel, getRequestDocumentDisplayName, isRetryableRequestDocumentUploadError, REQUEST_DOCUMENT_CATEGORY_OPTIONS, validateOtherDocumentDisplayName } from "@/lib/requests";
+import { deleteExtraRequestDocument, getApiErrorMessage, getRequestDocumentAccept, getRequestDocumentAcceptedFormatsLabel, getRequestDocumentBusinessDisplayName, isRetryableRequestDocumentUploadError, REQUEST_DOCUMENT_CATEGORY_OPTIONS, validateOtherDocumentDisplayName } from "@/lib/requests";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
 import { useAuthStore } from "@/stores/auth-store";
 import { REQUEST_DOCUMENT_CATEGORY, type ExtraRequestDocumentMutationContext, type PaymentRequest, type RequestDocument, type RequestDocumentCategory, type UploadRequestDocumentInput } from "@/types/requests";
@@ -49,12 +49,6 @@ interface ExtraDocumentsSessionProps extends RequestExtraDocumentsModalProps {
   onClose: () => void;
 }
 interface FileDraft { file: File; title: string }
-
-function savedDocumentName(document: RequestDocument): string {
-  return document.document_category === REQUEST_DOCUMENT_CATEGORY.OTHER
-    ? getOtherDocumentBusinessMetadata(document).displayName
-    : getRequestDocumentDisplayName(document);
-}
 
 function ExtraDocumentsSession({ request, documents, context, actorId, role, unavailable, refreshing, onRefresh, onClose }: ExtraDocumentsSessionProps) {
   const [category, setCategory] = useState<RequestDocumentCategory | "">("");
@@ -223,7 +217,7 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
           {queue.isRunning && <Button variant="outline" onClick={() => { queue.pauseAfterCurrent(); abort.current.abort(); setBlocked(true); setError("Carga cancelada. Actualiza y vuelve a abrir: el archivo activo puede haber terminado en el servidor."); }}>Cancelar carga pendiente</Button>}
         </div>
         <div className="space-y-3">{documents.map((document) => {
-          const name = savedDocumentName(document);
+          const name = getRequestDocumentBusinessDisplayName(document);
           const url = getSafeDocumentUrl(document.drive_web_url);
           return <div key={document.id} className="flex flex-wrap items-center gap-2 rounded-md border p-3">
             <span>{name}</span><RequestDocumentProvenanceBadge document={document} />
@@ -233,7 +227,7 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
           </div>;
         })}</div>
         {selected && <section aria-label="Confirmación de eliminación extra" className="space-y-2 rounded-md border p-3">
-          <p>{confirmedOnce ? "Confirma nuevamente la eliminación de" : "¿Eliminar el documento extra"} {savedDocumentName(selected)}? Se enviará el archivo a la papelera de Drive. El servidor rechazará documentos vinculados o archivos compartidos.</p>
+          <p>{confirmedOnce ? "Confirma nuevamente la eliminación de" : "¿Eliminar el documento extra"} {getRequestDocumentBusinessDisplayName(selected)}? Se enviará el archivo a la papelera de Drive. El servidor rechazará documentos vinculados o archivos compartidos.</p>
           <Button variant="outline" disabled={deleting} onClick={cancelDelete}>Cancelar eliminación</Button>
           {confirmedOnce ? <Button variant="destructive" disabled={busy || !canMutate} onClick={() => void remove()}>Confirmar eliminación extra</Button> : <Button disabled={busy || !canMutate} onClick={() => setConfirmedOnce(true)}>Continuar eliminación</Button>}
         </section>}

@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { canDeclareRenditionZeroExpense, useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRequestRenditionReportActions, useUploadRequestDocument } from "@/hooks/use-requests";
 import { useAuthStore } from "@/stores/auth-store";
-import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentDisplayName, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
+import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName, getRequestDocumentDisplayName, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { getRenditionReportReadiness } from "@/lib/rendition-report-readiness";
 import { SettlementBudgetClassification } from "./settlement-preparation/settlement-budget-classification";
@@ -1272,7 +1272,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         <SelectTrigger id={id}><SelectValue placeholder="Selecciona sustento" /></SelectTrigger>
         <SelectContent>
           {evidenceDocuments.map((document) => (
-            <SelectItem key={document.id} value={document.id}>{getRequestDocumentDisplayName(document)}</SelectItem>
+            <SelectItem key={document.id} value={document.id}>{getRequestDocumentBusinessDisplayName(document)}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -1758,7 +1758,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                       <TableCell>{row.receipt_number ?? "—"}</TableCell>
                       <TableCell>{row.detail}</TableCell>
                       <TableCell>{allocationOption ? allocationOption.label : "Línea POA no disponible"}</TableCell>
-                      <TableCell>{document ? getRequestDocumentDisplayName(document) : row.request_document_id}</TableCell>
+                      <TableCell>{document ? getRequestDocumentBusinessDisplayName(document) : row.request_document_id}</TableCell>
                       <TableCell>{formatRequestCurrency(row.amount, row.currency)}</TableCell>
                       <TableCell><Badge variant="outline">{getRowSourceLabel(row)}</Badge></TableCell>
                       {isReportEditable ? (

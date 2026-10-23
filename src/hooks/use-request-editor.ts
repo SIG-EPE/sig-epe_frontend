@@ -16,7 +16,8 @@ export function useRequestEditor(id?: string) {
   const [error, setError] = useState<Error | null>(null);
   const [retry, setRetry] = useState(0);
   const authIsLoading = useAuthStore((state) => state.isLoading);
-  const accessToken = useAuthStore((state) => state.accessToken);
+  // La rotación del token no cambia la identidad del editor ni sus borradores.
+  const accessToken = useAuthStore((state) => Boolean(state.accessToken));
   useAuthStore((state) => state.user);
   useAuthStore((state) => state.sessionExpiresAt);
   const session = getQueryCacheAuthNamespace();

@@ -1625,6 +1625,13 @@ export function getOtherDocumentBusinessMetadata(document: RequestDocument): {
   };
 }
 
+// Nombre de presentación común; conserva separado el filename original para transporte/descarga.
+export function getRequestDocumentBusinessDisplayName(document: RequestDocument): string {
+  return document.document_category === REQUEST_DOCUMENT_CATEGORY.OTHER
+    ? getOtherDocumentBusinessMetadata(document).displayName
+    : getRequestDocumentDisplayName(document);
+}
+
 export function getReturnProofDocuments(
   documents: RequestDocument[],
 ): RequestDocument[] {
