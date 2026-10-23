@@ -27,16 +27,24 @@ function formatBudgetMonth(month?: number | null): string | null {
   return new Intl.DateTimeFormat("es-PE", { month: "long" }).format(new Date(2026, month - 1, 1));
 }
 
+function formatMetadataPair(firstLabel: string, first?: string | null, secondLabel?: string, second?: string | null): string | null {
+  const firstValue = cleanText(first);
+  const secondValue = cleanText(second);
+  if (!firstValue) return secondValue;
+  if (!secondValue || firstValue === secondValue) return firstValue;
+  return `${firstLabel}: ${firstValue} / ${secondLabel}: ${secondValue}`;
+}
+
 export function getCoverageClassificationItems(coverage: RequestRenditionAllocationCoverage): ClassificationItem[] {
   const lineLabel = joinMetadataParts([coverage.line_code, coverage.line_name ?? coverage.resource_description], " · ");
   const periodLabel = joinMetadataParts([formatBudgetMonth(coverage.budget_month), coverage.fiscal_year ? String(coverage.fiscal_year) : null]);
   const items = [
-    { label: "Clasificación / categoría", value: joinMetadataParts([coverage.classification_label, coverage.budget_category_label]) },
-    { label: "Área / unidad", value: joinMetadataParts([coverage.area_label, coverage.org_unit_label]) },
+    { label: "Clasificación / categoría", value: formatMetadataPair("Clasificación", coverage.classification_label, "Categoría", coverage.budget_category_label) },
+    { label: "Área / unidad", value: formatMetadataPair("Área", coverage.area_label, "Unidad", coverage.org_unit_label) },
     { label: "Centro de costos", value: cleanText(coverage.cost_center_label) },
     { label: "Línea / recurso", value: lineLabel },
-    { label: "Programa / acción", value: joinMetadataParts([coverage.program_label, coverage.operative_action_label]) },
-    { label: "Importancia / frecuencia", value: joinMetadataParts([coverage.importance_label, coverage.frequency_label]) },
+    { label: "Programa / acción", value: formatMetadataPair("Programa", coverage.program_label, "Acción", coverage.operative_action_label) },
+    { label: "Importancia / frecuencia", value: formatMetadataPair("Importancia", coverage.importance_label, "Frecuencia", coverage.frequency_label) },
     { label: "Periodo", value: periodLabel },
   ];
 
@@ -50,12 +58,13 @@ export function hasBudgetClassification(report: RequestRenditionReport | null): 
 export function SettlementBudgetClassification({ report, allocationLabels = {}, loadError }: SettlementBudgetClassificationProps) {
   const hasClassification = hasBudgetClassification(report);
   if (!hasClassification && !loadError) return null;
+  const columns = [...new Set(report?.allocation_coverage.flatMap((coverage) => getCoverageClassificationItems(coverage).map((item) => item.label)))];
 
   return (
-    <section className="space-y-3 rounded-md border p-4" data-testid="settlement-budget-classification">
+    <section className="min-w-0 space-y-3 rounded-md border p-4" data-testid="settlement-budget-classification">
       <div>
         <h3 className="text-sm font-semibold">Clasificación presupuestal</h3>
-        <p className="text-xs text-muted-foreground">Datos que se incluirán en el informe generado, sin mostrar identificadores internos.</p>
+        <p className="text-xs text-muted-foreground">Información complementaria por línea POA, de solo lectura.</p>
       </div>
       {loadError ? (
         <Alert variant="destructive">
@@ -63,27 +72,32 @@ export function SettlementBudgetClassification({ report, allocationLabels = {}, 
         </Alert>
       ) : null}
       {hasClassification && report ? (
-        <div className="grid gap-3 md:grid-cols-2">
-          {report.allocation_coverage.map((coverage, index) => {
-            const metadataItems = getCoverageClassificationItems(coverage);
-            if (metadataItems.length === 0) return null;
-            const allocationLabel = allocationLabels[coverage.request_allocation_id]
-              ?? coverage.request_allocation_label
-              ?? `Línea POA ${index + 1}`;
-            return (
-              <div key={coverage.request_allocation_id} className="rounded-md border bg-muted/30 p-3 text-sm">
-                <p className="font-medium">{allocationLabel}</p>
-                <dl className="mt-3 grid gap-2">
-                  {metadataItems.map((item) => (
-                    <div key={item.label} className="grid gap-1 sm:grid-cols-[9rem_minmax(0,1fr)]">
-                      <dt className="text-xs text-muted-foreground">{item.label}</dt>
-                      <dd className="font-medium">{item.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            );
-          })}
+        <div className="max-w-full overflow-x-auto rounded-md border" role="region" aria-label="Clasificación por línea POA" tabIndex={0}>
+          <table className="w-full min-w-[64rem] table-fixed text-left text-xs">
+            <caption className="sr-only">Detalle presupuestal por línea POA. Los datos no informados se muestran con un guion.</caption>
+            <thead className="bg-muted/30">
+              <tr>
+                <th scope="col" className="w-48 p-3 font-medium">Línea POA</th>
+                {columns.map((label) => <th key={label} scope="col" className="w-48 p-3 font-medium">{label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {report.allocation_coverage.map((coverage, index) => {
+                const metadataItems = getCoverageClassificationItems(coverage);
+                const allocationLabel = allocationLabels[coverage.request_allocation_id]
+                  ?? coverage.request_allocation_label
+                  ?? `Línea POA ${index + 1}`;
+                return (
+                  <tr key={coverage.request_allocation_id} className="border-t align-top">
+                    <th scope="row" className="p-3 font-medium break-words">{allocationLabel}</th>
+                    {columns.map((label) => (
+                      <td key={label} className="p-3 break-words">{metadataItems.find((item) => item.label === label)?.value ?? "—"}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       ) : null}
     </section>

@@ -20,7 +20,7 @@ export function SettlementExtras({ reference, optionalContent, hasBlocker = fals
   }, [hasBlocker]);
 
   return (
-    <Card data-testid="settlement-extras">
+    <Card className="min-w-0" data-testid="settlement-extras">
       <Button
         type="button"
         variant="ghost"
@@ -30,19 +30,21 @@ export function SettlementExtras({ reference, optionalContent, hasBlocker = fals
         onClick={() => setIsOpen((current) => !current)}
       >
         <span className="text-left">
-          <span className="block font-semibold">Extras</span>
+          <span className="block font-semibold">Detalle presupuestal</span>
           <span className="block text-xs font-normal text-muted-foreground">
-            {optionalContent ? "Referencia y contenido opcional" : "Referencia opcional de la operación"}
+            Información complementaria de la operación
           </span>
         </span>
         <ChevronDown className={isOpen ? "rotate-180" : ""} aria-hidden="true" />
       </Button>
       <CardContent id="settlement-extras-content" className="space-y-4 p-4 pt-0" hidden={!isOpen}>
-        <div>
-          <p className="text-xs text-muted-foreground">Referencia de operación</p>
-          <p className="text-sm font-medium">{reference?.trim() || "Sin referencia informada"}</p>
-        </div>
-        {optionalContent ? <div aria-label="Contenido opcional">{optionalContent}</div> : null}
+        {reference?.trim() ? (
+          <div>
+            <p className="text-xs text-muted-foreground">Referencia de operación</p>
+            <p className="text-sm font-medium">{reference}</p>
+          </div>
+        ) : null}
+        {optionalContent ? <div className="min-w-0" aria-label="Contenido opcional">{optionalContent}</div> : null}
       </CardContent>
     </Card>
   );

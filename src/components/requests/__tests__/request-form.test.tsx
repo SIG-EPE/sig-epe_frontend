@@ -2924,7 +2924,7 @@ describe("RequestForm payload helpers", () => {
     await user.click(screen.getByRole("button", { name: "Adjunta un comprobante" }));
     expect(screen.getByTestId("settlement-line-task-alloc-1")).toHaveFocus();
 
-    await user.click(screen.getByRole("button", { name: /Extras/ }));
+    await user.click(screen.getByRole("button", { name: /Detalle presupuestal/ }));
     expect(screen.getByText("OP-001")).toBeVisible();
     expect(screen.getByTestId("request-documents-card")).toBeVisible();
     expect(screen.getByTestId("request-documents-card")).toHaveAttribute(
@@ -2959,7 +2959,7 @@ describe("RequestForm payload helpers", () => {
       />,
     );
 
-    const extras = screen.getByRole("button", { name: /Extras/ });
+    const extras = screen.getByRole("button", { name: /Detalle presupuestal/ });
     expect(screen.getByTestId("settlement-pending-panel")).toBeInTheDocument();
     expect(
       screen.getByTestId("settlement-line-task-alloc-1"),
@@ -2969,7 +2969,7 @@ describe("RequestForm payload helpers", () => {
 
     await user.click(extras);
     expect(screen.getAllByText("Clasificación presupuestal")).toHaveLength(1);
-    expect(screen.getByText("Operativo / Bienes y servicios")).toBeVisible();
+    expect(screen.getByRole("cell", { name: "Clasificación: Operativo / Categoría: Bienes y servicios" })).toBeVisible();
     expect(screen.getByText("OP-001")).toBeVisible();
     expect(
       screen.getByTestId("structured-rendition-report-card"),
@@ -2996,7 +2996,7 @@ describe("RequestForm payload helpers", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /Extras/ })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /Detalle presupuestal/ })).toHaveAttribute(
       "aria-expanded",
       "true",
     );

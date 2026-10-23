@@ -201,7 +201,7 @@ describe("SettlementPreparationFlow", () => {
     expect(onGoToTask).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Extras/ }));
+    await user.click(screen.getByRole("button", { name: /Detalle presupuestal/ }));
     expect(screen.getByText("OP-001")).toBeVisible();
     expect(screen.getByText("Adjuntos opcionales existentes")).toBeVisible();
   });

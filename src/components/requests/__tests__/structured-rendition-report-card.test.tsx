@@ -361,11 +361,11 @@ describe("StructuredRenditionReportCard", () => {
     render(<StructuredRenditionReportCard request={makeRequest({ allocations: [] })} />);
 
     expect(screen.getByText("Clasificación presupuestal")).toBeInTheDocument();
-    expect(screen.getByText("Operativo / Bienes y servicios")).toBeInTheDocument();
-    expect(screen.getByText("Área de Operaciones / Unidad Logística")).toBeInTheDocument();
+    expect(screen.getByText("Clasificación: Operativo / Categoría: Bienes y servicios")).toBeInTheDocument();
+    expect(screen.getByText("Área: Área de Operaciones / Unidad: Unidad Logística")).toBeInTheDocument();
     expect(screen.getByText("CC-090 Operaciones")).toBeInTheDocument();
     expect(screen.getByText("POA-777 · Materiales para taller")).toBeInTheDocument();
-    expect(screen.getByText("Programa institucional / Acción formativa")).toBeInTheDocument();
+    expect(screen.getByText("Programa: Programa institucional / Acción: Acción formativa")).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(rawAllocationId))).not.toBeInTheDocument();
   });
 

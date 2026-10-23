@@ -75,7 +75,7 @@ describe("SettlementExtras", () => {
     const user = userEvent.setup();
     render(<SettlementExtras reference="OP-001" optionalContent={<p>Documento opcional</p>} />);
 
-    const trigger = screen.getByRole("button", { name: /Extras/ });
+    const trigger = screen.getByRole("button", { name: /Detalle presupuestal/ });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("OP-001")).not.toBeVisible();
 
@@ -88,7 +88,7 @@ describe("SettlementExtras", () => {
   it("se autoexpande cuando su contenido opcional informa un bloqueo", () => {
     render(<SettlementExtras reference={null} optionalContent={<p>Falta una referencia opcional</p>} hasBlocker />);
 
-    expect(screen.getByRole("button", { name: /Extras/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Detalle presupuestal/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Falta una referencia opcional")).toBeVisible();
   });
 });
