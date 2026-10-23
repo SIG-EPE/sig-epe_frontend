@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SettlementPendingPanel } from "@/components/requests/settlement-preparation/settlement-pending-panel";
 import type { SettlementPreparationProgress } from "@/lib/settlement-preparation-vm";
+import { buildSettlementPreparationVm } from "@/lib/settlement-preparation-vm";
+import { makeSettlementRegistrationInput } from "@/test-utils/settlement-registration";
 
 const totals = { allocatedAmount: 200, reportedAmount: 190, differenceAmount: 10, currency: "PEN" };
 const progress: SettlementPreparationProgress = {
@@ -17,6 +19,57 @@ const progress: SettlementPreparationProgress = {
 };
 
 describe("Tu avance compacto", () => {
+  it("proyecta el VM real: registro verde 4/4 y 2/2, inclusión ámbar 2/4 y Rendido 20", async () => {
+    const input = makeSettlementRegistrationInput();
+    const panel = (value = input) => {
+      const vm = buildSettlementPreparationVm(value);
+      return <SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} progress={vm.progress} lineTasks={vm.lineTasks} />;
+    };
+    const { rerender } = render(panel());
+    const registered = screen.getByLabelText("Comprobantes y gastos registrados: Completado");
+    expect(registered).toHaveClass("bg-emerald-50", "text-emerald-800");
+    expect(registered.querySelector("svg")).toHaveClass("lucide-check");
+    expect(within(registered).getByRole("status", { name: "Comprobantes fiscales confirmados" })).toHaveTextContent("4/4");
+    expect(within(registered).getByRole("status", { name: "Gastos manuales registrados" })).toHaveTextContent("2/2");
+    expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toHaveClass("bg-amber-50");
+    expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toHaveTextContent("2/4");
+    expect(screen.getByText("Rendido").nextSibling).toHaveTextContent("20.00");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ver detalle" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Comprobantes y gastos registrados: Completado")).toHaveClass("bg-emerald-50");
+    expect(within(dialog).getByText(/Registro completo; falta incluir comprobantes en el informe/)).toBeVisible();
+    expect(within(dialog).getAllByRole("button")).toHaveLength(1);
+    rerender(panel({ ...input, receipts: input.receipts.map((review, index) => index ? review : { ...review, receipt: { ...review.receipt, confirmed_at: null } }) }));
+    expect(within(dialog).getByLabelText("Comprobantes y gastos registrados: Pendiente")).toHaveClass("bg-amber-50");
+    expect(within(dialog).getByRole("status", { name: "Comprobantes fiscales confirmados" })).toHaveTextContent("3/4");
+    rerender(panel({ ...input, report: input.report && { ...input.report, rows: input.report.rows.slice(0, 1) } }));
+    expect(within(dialog).getByLabelText("Comprobantes y gastos registrados: Pendiente")).toHaveClass("bg-amber-50");
+    expect(within(dialog).getByRole("status", { name: "Gastos manuales registrados" })).toHaveTextContent("1/2");
+    rerender(panel({ ...input, progressResourcesReady: false }));
+    expect(within(dialog).getByLabelText("Comprobantes y gastos registrados: Revisando…")).toHaveClass("bg-slate-100");
+    expect(within(dialog).queryByLabelText("Comprobantes y gastos registrados: Completado")).not.toBeInTheDocument();
+  });
+
+  it("muestra las mismas fracciones por archivo en resumen y detalle, y estados vacíos o desconocidos neutrales", async () => {
+    const metrics = [
+      { id: "fiscal", label: "Comprobantes fiscales confirmados", emptyLabel: "Sin comprobantes fiscales", completed: 2, total: 3, requiresReview: false },
+      { id: "manual", label: "Gastos manuales registrados", emptyLabel: "Sin gastos manuales", completed: 2, total: 2, requiresReview: false },
+    ];
+    const counted = { ...progress, tasks: progress.tasks.map(task => task.id === "receipts" ? { ...task, metrics } : task) };
+    const { rerender } = render(<SettlementPendingPanel items={[]} totals={totals} progress={counted} />);
+    expect(screen.getByRole("status", { name: metrics[0].label })).toHaveTextContent("Comprobantes fiscales confirmados: 2/3");
+    expect(screen.getByRole("status", { name: metrics[1].label })).toHaveTextContent("Gastos manuales registrados: 2/2");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ver detalle" }));
+    expect(within(screen.getByRole("dialog")).getByRole("status", { name: metrics[0].label })).toHaveTextContent("2/3");
+    expect(within(screen.getByRole("dialog")).getByRole("status", { name: metrics[1].label })).toHaveTextContent("2/2");
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...counted, tasks: counted.tasks.map(task => ({ ...task, metrics: task.metrics?.map(metric => ({ ...metric, completed: 0, total: 0 })) })) }} />);
+    expect(within(screen.getByRole("dialog")).getByText(/Sin comprobantes fiscales/)).toBeVisible();
+    expect(within(screen.getByRole("dialog")).getByText(/Sin gastos manuales/)).toBeVisible();
+    expect(screen.queryByText(/0\/0/)).not.toBeInTheDocument();
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...counted, resourcesReady: false, tasks: counted.tasks.map(task => ({ ...task, state: "checking" })) }} />);
+    expect(within(screen.getByRole("dialog")).getByRole("status", { name: metrics[0].label })).toHaveTextContent("Revisando…");
+    expect(within(screen.getByRole("dialog")).getByRole("status", { name: metrics[1].label })).not.toHaveTextContent("2/2");
+  });
   it("muestra todas las líneas, estados y motivos sin acciones por línea y conserva apertura y cierre", async () => {
     const user = userEvent.setup();
     const lineTasks = [
@@ -28,8 +81,15 @@ describe("Tu avance compacto", () => {
     const item = { id: "line-b", label: lineTasks[1].label, message: lineTasks[1].blocker!, allocationId: "b", targetStep: "register-receipts" as const };
     const go = vi.fn();
     const items = lineTasks.slice(1).map(task => ({ ...item, id: `line-${task.id}`, label: task.label, allocationId: task.id, message: task.blocker! }));
-    render(<SettlementPendingPanel items={items} totals={totals} progress={{ ...progress, completedLines: 1 }} lineTasks={lineTasks} onGoToTask={go} />);
-    expect(screen.getByRole("status")).toHaveTextContent("1/4 líneas POA completadas");
+    render(<SettlementPendingPanel items={items} totals={totals} progress={{ ...progress, assignedLines: 3, includedLines: 1, lines: [
+      { id: "a", assigned: true, included: true, label: "Incluido en el informe", explanation: null },
+      { id: "b", assigned: true, included: false, label: "Confirmado · falta incluir en el informe", explanation: lineTasks[1].blocker },
+      { id: "c", assigned: false, included: false, label: "Sin sustento asignado", explanation: lineTasks[2].blocker },
+      { id: "d", assigned: true, included: false, label: "Asignado · falta revisar/confirmar", explanation: lineTasks[3].blocker },
+    ] }} lineTasks={lineTasks} onGoToTask={go} />);
+    expect(screen.getByRole("status", { name: "líneas POA con sustento asignado" })).toHaveTextContent("3/4 líneas POA con sustento asignado");
+    expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toHaveTextContent("1/4 líneas POA incluidas en el informe");
+    expect(screen.queryByText(/líneas POA completadas/)).not.toBeInTheDocument();
     const trigger = screen.getByRole("button", { name: "Ver detalle" });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Tu avance" });
@@ -39,8 +99,10 @@ describe("Tu avance compacto", () => {
       expect(detail.getByText(task.label)).toBeVisible();
       if (task.blocker) expect(detail.getByText(task.blocker)).toBeVisible();
     });
-    expect(detail.getByText("Completada")).toBeVisible();
-    expect(detail.getAllByText("Pendiente")).toHaveLength(3);
+    expect(detail.getByText("Incluido en el informe")).toBeVisible();
+    expect(detail.getByText("Sin sustento asignado")).toBeVisible();
+    expect(detail.getByText("Confirmado · falta incluir en el informe")).toBeVisible();
+    expect(detail.getByText("Asignado · falta revisar/confirmar")).toBeVisible();
     expect(detail.queryByRole("button")).not.toBeInTheDocument();
     expect(detail.queryByRole("link")).not.toBeInTheDocument();
     expect(within(dialog).getAllByRole("button")).toEqual([within(dialog).getByRole("button", { name: "Cerrar" })]);
@@ -52,14 +114,15 @@ describe("Tu avance compacto", () => {
 
   it("da contraste ámbar al contador pendiente, verde al completo y neutral al desconocido o vacío", () => {
     const lineTasks = Array.from({ length: 4 }, (_, index) => ({ id: `line-${index}`, label: `POA-00${index + 1}`, amount: 50, state: "needs-receipt" as const, nextAction: "Adjunta un comprobante", blocker: "Falta un comprobante." }));
-    const { rerender } = render(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, completedLines: 0 }} lineTasks={lineTasks} />);
-    const counter = screen.getByRole("status");
-    expect(counter).toHaveTextContent("0/4 líneas POA completadas");
+    const { rerender } = render(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, assignedLines: 4, includedLines: 0 }} lineTasks={lineTasks} />);
+    const counter = screen.getByRole("status", { name: "líneas POA incluidas en el informe" });
+    expect(screen.getByRole("status", { name: "líneas POA con sustento asignado" })).toHaveClass("bg-emerald-50");
+    expect(counter).toHaveTextContent("0/4 líneas POA incluidas en el informe");
     expect(counter).toHaveAttribute("aria-live", "polite");
     expect(counter).toHaveClass("inline-flex", "rounded-md", "bg-amber-50", "text-amber-900", "dark:bg-amber-950", "dark:text-amber-200");
     expect(counter.className).not.toMatch(/red|destructive/);
-    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, completedLines: 4 }} lineTasks={lineTasks.map(task => ({ ...task, state: "complete", nextAction: null, blocker: null }))} />);
-    expect(counter).toHaveTextContent("4/4 líneas POA completadas");
+    rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, assignedLines: 4, includedLines: 4 }} lineTasks={lineTasks.map(task => ({ ...task, state: "complete", nextAction: null, blocker: null }))} />);
+    expect(counter).toHaveTextContent("4/4 líneas POA incluidas en el informe");
     expect(counter).toHaveClass("bg-emerald-50", "text-emerald-800", "dark:bg-emerald-950", "dark:text-emerald-200");
     rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...progress, resourcesReady: false, completedLines: null }} lineTasks={lineTasks} />);
     expect(counter).toHaveTextContent("Revisando…");

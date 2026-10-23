@@ -123,6 +123,16 @@ export interface SettlementProgressTask {
   label: string;
   state: (typeof SETTLEMENT_PROGRESS_STATE)[keyof typeof SETTLEMENT_PROGRESS_STATE];
   explanation: string;
+  metrics?: SettlementProgressMetric[];
+}
+
+export interface SettlementProgressMetric {
+  id: string;
+  label: string;
+  emptyLabel: string;
+  completed: number | null;
+  total: number | null;
+  requiresReview: boolean;
 }
 
 export interface SettlementPreparationProgress {
@@ -130,6 +140,17 @@ export interface SettlementPreparationProgress {
   totalsAvailable?: boolean;
   tasks: SettlementProgressTask[];
   completedLines?: number | null;
+  assignedLines?: number | null;
+  includedLines?: number | null;
+  lines?: SettlementPoaProgressLine[];
+}
+
+export interface SettlementPoaProgressLine {
+  id: string;
+  assigned: boolean;
+  included: boolean;
+  label: string;
+  explanation: string | null;
 }
 
 export interface SettlementPreparationVm {
@@ -146,7 +167,7 @@ export interface SettlementPreparationVm {
 }
 
 export interface BuildSettlementPreparationVmInput {
-  request: Pick<RequestFormRequest, "allocations" | "status" | "currency">;
+  request: Pick<RequestFormRequest, "allocations" | "status" | "currency"> & { id?: string };
   activeStep: SettlementPreparationStep;
   documents: RequestDocument[];
   receipts: RequestReceiptReview[];
@@ -185,6 +206,50 @@ function isActiveReceiptDocument(document: RequestDocument, progressOnly = true)
     && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
     && !document.deleted_at
     && document.upload_status === REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT;
+}
+
+// Cuenta archivos persistidos, no selecciones locales ni líneas POA.
+function buildDocumentMetrics(documents: RequestDocument[], receipts: RequestReceiptReview[], report: RequestRenditionReport | null,
+  allocations: RequestFormAllocation[], ready: boolean): SettlementProgressMetric[] {
+  const fiscal: SettlementProgressMetric = { id: "fiscal", label: "Comprobantes fiscales confirmados", emptyLabel: "Sin comprobantes fiscales", completed: 0, total: 0, requiresReview: false };
+  const manual: SettlementProgressMetric = { id: "manual", label: "Gastos manuales registrados", emptyLabel: "Sin gastos manuales", completed: 0, total: 0, requiresReview: false };
+  const seen = new Set<string>();
+  for (const document of documents) {
+    if (seen.has(document.id) || document.deleted_at || document.document_purpose === REQUEST_DOCUMENT_PURPOSE.EXTRA
+      || document.upload_status !== REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT) continue;
+    seen.add(document.id);
+    const category = document.document_category_normalized && document.document_category_normalized !== "OTHER"
+      ? document.document_category_normalized : document.document_category;
+    const isFiscal = (["INVOICE", "SALES_RECEIPT", "RECEIPT"] as string[]).includes(category);
+    const isManual = category === "PROFESSIONAL_FEE_RECEIPT" || category === "CASH_RECEIPT";
+    if (!isFiscal && !isManual) continue;
+    const metric = isFiscal ? fiscal : manual;
+    metric.total!++;
+    const reviews = receipts.filter(review => review.receipt.document_id === document.id && review.receipt.request_id === document.payment_request_id);
+    if (reviews.length > 1) { metric.requiresReview = true; continue; }
+    const review = reviews[0];
+    if (isFiscal) {
+      if (!review) continue;
+      const status = review.receipt.duplicate_status;
+      const reviewed = status === "NOT_DUPLICATE_REVIEWED" && review.duplicate_resolution?.action === "NOT_DUPLICATE"
+        && review.duplicate_resolution.fresh === true;
+      const clear = (status === "CLEAR" || status === "UNIQUE") && !review.duplicate_resolution
+        && review.duplicate_classification_reason !== "FISCAL_MATCH" && review.duplicate_candidates.length === 0;
+      const classificationValid = (review.receipt.receipt_type === "INVOICE" || review.receipt.receipt_type === "SALES_RECEIPT")
+        && (category === "RECEIPT" || category === review.receipt.receipt_type);
+      if (!classificationValid || (!clear && !reviewed)) metric.requiresReview = true;
+      if (classificationValid && (clear || reviewed) && review.receipt.confirmed_at && review.receipt.confirmed_by_id) metric.completed!++;
+    } else {
+      const valid = report?.rows.some(row => row.report_id === report.id && row.request_id === report.request_id
+        && row.request_id === document.payment_request_id
+        && allocations.some(allocation => (allocation.id ?? allocation.budget_planning_line_id) === row.request_allocation_id
+          && allocation.currency === report.currency)
+        && isAcceptedFileManualRow(row, document, report.currency, review, report.rows));
+      if (valid) metric.completed!++;
+      else if (!isFileManualEligible(document, review) || report?.rows.some(row => row.request_document_id === document.id)) metric.requiresReview = true;
+    }
+  }
+  return [fiscal, manual].map(metric => ready ? metric : { ...metric, completed: null, total: null, requiresReview: false });
 }
 
 function buildLineTask(
@@ -241,9 +306,9 @@ function buildLineTask(
   const validZero = report?.zero_expense_declaration_valid === true
     && report.currency === allocation.currency && report.zero_expense_allocation_ids?.includes(allocationId)
     && rows.length === 0 && !pendingReceipt;
-  const complete = validZero || (rows.length > 0 && rows.every(row => acceptedManualRows.includes(row) || validFiscalRows.includes(row))
-    && !manualPending && !pendingReceipt
-    && allocationDocuments.every(document => acceptedDocumentIds.has(document.id) || validFiscalRows.some(row => row.request_document_id === document.id)));
+  // Inclusión guardada no equivale a terminar todos los archivos asignados.
+  // Los pendientes adicionales conservan su revisión y la política financiera global.
+  const complete = validZero || (rows.length > 0 && rows.every(row => acceptedManualRows.includes(row) || validFiscalRows.includes(row)));
   if (progressOnly && complete) return { id: allocationId, label: getAllocationLabel(allocation, index), amount: Number(allocation.amount),
     state: SETTLEMENT_LINE_TASK_STATE.COMPLETE, nextAction: null, blocker: null };
 
@@ -378,7 +443,51 @@ export function buildSettlementPreparationVm({
   guidanceAllocations = [],
 }: BuildSettlementPreparationVmInput): SettlementPreparationVm {
   const allocations = getAllocations(request, guidanceAllocations);
-  const lineTasks = allocations.map((allocation, index) => buildLineTask(allocation, index, documents, receipts, report));
+  const requestId = request.id ?? report?.request_id;
+  const progressDocuments = documents.filter(document => !requestId || document.payment_request_id === requestId);
+  const progressReceipts = receipts.filter(review => !requestId || review.receipt.request_id === requestId);
+  const progressReport = !requestId || report?.request_id === requestId ? report : null;
+  const lineTasks = allocations.map((allocation, index) => buildLineTask(allocation, index, progressDocuments, progressReceipts, progressReport));
+  // Dos etapas de lectura independientes; nunca crean ni actualizan filas del informe.
+  const progressLines = lineTasks.map((task): SettlementPoaProgressLine => {
+    const included = task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE;
+    const zero = included && progressReport?.zero_expense_declaration_valid === true
+      && progressReport.zero_expense_allocation_ids?.includes(task.id) === true
+      && !progressReport.rows.some(row => row.request_allocation_id === task.id);
+    const assignedDocuments = progressDocuments.filter(document => {
+      if (!isActiveReceiptDocument(document)) return false;
+      const review = progressReceipts.find(item => item.receipt.document_id === document.id);
+      // La selección local del formulario manual no es una asignación guardada.
+      const manualRow = progressReport?.rows.find(row => row.request_document_id === document.id
+        && row.request_allocation_id === task.id && row.request_id === requestId && row.report_id === progressReport.id
+        && row.row_type === "MANUAL_EXTRA" && row.source_snapshot?.provenance === "FILE_MANUAL_V1"
+        && row.source_snapshot.document_id === document.id && row.source_snapshot.request_allocation_id === task.id);
+      if (manualRow) return true;
+      if (isFileManualEligible(document, review)) return false;
+      return (review?.receipt.request_allocation_id ?? document.request_allocation_id) === task.id;
+    });
+    const assigned = zero || assignedDocuments.length > 0;
+    const hasRows = progressReport?.rows.some(row => row.request_allocation_id === task.id) === true;
+    const duplicate = assignedDocuments.some(document => {
+      const review = progressReceipts.find(item => item.receipt.document_id === document.id);
+      return review && (review.receipt.duplicate_status === "DUPLICATE_CONFIRMED"
+        || (review.duplicate_classification_reason === "FISCAL_MATCH" && review.receipt.duplicate_status !== "CLEAR")
+        || (review.duplicate_candidates.length > 0 && review.receipt.duplicate_status !== "CLEAR"));
+    });
+    return { id: task.id, assigned, included,
+      label: zero ? "Sin gasto declarado" : included ? "Incluido en el informe"
+        : hasRows || duplicate ? "Requiere revisión · no incluido en el informe"
+        : !assigned ? "Sin sustento asignado"
+        : task.state === SETTLEMENT_LINE_TASK_STATE.NEEDS_REPORT_ROW ? "Confirmado · falta incluir en el informe"
+        : "Asignado · falta revisar/confirmar",
+      explanation: zero ? "Declaración sin gasto válida; cubre ambas etapas sin un archivo."
+        : included && assignedDocuments.some(document => !progressReport?.rows.some(row => row.request_document_id === document.id && row.request_allocation_id === task.id))
+          ? "El gasto guardado está incluido. Hay otros archivos asignados a esta línea que aún requieren revisión o inclusión."
+        : duplicate ? "El sustento está asignado, pero hay coincidencias fiscales pendientes de resolver."
+        : !included && hasRows ? "Existe una fila, pero su sustento o sus datos requieren revisión para contar como incluida."
+        : task.blocker,
+    };
+  });
   // La evidencia estricta del contador no redefine la política global de preparación.
   const globalLineTasks = allocations.map((allocation, index) => buildLineTask(allocation, index, documents, receipts, report, false));
   const linePendingItems: SettlementPendingItem[] = lineTasks
@@ -445,7 +554,18 @@ export function buildSettlementPreparationVm({
     currency: request.currency,
   };
   // Proyección de lectura: no modifica los bloqueos ni las reglas de envío.
-  const receiptsConfirmed = lineTasks.length > 0 && lineTasks.every(task => task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE);
+  const registrationMetrics = buildDocumentMetrics(progressDocuments, progressReceipts, progressReport, allocations,
+    resourcesReady && progressResourcesReady && (!report || report.request_id === requestId));
+  const registrationKnown = registrationMetrics.every(metric => metric.completed !== null && metric.total !== null);
+  const hasRegistrationFiles = registrationMetrics.some(metric => (metric.total ?? 0) > 0);
+  const allLinesZero = progressReport?.zero_expense_declaration_valid === true && progressLines.length > 0
+    && progressLines.every(line => line.included && progressReport.zero_expense_allocation_ids?.includes(line.id)
+      && !progressReport.rows.some(row => row.request_allocation_id === line.id));
+  // Solo presentación: registrar archivos es independiente de incluirlos en el informe.
+  const registrationComplete = registrationKnown && (hasRegistrationFiles || allLinesZero)
+    && registrationMetrics.every(metric => !metric.requiresReview && metric.completed === metric.total);
+  const registrationPending = registrationMetrics.filter(metric => metric.total !== null && metric.completed !== null
+    && metric.completed < metric.total).map(metric => `${metric.label}: ${metric.completed}/${metric.total}`).join(". ");
   const generationRecorded = Boolean(report?.settlement_report_document_id)
     && (report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORTED || report?.status === REQUEST_RENDITION_REPORT_STATUS.SUBMITTED);
   const progressTasks: SettlementProgressTask[] = [
@@ -459,11 +579,13 @@ export function buildSettlementPreparationVm({
     },
     {
       id: "receipts",
-      label: report?.rows.some(row => row.source_snapshot?.provenance === "FILE_MANUAL_V1") ? "Comprobantes y gastos registrados" : "Comprobantes confirmados",
-      state: receiptsConfirmed ? "complete" : "pending",
-      explanation: receiptsConfirmed
-        ? "Las líneas tienen comprobantes confirmados o gastos manuales aceptados con sustento; esto no comprueba la vigencia del informe."
-        : "Adjunta y confirma los comprobantes de las líneas pendientes.",
+      label: "Comprobantes y gastos registrados",
+      metrics: registrationMetrics,
+      state: !registrationKnown ? "checking" : registrationComplete ? "complete" : "pending",
+      explanation: !registrationKnown ? "Revisando la información disponible. Todavía no se puede confirmar este estado."
+        : registrationComplete
+          ? `${progressLines.some(line => !line.included) ? "Registro completo; falta incluir comprobantes en el informe." : "Registro completo."} Confirmar datos no incluye el comprobante fiscal en el informe. Guardar un gasto manual válido sí lo incluye.`
+          : `${registrationPending || "Falta registrar el sustento o una declaración sin gasto válida de las líneas POA."} Confirmar datos no incluye el comprobante fiscal en el informe. Guardar un gasto manual válido sí lo incluye.`,
     },
     {
       id: "refund",
@@ -482,6 +604,9 @@ export function buildSettlementPreparationVm({
   ];
   const progress: SettlementPreparationProgress = {
     resourcesReady: resourcesReady && progressResourcesReady,
+    assignedLines: resourcesReady && progressResourcesReady ? progressLines.filter(line => line.assigned).length : null,
+    includedLines: resourcesReady && progressResourcesReady ? progressLines.filter(line => line.included).length : null,
+    lines: progressLines,
     completedLines: resourcesReady && progressResourcesReady ? lineTasks.filter(task => task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE).length : null,
     totalsAvailable: report !== null,
     tasks: resourcesReady && progressResourcesReady ? progressTasks : progressTasks.map((task) => ({

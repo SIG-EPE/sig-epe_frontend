@@ -47,6 +47,13 @@ function ProgressTasks({ tasks, detail = false }: { tasks: SettlementProgressTas
                 <span>{task.label}</span>
                 <span className="text-sm font-semibold">{STATE_LABEL[task.state]}</span>
               </div>
+              {task.metrics?.map(metric => {
+                const value = task.state === "checking" || metric.completed === null || metric.total === null ? "Revisando…"
+                  : metric.total === 0 ? metric.emptyLabel : `${metric.completed}/${metric.total}`;
+                return <p key={metric.id} role="status" aria-label={metric.label} className="mt-1 text-xs text-muted-foreground">
+                  {metric.label}: <span className="font-semibold">{value}</span>{metric.requiresReview && task.state !== "checking" ? " · Requiere revisión" : null}
+                </p>;
+              })}
               {detail ? <p className="mt-1 text-sm text-muted-foreground">{task.explanation}</p> : null}
             </div>
           </li>
@@ -80,10 +87,13 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
   const contentId = useId();
   const ready = progress?.resourcesReady === true;
   const totalsReady = ready && progress?.totalsAvailable !== false;
-  const completedLines = progress?.completedLines ?? lineTasks?.filter(task => task.state === "complete").length;
-  const counterStyle = !ready || !lineTasks?.length
+  const counterStyle = (count: number | null | undefined) => !ready || count == null || !lineTasks?.length
     ? "bg-muted text-foreground"
-    : completedLines === lineTasks.length ? STATE_STYLE.complete : STATE_STYLE.pending;
+    : count === lineTasks.length ? STATE_STYLE.complete : STATE_STYLE.pending;
+  const counters = [
+    { label: "líneas POA con sustento asignado", count: progress?.assignedLines },
+    { label: "líneas POA incluidas en el informe", count: progress?.includedLines },
+  ];
   const tasks = progress?.tasks ?? [{
     id: "review",
     label: "Revisar preparación",
@@ -100,7 +110,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         </Button>
       </div>
       <div id={contentId} hidden={minimized} className="space-y-3">
-        {lineTasks ? <p role="status" aria-live="polite" className={cn("inline-flex rounded-md px-2 py-1 text-sm font-semibold", counterStyle)}>{!ready ? "Revisando…" : lineTasks.length === 0 ? "Sin líneas POA" : `${completedLines}/${lineTasks.length} líneas POA completadas`}</p> : null}
+        {lineTasks ? <div className="space-y-2">{counters.map(counter => <p key={counter.label} role="status" aria-label={counter.label} aria-live="polite" className={cn("inline-flex rounded-md px-2 py-1 text-sm font-semibold", counterStyle(counter.count))}>{!ready ? "Revisando…" : lineTasks.length === 0 ? "Sin líneas POA" : counter.count == null ? "Revisando…" : `${counter.count}/${lineTasks.length} ${counter.label}`}</p>)}</div> : null}
         <ProgressTotals totals={totals} ready={totalsReady} />
         <ProgressTasks tasks={tasks} />
       </div>
@@ -112,7 +122,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         <DialogContent className="max-w-xl">
           <DialogHeader className="pr-10">
             <DialogTitle>Tu avance</DialogTitle>
-            <DialogDescription>Consulta de preparación. Este resumen no confirma que la rendición esté lista para enviar.</DialogDescription>
+            <DialogDescription>Consulta de preparación. Asignar un sustento no lo incluye automáticamente en el informe. Solo cuentan como incluidas las líneas con evidencia válida en el informe; una fila pendiente de validar no basta. Incluye declaraciones sin gasto válidas en ambas etapas. Este resumen no confirma que la rendición esté lista para enviar.</DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-5 break-words">
             <ProgressTotals totals={totals} ready={totalsReady} />
@@ -123,8 +133,8 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
                 {lineTasks.map(task => (
                   <li key={task.id} className="space-y-1 py-3 text-sm [overflow-wrap:anywhere]">
                     <p className="font-medium">{task.label}</p>
-                    <p>{!ready ? "Revisando…" : task.state === "complete" ? "Completada" : "Pendiente"}</p>
-                    {ready && task.blocker ? <p className="text-muted-foreground">{task.blocker}</p> : null}
+                    <p>{!ready ? "Revisando…" : progress?.lines?.find(line => line.id === task.id)?.label ?? "Revisando…"}</p>
+                    {ready && (progress?.lines?.find(line => line.id === task.id)?.explanation ?? task.blocker) ? <p className="text-muted-foreground">{progress?.lines?.find(line => line.id === task.id)?.explanation ?? task.blocker}</p> : null}
                   </li>
                 ))}
               </ul>

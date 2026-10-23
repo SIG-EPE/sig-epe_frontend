@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { makeSettlementRegistrationInput } from "@/test-utils/settlement-registration";
 
 import {
   SETTLEMENT_LINE_TASK_STATE,
@@ -171,6 +172,154 @@ function makeReport(overrides: Partial<RequestRenditionReport> = {}): RequestRen
 }
 
 describe("buildSettlementPreparationVm", () => {
+  it("completa solo el registro 4/4 fiscal y 2/2 manual aunque la inclusión siga 2/4", () => {
+    const input = makeSettlementRegistrationInput();
+    const vm = buildSettlementPreparationVm(input);
+    expect(vm.progress?.tasks.find(task => task.id === "receipts")).toMatchObject({ state: "complete", metrics: [
+      { completed: 4, total: 4 }, { completed: 2, total: 2 },
+    ] });
+    expect(vm.progress).toMatchObject({ assignedLines: 4, includedLines: 2 });
+    expect(vm.totals.reportedAmount).toBe(20);
+    expect(vm.locks).toMatchObject({ canGenerate: false, canSubmit: false });
+    expect(vm.readiness.isReady).toBe(false);
+    expect(input.report?.rows).toHaveLength(2);
+    for (const change of [
+      { receipts: input.receipts.map((review, index) => index ? review : { ...review, receipt: { ...review.receipt, confirmed_at: null } }) },
+      { report: makeReport({ ...input.report, rows: input.report!.rows.slice(0, 1) }) },
+      { receipts: input.receipts.map((review, index) => index ? review : { ...review, receipt: { ...review.receipt, duplicate_status: "DUPLICATE_CONFIRMED" as const } }) },
+      { receipts: [...input.receipts, input.receipts[0]] },
+    ]) expect(buildSettlementPreparationVm({ ...input, ...change }).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("pending");
+    expect(buildSettlementPreparationVm({ ...input, progressResourcesReady: false }).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("checking");
+    expect(buildSettlementPreparationVm({ ...input, report: makeReport({ ...input.report, request_id: "foreign" }) }).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("checking");
+  });
+
+  it("distingue informe nulo conocido, archivos vacíos y cobertura ZERO válida sin completar por 0/0", () => {
+    const input = { request: makeRequest({ allocations: [makeAllocation("allocation-1")] }),
+      activeStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, documents: [makeDocument("allocation-1")],
+      receipts: [makeReceipt("allocation-1", true)], report: null, resourcesReady: true,
+      requestDataComplete: true, documentChecklistComplete: true };
+    const fiscal = buildSettlementPreparationVm(input);
+    expect(fiscal.progress?.tasks.find(task => task.id === "receipts")?.state).toBe("complete");
+    expect(fiscal.locks.canGenerate).toBe(false);
+    expect(buildSettlementPreparationVm({ ...input, documents: [makeDocument("allocation-1", { document_category: "CASH_RECEIPT" })], receipts: [] })
+      .progress?.tasks.find(task => task.id === "receipts")).toMatchObject({ state: "pending", metrics: [{ total: 0 }, { completed: 0, total: 1 }] });
+    const empty = { ...input, documents: [], receipts: [] };
+    expect(buildSettlementPreparationVm(empty).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("pending");
+    const zero = makeReport({ rows: [], zero_expense_declaration_valid: true, zero_expense_allocation_ids: ["allocation-1"] });
+    expect(buildSettlementPreparationVm({ ...empty, report: zero }).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("complete");
+    expect(buildSettlementPreparationVm({ ...empty, report: zero, request: makeRequest() }).progress?.tasks.find(task => task.id === "receipts")?.state).toBe("pending");
+  });
+
+  it("separa confirmación fiscal de filas, resuelve duplicados vigentes y conserva denominadores", () => {
+    const fiscal = makeReceipt("a", true);
+    const input = { request: makeRequest({ allocations: [makeAllocation("a")] }),
+      activeStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS,
+      documents: [makeDocument("a", { document_category: "INVOICE" }),
+        makeDocument("a", { id: "missing-ocr", document_category: "RECEIPT" }),
+        makeDocument("a", { id: "manual", document_category: "CASH_RECEIPT" }),
+        makeDocument("a", { id: "support", document_category: "OTHER" })],
+      receipts: [fiscal], report: makeReport({ rows: [] }), resourcesReady: true,
+      requestDataComplete: true, documentChecklistComplete: true };
+    const metrics = (value = input) => buildSettlementPreparationVm(value).progress?.tasks.find(task => task.id === "receipts")?.metrics;
+    expect(metrics()).toMatchObject([{ completed: 1, total: 2 }, { completed: 0, total: 1 }]);
+    const reviewed: RequestReceiptReview = { ...fiscal, receipt: { ...fiscal.receipt, duplicate_status: "NOT_DUPLICATE_REVIEWED" },
+      duplicate_classification_reason: "FISCAL_MATCH", duplicate_resolution: { action: "NOT_DUPLICATE", fresh: true, reason: "Reviewed", actor_id: "u", actor_role: "GIOF_GESTOR", decided_at: "2026-10-23" } };
+    expect(metrics({ ...input, receipts: [reviewed] })?.[0].completed).toBe(1);
+    expect(metrics({ ...input, receipts: [{ ...fiscal, receipt: { ...fiscal.receipt, duplicate_status: "UNIQUE" } }] })?.[0].completed).toBe(1);
+    for (const review of [
+      { ...reviewed, duplicate_resolution: { ...reviewed.duplicate_resolution!, fresh: false } },
+      { ...fiscal, receipt: { ...fiscal.receipt, duplicate_status: "POSSIBLE_DUPLICATE" as const } },
+      { ...fiscal, receipt: { ...fiscal.receipt, confirmed_by_id: null } },
+    ]) expect(metrics({ ...input, receipts: [review] })?.[0].completed).toBe(0);
+    expect(metrics({ ...input, receipts: [fiscal, fiscal] })?.[0]).toMatchObject({ completed: 0, requiresReview: true });
+    expect(metrics({ ...input, receipts: [{ ...fiscal, receipt: { ...fiscal.receipt, receipt_type: "SALES_RECEIPT" } }] })?.[0]).toMatchObject({ completed: 0, requiresReview: true });
+    expect(metrics({ ...input, resourcesReady: false })).toMatchObject([{ completed: null, total: null }, { completed: null, total: null }]);
+    expect(metrics({ ...input, report: { ...input.report, request_id: "foreign" } })?.[1].completed).toBeNull();
+    const excluded = input.documents.map((doc, index) => index === 0 ? { ...doc, payment_request_id: "foreign" }
+      : index === 1 ? { ...doc, deleted_at: "2026-10-23" } : { ...doc, document_purpose: "EXTRA" as const });
+    expect(metrics({ ...input, documents: excluded })).toMatchObject([{ completed: 0, total: 0 }, { completed: 0, total: 0 }]);
+  });
+  it("cuenta CASH y RHE guardados aunque la misma POA tenga otra boleta pendiente", () => {
+    const documents = [makeDocument("a", { document_category: "CASH_RECEIPT", request_allocation_id: null }),
+      makeDocument("c", { document_category: "PROFESSIONAL_FEE_RECEIPT", request_allocation_id: null }),
+      makeDocument("b", { document_category: "INVOICE" }), makeDocument("d", { document_category: "INVOICE" }),
+      makeDocument("c", { id: "pending-sale", document_category: "SALES_RECEIPT" })];
+    const historical = makeReceipt("c", false);
+    historical.receipt = { ...historical.receipt, receipt_type: "FEE_RECEIPT", request_allocation_id: null,
+      issuer_document_number: null, series: null, number: null, duplicate_status: "POSSIBLE_DUPLICATE", ocr_status: "REQUIRES_REVIEW" };
+    historical.duplicate_classification_reason = "UNRECOGNIZED_DOCUMENT";
+    const sale = makeReceipt("c", false);
+    sale.receipt = { ...sale.receipt, id: "pending-sale-review", document_id: "pending-sale", receipt_type: "SALES_RECEIPT" };
+    const rows = ["a", "c"].map((id, index) => ({ ...makeReport().rows[0], id: `manual-${id}`, request_allocation_id: id,
+      request_document_id: `document-${id}`, request_receipt_id: null, row_type: "MANUAL_EXTRA", purchase_date: `2026-10-${22 + index}`, amount: 10,
+      source_snapshot: { source: "MANUAL_EXTRA", provenance: "FILE_MANUAL_V1", document_id: `document-${id}`, request_allocation_id: id, currency: "PEN" } }));
+    const input = { request: makeRequest({ requested_amount: 60, allocations: ["a", "b", "c", "d"].map(makeAllocation) }),
+      activeStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, documents, receipts: [historical, sale, makeReceipt("b", true), makeReceipt("d", false)],
+      report: makeReport({ rows, totals: { total_amount: 20, by_allocation: [], missing_allocations: [] } }),
+      resourcesReady: true, requestDataComplete: true, documentChecklistComplete: true };
+    const vm = buildSettlementPreparationVm(input);
+    expect(vm.progress).toMatchObject({ assignedLines: 4, includedLines: 2 });
+    expect(vm.progress?.tasks.find(task => task.id === "receipts")?.metrics).toMatchObject([
+      { id: "fiscal", completed: 1, total: 3 }, { id: "manual", completed: 2, total: 2 },
+    ]);
+    const twoConfirmed = buildSettlementPreparationVm({ ...input, receipts: [historical, sale, makeReceipt("b", true), makeReceipt("d", true)] });
+    expect(twoConfirmed.progress?.tasks.find(task => task.id === "receipts")?.metrics).toMatchObject([{ completed: 2, total: 3 }, { completed: 2, total: 2 }]);
+    expect(twoConfirmed.progress?.includedLines).toBe(2);
+    expect(buildSettlementPreparationVm({ ...input, report: { ...input.report, rows: [] } }).progress?.tasks.find(task => task.id === "receipts")?.metrics?.[1]).toMatchObject({ completed: 0, total: 2 });
+    expect(vm.totals.reportedAmount).toBe(20);
+    expect(vm.progress?.lines?.[2]).toMatchObject({ included: true, label: "Incluido en el informe", explanation: expect.stringContaining("otros archivos") });
+    expect(vm.progress?.lines?.[1].included).toBe(false);
+    expect(buildSettlementPreparationVm({ ...input, report: { ...input.report, rows: rows.slice(0, 1), totals: { ...input.report.totals, total_amount: 10 } } }).progress?.includedLines).toBe(1);
+    expect(buildSettlementPreparationVm({ ...input, progressResourcesReady: false }).progress?.includedLines).toBeNull();
+    for (const change of [
+      { ...input, receipts: [{ ...historical, duplicate_classification_reason: "FISCAL_MATCH" as const }, ...input.receipts.slice(1)] },
+      { ...input, report: { ...input.report, rows: [rows[0], { ...rows[1], source_snapshot: null }] } },
+      { ...input, report: { ...input.report, rows: [rows[0], { ...rows[1], purchase_date: "2026-02-30" }] } },
+    ]) {
+      const invalid = buildSettlementPreparationVm(change);
+      expect(invalid.progress?.includedLines).toBe(1);
+      expect(invalid.progress?.tasks.find(task => task.id === "receipts")?.metrics?.[1]).toMatchObject({ completed: 1, total: 2, requiresReview: true });
+    }
+    for (const changedRow of [
+      { ...rows[1], report_id: "foreign" }, { ...rows[1], request_allocation_id: "foreign" },
+      { ...rows[1], currency: "USD" }, { ...rows[1], detail: "" },
+    ]) expect(buildSettlementPreparationVm({ ...input, report: { ...input.report, rows: [rows[0], changedRow] } })
+      .progress?.tasks.find(task => task.id === "receipts")?.metrics?.[1]).toMatchObject({ completed: 1, total: 2 });
+    expect(buildSettlementPreparationVm({ ...input, report: { ...input.report, rows: [rows[0], rows[1], { ...rows[1], id: "duplicate" }] } })
+      .progress?.tasks.find(task => task.id === "receipts")?.metrics?.[1]).toMatchObject({ completed: 1, total: 2 });
+  });
+  it("separa sustento persistido e inclusión: manual 10 más fiscal 27 sin insertar filas", () => {
+    const manualDocument = makeDocument("a", { document_category: "OTHER" });
+    const fiscalDocument = makeDocument("b", { document_category: "INVOICE" });
+    const fiscal = makeReceipt("b", true);
+    const manual = { ...makeReport().rows[0], id: "manual", request_allocation_id: "a", request_document_id: manualDocument.id,
+      request_receipt_id: null, row_type: "MANUAL_EXTRA", amount: 10,
+      source_snapshot: { source: "MANUAL_EXTRA", provenance: "FILE_MANUAL_V1", document_id: manualDocument.id, request_allocation_id: "a", currency: "PEN" } };
+    const input = { request: makeRequest({ allocations: ["a", "b", "c", "d"].map(makeAllocation) }),
+      activeStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, documents: [manualDocument, fiscalDocument], receipts: [fiscal],
+      report: makeReport({ rows: [manual], totals: { total_amount: 10, by_allocation: [], missing_allocations: [] } }),
+      resourcesReady: true, requestDataComplete: true, documentChecklistComplete: true };
+    const vm = buildSettlementPreparationVm(input);
+    expect(vm.progress).toMatchObject({ assignedLines: 2, includedLines: 1 });
+    expect(vm.totals.reportedAmount).toBe(10);
+    expect(vm.progress?.lines?.[1].label).toBe("Confirmado · falta incluir en el informe");
+    expect(input.report.rows).toHaveLength(1);
+    const unconfirmed = buildSettlementPreparationVm({ ...input, receipts: [makeReceipt("b", false)] });
+    expect(unconfirmed.progress).toMatchObject({ assignedLines: 2, includedLines: 1 });
+    expect(unconfirmed.progress?.lines?.[1].label).toBe("Asignado · falta revisar/confirmar");
+    const row = { ...makeReport().rows[0], id: "fiscal", request_allocation_id: "b", request_document_id: fiscalDocument.id,
+      request_receipt_id: fiscal.receipt.id, amount: 27,
+      source_snapshot: { source: "OCR_RECEIPT", receipt_id: fiscal.receipt.id, document_id: fiscalDocument.id, request_allocation_id: "b", currency: "PEN" } };
+    const included = buildSettlementPreparationVm({ ...input, report: { ...input.report, rows: [manual, row], totals: { ...input.report.totals, total_amount: 37 } } });
+    expect(included.progress).toMatchObject({ assignedLines: 2, includedLines: 2 });
+    expect(included.totals.reportedAmount).toBe(37);
+    for (const changed of [
+      { ...input, documents: [manualDocument] },
+      { ...input, documents: [manualDocument, { ...fiscalDocument, deleted_at: "2026-10-23" }] },
+      { ...input, documents: [manualDocument, { ...fiscalDocument, payment_request_id: "foreign" }] },
+    ]) expect(buildSettlementPreparationVm(changed).progress).toMatchObject({ assignedLines: 1, includedLines: 1 });
+    expect(buildSettlementPreparationVm({ ...input, progressResourcesReady: false }).progress).toMatchObject({ assignedLines: null, includedLines: null });
+  });
   it("aísla la evidencia fiscal del contador del contrato global previo del VM", () => {
     const input = { request: makeRequest({ allocations: [makeAllocation("allocation-1")] }), activeStep: SETTLEMENT_PREPARATION_STEP.REVIEW_ADVANCE,
       documents: [makeDocument("allocation-1")], receipts: [makeReceipt("allocation-1", true)],
@@ -197,6 +346,29 @@ describe("buildSettlementPreparationVm", () => {
     expect(stale.locks.canSubmit).toBe(false);
     expect(stale.progress?.tasks.find(task => task.id === "refund")?.state).toBe("review");
     expect(stale.progress?.tasks.find(task => task.id === "report")?.state).toBe("pending");
+  });
+  it("cuenta por línea, excluye preparación manual y conserva revisión, ZERO y reasignación", () => {
+    const input = { request: makeRequest(), activeStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS,
+      documents: [makeDocument("allocation-1", { document_category: "OTHER" })], receipts: [] as RequestReceiptReview[],
+      report: makeReport({ rows: [] }), resourcesReady: true, requestDataComplete: true, documentChecklistComplete: true };
+    expect(buildSettlementPreparationVm(input).progress).toMatchObject({ assignedLines: 0, includedLines: 0 });
+    const zero = buildSettlementPreparationVm({ ...input, documents: [], report: { ...input.report, zero_expense_declaration_valid: true, zero_expense_allocation_ids: ["allocation-1"] } });
+    expect(zero.progress).toMatchObject({ assignedLines: 1, includedLines: 1 });
+    expect(zero.progress?.lines?.[0].label).toBe("Sin gasto declarado");
+    expect(zero.progress?.tasks.find(task => task.id === "receipts")?.metrics).toMatchObject([{ completed: 0, total: 0 }, { completed: 0, total: 0 }]);
+    const fiscal = { ...input, documents: [makeDocument("allocation-1")], receipts: [makeReceipt("allocation-1", true)], report: makeReport() };
+    const duplicate = buildSettlementPreparationVm({ ...fiscal, receipts: [{ ...fiscal.receipts[0], duplicate_classification_reason: "FISCAL_MATCH", receipt: { ...fiscal.receipts[0].receipt, duplicate_status: "DUPLICATE_CONFIRMED" } }] });
+    expect(duplicate.progress).toMatchObject({ assignedLines: 1, includedLines: 0 });
+    expect(duplicate.progress?.lines?.[0].label).toMatch(/Requiere revisión/);
+    const secondDocument = makeDocument("allocation-1", { id: "second" });
+    const secondReview = { ...makeReceipt("allocation-1", false), receipt: { ...makeReceipt("allocation-1", false).receipt, id: "second-receipt", document_id: "second" } };
+    expect(buildSettlementPreparationVm({ ...fiscal, documents: [...fiscal.documents, secondDocument], receipts: [...fiscal.receipts, secondReview] }).progress).toMatchObject({ assignedLines: 1, includedLines: 1 });
+    const moved = buildSettlementPreparationVm({ ...fiscal, receipts: [{ ...fiscal.receipts[0], receipt: { ...fiscal.receipts[0].receipt, request_allocation_id: "allocation-2" } }] });
+    expect(moved.progress?.lines).toMatchObject([{ assigned: false, included: false }, { assigned: true, included: false }]);
+    expect(moved.progress?.lines?.[0].explanation).toMatch(/Existe una fila/);
+    for (const report of [null, { ...input.report, zero_expense_declaration_valid: false, zero_expense_allocation_ids: ["allocation-1"] }]) {
+      expect(buildSettlementPreparationVm({ ...input, report, progressResourcesReady: false }).progress).toMatchObject({ assignedLines: null, includedLines: null });
+    }
   });
   it("avanza 0/5 → 3/5 → 5/5 y comparte estados para dos manuales, fiscal y ZERO", () => {
     const ids = ["a", "b", "c", "d", "e"];
