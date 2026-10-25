@@ -48,20 +48,25 @@ vi.mock("@/stores/auth-store", () => ({
   }),
 }));
 vi.mock("@/hooks/use-budget", () => ({
-  usePlanningLine: () => ({
-    line: {
-      ...line,
-      status: state.status as PlanningLine["status"],
-      created_by: state.owner,
-    },
-    isLoading: false,
-    error: null,
-    refetch: mocks.refetch,
-  }),
   useUpdateDraftPlanningLineCost: () => ({
     update: mocks.update,
     isLoading: false,
   }),
+}));
+vi.mock("@/hooks/use-poa-detail-resources", () => ({
+  usePoaDetailResources: () => ({
+    base: { data: { ...line, status: state.status, created_by: state.owner, currency: "PEN", unit_price_decimal: "100", quantity_decimal: "2", total_cost_decimal: "200", fundingSources: [] }, error: null },
+    summary: { data: { approved_amendment_warnings: [] }, error: null },
+    financialReady: true, denied: false, refetch: mocks.refetch,
+  }),
+}));
+vi.mock("@/lib/api-client", async (original) => {
+  const actual = await original<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, get: vi.fn(async () => ({ ...line, status: state.status, created_by: state.owner, currency: "PEN" })) } };
+});
+vi.mock("../progressive-monthly-table", () => ({
+  ProgressiveMonthlyTable: () => <div>Tabla mensual</div>,
+  formatPlanDecimal: (value: string | null) => value ?? "Sin dato",
 }));
 vi.mock("../approved-amendment-modal", () => ({
   ApprovedAmendmentModal: () => null,
@@ -142,7 +147,7 @@ describe("DRAFT cost editor", () => {
     render(<LineDetailPage />);
     fireEvent.click(screen.getByRole("button", { name: "Editar costo" }));
     expect(
-      screen.getByText(/programación mensual puede necesitar ajustes/i),
+      await screen.findByText(/programación mensual puede necesitar ajustes/i),
     ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Precio unitario (S/)"), {
       target: { value: "12.50" },

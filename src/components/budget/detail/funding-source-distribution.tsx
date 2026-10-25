@@ -40,6 +40,7 @@ interface FundingSourceDistributionProps {
   fiscalYearId: string;
   status: "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED";
   onConflictRefetch?: () => void;
+  readContextUnavailable?: boolean;
 }
 
 // ─── Componente principal ─────────────────────────────────
@@ -48,6 +49,7 @@ export function FundingSourceDistribution({
   lineId,
   status,
   onConflictRefetch,
+  readContextUnavailable = false,
 }: FundingSourceDistributionProps) {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
@@ -102,6 +104,7 @@ export function FundingSourceDistribution({
   // ─── Guardar cambios ─────────────────────────────────────
 
   async function handleSave() {
+    if (readContextUnavailable) return;
     const session = getQueryCacheAuthNamespace();
     const currentIds = new Set(
       (lineFundingSources ?? []).map((fs) => fs.funding_source_id),
@@ -295,7 +298,7 @@ export function FundingSourceDistribution({
             >
               Cancelar
             </Button>
-            <Button onClick={handleSave} disabled={isSaving}>
+            <Button onClick={handleSave} disabled={isSaving || readContextUnavailable}>
               {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Guardar
             </Button>

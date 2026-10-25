@@ -259,10 +259,11 @@ export function ApprovedAmendmentWarnings({
 }
 
 interface Props {
-  line: PlanningLine;
+  line: Pick<PlanningLine, "id"> | PlanningLine;
   onClose: () => void;
   onSuccess: (warnings: ApprovedAmendmentWarning[]) => void;
   onCatalogRenamed?: (line: PlanningLine) => void;
+  readContextUnavailable?: boolean;
 }
 
 interface FundingAuthorityConflict {
@@ -270,7 +271,7 @@ interface FundingAuthorityConflict {
   associationId: string | null;
 }
 
-export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRenamed }: Props) {
+export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRenamed, readContextUnavailable = false }: Props) {
   const role = useAuthStore((state) => state.user?.role?.code);
   const { create: createCategory } = useCreateBudgetCategory();
   const { readRevision, readDetail, save, isSaving } = useApprovedAmendment(
@@ -605,6 +606,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
     );
 
   async function submit() {
+    if (readContextUnavailable) return;
     if (
       !fields ||
       revision === null ||
@@ -1084,6 +1086,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
               className="h-auto min-h-9 min-w-0 max-w-full whitespace-normal"
               disabled={
                 loading ||
+                readContextUnavailable ||
                 !!loadError ||
                 !fields ||
                 revision === null ||

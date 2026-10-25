@@ -4,6 +4,7 @@
 
 import type { PlanningType } from "@/lib/planning-types";
 import type { ApprovedAmendmentWarning } from "@/hooks/use-approved-amendment";
+export type { BasePlanningLine, PlanningLineFinancialSummary, PlanningLineMonthMovements } from "./poa-detail";
 
 export const TERRITORY_SELECTION_TARGET_KIND = {
   TERRITORY: "TERRITORY",
@@ -131,6 +132,7 @@ export interface BalanceFilters {
 
 /** Planning line interface */
 export interface PlanningLine {
+  currency?: string | null;
   /** Advertencias actuales de GET; ausente no significa que se hayan resuelto. */
   approved_amendment_warnings?: ApprovedAmendmentWarning[];
   id: string;
@@ -298,6 +300,8 @@ export interface PoaExecutionSystemLineage {
 }
 
 export interface PoaExecutionProvenance {
+  unresolved_count?: number;
+  totals_complete?: boolean;
   imported: string;
   manual: string;
   system_rendition: string;

@@ -22,9 +22,11 @@ interface Props {
   line: PlanningLine;
   onClose: () => void;
   onSuccess: () => void | Promise<void>;
+  embedded?: boolean;
+  currency?: string | null;
 }
 
-export function DraftCostModal({ line, onClose, onSuccess }: Props) {
+export function DraftCostModal({ line, onClose, onSuccess, embedded = false, currency = "PEN" }: Props) {
   const [price, setPrice] = useState(
     String(line.unit_price_decimal ?? line.unit_price ?? ""),
   );
@@ -66,14 +68,7 @@ export function DraftCostModal({ line, onClose, onSuccess }: Props) {
     }
   }
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !isLoading && !pending.current) onClose();
-      }}
-    >
-      <DialogContent>
+  const content = <>
         <DialogHeader>
           <DialogTitle>Editar costo</DialogTitle>
           <DialogDescription>
@@ -83,7 +78,7 @@ export function DraftCostModal({ line, onClose, onSuccess }: Props) {
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="draft-unit-price">Precio unitario (S/)</Label>
+            <Label htmlFor="draft-unit-price">Precio unitario ({currency === "PEN" ? "S/" : currency ?? "moneda por verificar"})</Label>
             <Input
               id="draft-unit-price"
               type="text"
@@ -145,7 +140,7 @@ export function DraftCostModal({ line, onClose, onSuccess }: Props) {
           Total derivado (precio × cantidad):{" "}
           {validation.total === null
             ? "No calculable"
-            : `S/ ${validation.total}`}
+            : `${currency === "PEN" ? "S/" : currency ?? "Moneda por verificar"} ${validation.total}`}
         </p>
         {submitted && validation.errors.total && (
           <p role="alert" className="text-sm text-destructive">
@@ -174,7 +169,7 @@ export function DraftCostModal({ line, onClose, onSuccess }: Props) {
             {isLoading ? "Guardando…" : "Guardar costo"}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+  </>;
+  if (embedded) return content;
+  return <Dialog open onOpenChange={(open) => { if (!open && !isLoading && !pending.current) onClose(); }}><DialogContent>{content}</DialogContent></Dialog>;
 }

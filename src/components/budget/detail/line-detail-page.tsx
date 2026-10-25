@@ -2,7 +2,6 @@
 
 import { useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,34 +18,21 @@ import { FundingSourceDistribution } from "./funding-source-distribution";
 import { StatusTimeline } from "./status-timeline";
 import { PlanningLineTerritoryCard } from "./planning-line-territory-card";
 import { LineActions } from "./line-actions";
-import { usePlanningLine } from "@/hooks/use-budget";
+import { usePoaDetailResources } from "@/hooks/use-poa-detail-resources";
+import { ProgressiveMonthlyTable, formatPlanDecimal } from "./progressive-monthly-table";
+import { FreshPlanningLine } from "./fresh-planning-line";
 import { formatBusinessDateTime } from "@/lib/business-timezone";
 import { PLANNING_TYPE_LABELS, PLANNING_TYPES, type PlanningType } from "@/lib/planning-types";
 import { useAuthStore } from "@/stores/auth-store";
-import type { FundingSourceAllocation, PlanningLine } from "@/types/budget";
+import type { PlanningLine } from "@/types/budget";
+import type { BaseFunding, BasePlanningLine } from "@/types/poa-detail";
 import {
   getPoaTerritorySelectionFeatures,
-  resolvePoaTerritorySelectionRead,
 } from "@/config/poa-territory-selection";
 import { isUnclassifiedLabel } from "@/lib/poa-territory-selection";
 import { ROLE_CAPABILITY, hasRoleCapability } from "@/lib/role-capabilities";
 import { ROLE_CODE } from "@/lib/constants";
-import { api } from "@/lib/api-client";
-
-function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat("es-PE", {
-    style: "currency",
-    currency: "PEN",
-  }).format(amount);
-}
-
-function formatFinancialBasis(value: number | string | null): string {
-  return value === null
-    ? "Sin dato"
-    : typeof value === "string"
-      ? `S/ ${value}`
-      : formatCurrency(value);
-}
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 
 function isPlanningType(value: string | null | undefined): value is PlanningType {
   return PLANNING_TYPES.includes(value as PlanningType);
@@ -68,9 +54,9 @@ function formatOptionalDate(value: string | null | undefined): string {
   return value ? formatBusinessDateTime(value) : "-";
 }
 
-function getFundingSourceLabel(source: FundingSourceAllocation): string {
+function getFundingSourceLabel(source: BaseFunding, currency: string | null): string {
   const name = formatCodeName(source.fundingSource);
-  const amount = source.allocated_amount == null ? null : formatCurrency(Number(source.allocated_amount));
+  const amount = source.allocated_amount == null ? null : formatPlanDecimal(source.allocated_amount, currency);
   const percentage = source.percentage == null ? null : `${Number(source.percentage).toFixed(2)}%`;
   return [name, amount, percentage].filter(Boolean).join(" · ");
 }
@@ -95,13 +81,8 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
   );
 }
 
-function getLineFundingSources(line: PlanningLine): FundingSourceAllocation[] {
-  return line.fundingSources ?? line.partners ?? [];
-}
-
-interface SavedAmendmentWarnings {
-  line: PlanningLine;
-  warnings: ApprovedAmendmentWarning[];
+function getLineFundingSources(line: BasePlanningLine): BaseFunding[] {
+  return line.fundingSources;
 }
 
 function CompactFinancialWarnings({ warnings }: { warnings: ApprovedAmendmentWarning[] }) {
@@ -162,22 +143,28 @@ function CompactFinancialWarnings({ warnings }: { warnings: ApprovedAmendmentWar
 }
 
 export function LineDetailPage() {
+  const params = useParams();
+  const user = useAuthStore((s) => s.user);
+  const authenticated = useAuthStore((s) => Boolean(s.accessToken));
+  const sessionExpiry = useAuthStore((s) => s.sessionExpiresAt);
+  return <LineDetailSession key={`${getQueryCacheAuthNamespace()}:${params.id}:${user?.id}:${user?.role?.code}:${sessionExpiry}:${authenticated}`} id={params.id as string} />;
+}
+
+function LineDetailSession({ id }: { id: string }) {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualMonth, setManualMonth] = useState<number | null>(null);
   const [executionRefresh, setExecutionRefresh] = useState(0);
   const [amendmentOpen, setAmendmentOpen] = useState(false);
-  const [draftCostOpen, setDraftCostOpen] = useState(false);
-  const [draftHierarchyOpen, setDraftHierarchyOpen] = useState(false);
-  const [savedAmendmentWarnings, setSavedAmendmentWarnings] = useState<SavedAmendmentWarnings | null>(null);
-  const params = useParams();
   const router = useRouter();
-  const id = params.id as string;
 
   const sourceMonthsEnabled =
     process.env.NEXT_PUBLIC_POA_SOURCE_MONTHS_ENABLED === "true";
-  const { line, isLoading, error, refetch, applyApprovedLine } = usePlanningLine(id, {
-    measureAuthority: sourceMonthsEnabled ? "source" : "operational",
-  });
+  const resources = usePoaDetailResources(id, sourceMonthsEnabled);
+  const { data: line, error } = resources.base;
+  const refetch = resources.refetch;
+  const applyApprovedLine = (_full: PlanningLine) => { void refetch(); };
+  const [editor, setEditor] = useState<string | null>(null);
+  const [editorDenied, setEditorDenied] = useState(false);
   const { user } = useAuthStore();
   const isGiof = hasRoleCapability(user?.role?.code, ROLE_CAPABILITY.BUDGET_ADMIN);
   const canRecordExecution =
@@ -195,7 +182,7 @@ export function LineDetailPage() {
     setManualModalOpen(true);
   }
 
-  if (isLoading && !line) {
+  if (!resources.denied && !editorDenied && !error && !line) {
     return (
       <div className="flex flex-col gap-6">
         <Skeleton className="h-12 w-2/3" />
@@ -208,11 +195,11 @@ export function LineDetailPage() {
     );
   }
 
-  if (error || !line) {
+  if (resources.denied || editorDenied || error || !line) {
     return (
       <div className="flex flex-col items-center gap-4 py-12">
         <p className="text-muted-foreground">
-          {error ?? "Linea no encontrada"}
+          {resources.denied || editorDenied ? "No tienes acceso a esta línea POA." : error ?? "Linea no encontrada"}
         </p>
         <Button variant="outline" onClick={() => router.back()}>
           Volver
@@ -222,18 +209,10 @@ export function LineDetailPage() {
   }
 
   const territoryFeatures = getPoaTerritorySelectionFeatures();
-  // POST cubre el intervalo hasta el nuevo GET. [] vigente sí resuelve alertas;
-  // un API antiguo sin el campo no prueba que se hayan resuelto.
-  const savedWarnings = savedAmendmentWarnings?.line.id === line.id ? savedAmendmentWarnings : null;
-  const amendmentWarnings = savedWarnings?.line === line
-    ? savedWarnings.warnings
-    : line.approved_amendment_warnings ?? savedWarnings?.warnings ?? [];
-  const territoryRead = resolvePoaTerritorySelectionRead(
-    line.territory_selection,
-    line.territory ?? null,
-  );
+  // Solo el resumen vigente confirma los avisos: ausencia no significa resolución.
+  const amendmentWarnings = resources.summary.data?.approved_amendment_warnings;
   const legacyTerritoryLabel = formatCodeName(line.territory);
-  const categoryLabel = formatCodeName(line.budgetCategory ?? line.budget_category);
+  const categoryLabel = formatCodeName(line.budgetCategory);
   const isUnclassified = territoryFeatures.readEnabled && (
     isUnclassifiedLabel(categoryLabel)
       || getLineFundingSources(line).some((source) => isUnclassifiedLabel(formatCodeName(source.fundingSource)))
@@ -259,18 +238,21 @@ export function LineDetailPage() {
           <LineActions
             line={line}
             roleCode={user?.role?.code}
+            actorId={user?.id}
+            disabled={!resources.financialReady}
             onRefetch={refetch}
             onApproved={applyApprovedLine}
           />
         </div>
-        {canAmendApproved && <Button type="button" className="w-full sm:w-auto sm:self-start" variant="outline" onClick={() => setAmendmentOpen(true)}>Editar presupuesto aprobado</Button>}
-        <CompactFinancialWarnings warnings={amendmentWarnings} />
+        {canAmendApproved && <Button type="button" disabled={!resources.financialReady} className="w-full sm:w-auto sm:self-start" variant="outline" onClick={() => setAmendmentOpen(true)}>Editar presupuesto aprobado</Button>}
+        {amendmentWarnings ? <CompactFinancialWarnings warnings={amendmentWarnings} /> : resources.summary.error ? <Alert><AlertDescription>{resources.summary.error}<Button variant="outline" onClick={() => resources.retrySummary()}>Reintentar resumen</Button></AlertDescription></Alert> : <p role="status">Revisando avisos financieros…</p>}
         {canRecordExecution && (
           <div className="flex flex-col items-start gap-2">
             <Button
               type="button"
               className="w-full sm:w-auto"
               onClick={() => openManualExecution(null)}
+              disabled={!resources.financialReady}
             >
               Registrar ejecución directa del POA
             </Button>
@@ -285,18 +267,18 @@ export function LineDetailPage() {
       <DetailSection title="Pertenencia POA">
         <DetailItem label="Código de línea" value={line.line_code} />
         <DetailItem label="Año fiscal" value={line.fiscalYear?.year} />
-        <DetailItem label="Unidad orgánica" value={formatCodeName(line.organizationalUnit ?? line.organizational_unit)} />
+        <DetailItem label="Unidad orgánica" value={formatCodeName(line.organizationalUnit)} />
         <DetailItem label="Tipo de planificación" value={getPlanningTypeLabel(line.planning_type)} />
-        <DetailItem label="Programa / proyecto / gestión" value={formatCodeName(line.program ?? line.budget_program)} />
-        <DetailItem label="Componente estratégico" value={line.poaHierarchy?.component?.name ?? line.operativeAction?.component?.name} />
-        <DetailItem label="Acción operativa" value={line.poaHierarchy?.action?.name ?? line.operativeAction?.name} />
+        <DetailItem label="Programa / proyecto / gestión" value={formatCodeName(line.program)} />
+        <DetailItem label="Componente estratégico" value={line.poaHierarchy?.component?.name} />
+        <DetailItem label="Acción operativa" value={line.poaHierarchy?.action?.name} />
       </DetailSection>
-      {canEditDraftCost && <Button type="button" variant="outline" className="w-full sm:w-auto sm:self-start" onClick={() => setDraftHierarchyOpen(true)}>Editar jerarquía</Button>}
+      {canEditDraftCost && <Button type="button" variant="outline" className="w-full sm:w-auto sm:self-start" onClick={() => setEditor("hierarchy")}>Editar jerarquía</Button>}
 
       <DetailSection title="Clasificación y alcance">
         <DetailItem label="Recurso" value={line.resource_description} />
         <DetailItem label="Categoría / tipo de recurso" value={categoryLabel} />
-        {territoryRead.source === "LEGACY_ANCHOR" && (
+        {!line.territory_selection && (
           <DetailItem label="Territorio" value={legacyTerritoryLabel} />
         )}
         <DetailItem label="Importancia" value={line.importance} />
@@ -304,15 +286,7 @@ export function LineDetailPage() {
         <DetailItem label="Estado actual" value={line.status} />
       </DetailSection>
 
-      {territoryRead.source === "STRUCTURED" && (
-        <PlanningLineTerritoryCard
-          lineId={line.id}
-          selection={territoryRead.value}
-          legacyLabel={legacyTerritoryLabel}
-          canEdit={territoryFeatures.writeEnabled && line.status === "DRAFT" && (isGiof || line.created_by === user?.id)}
-          onUpdated={async () => { await refetch(); }}
-        />
-      )}
+      {line.territory_selection && <section><h2 className="text-lg font-medium">Territorio</h2>{line.territory_selection.axes.map((axis) => <DetailItem key={axis.axis} label={axis.axis} value={axis.territory?.name ?? axis.aggregate_option?.name ?? "Por verificar"} />)}{territoryFeatures.writeEnabled && canEditDraftCost && <Button variant="outline" onClick={() => setEditor("territory")}>Editar territorio</Button>}</section>}
 
       {isUnclassified && (
         <Alert>
@@ -326,14 +300,14 @@ export function LineDetailPage() {
       <div className="flex flex-col gap-2 rounded-lg border bg-card p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-medium">Costo</h2>
-          {canEditDraftCost && <Button type="button" variant="outline" size="sm" onClick={() => setDraftCostOpen(true)}>Editar costo</Button>}
+          {canEditDraftCost && <Button type="button" variant="outline" size="sm" onClick={() => setEditor("cost")}>Editar costo</Button>}
         </div>
         <div className="flex items-baseline gap-2">
           <span className="text-muted-foreground">
-            {formatFinancialBasis(line.unit_price)} x {line.quantity ?? "Sin dato"}
+            {formatPlanDecimal(line.unit_price_decimal, line.currency)} x {line.quantity_decimal ?? "Sin dato"}
           </span>
           <span className="text-xl font-semibold">
-            = {formatCurrency(line.total_cost)}
+            = {formatPlanDecimal(line.total_cost_decimal, line.currency)}
           </span>
         </div>
       </div>
@@ -341,7 +315,7 @@ export function LineDetailPage() {
       <DetailSection title="Financiamiento y registro">
         <DetailItem
           label="Fuentes de financiamiento"
-          value={getLineFundingSources(line).length > 0 ? getLineFundingSources(line).map(getFundingSourceLabel).join(" | ") : "Sin fuentes asignadas"}
+          value={getLineFundingSources(line).length > 0 ? getLineFundingSources(line).map((source) => getFundingSourceLabel(source, line.currency)).join(" | ") : "Sin fuentes asignadas"}
         />
         <DetailItem label="Creada" value={formatOptionalDate(line.created_at)} />
         <DetailItem label="Enviada" value={formatOptionalDate(line.submitted_at)} />
@@ -351,34 +325,24 @@ export function LineDetailPage() {
       {/* 4. Monthly table */}
       <div className="flex flex-col gap-2">
         <h2 className="text-lg font-medium">Programación mensual</h2>
-        <MonthlyTable
-          lineId={line.id}
-          fiscalYearId={line.fiscal_year_id}
-          totalCost={line.total_cost}
-          entries={line.monthlyDistribution ?? line.monthly_distribution}
-          editable={isGiof && line.status === "DRAFT"}
-          lineStatus={line.status}
-          onConflictRefetch={refetch}
-          onSaved={async () => {
-            if (!await refetch()) throw new Error("Detail refresh unavailable");
-          }}
-          onExecutionCreated={refetch}
-          onOpenManualExecution={canRecordExecution ? openManualExecution : undefined}
-          executionRefresh={executionRefresh}
-        />
+        <ProgressiveMonthlyTable resources={resources} onManual={canRecordExecution ? openManualExecution : undefined} />
+        {isGiof && line.status === "DRAFT" && <Button variant="outline" disabled={!resources.financialReady} onClick={() => setEditor("monthly")}>Editar programación mensual</Button>}
       </div>
 
-      {canEditDraftCost && draftCostOpen && <DraftCostModal line={line} onClose={() => setDraftCostOpen(false)} onSuccess={async () => {
-        setDraftCostOpen(false);
-        await refetch();
-      }} />}
-      {canEditDraftCost && draftHierarchyOpen && <Dialog open onOpenChange={(open) => { if (!open) setDraftHierarchyOpen(false); }}><DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto"><DialogHeader><DialogTitle>Editar jerarquía del borrador</DialogTitle><DialogDescription>Modifica únicamente la clasificación actual de esta línea POA.</DialogDescription></DialogHeader><PlanningHierarchyEditor line={line} onCatalogRenamed={async () => { try { applyApprovedLine(await api.get<PlanningLine>(`/budget/planning-lines/${line.id}`)); } catch { toast.error("El nombre cambió, pero no se pudo actualizar el detalle. Recarga al cerrar."); } }} onSaved={async () => { setDraftHierarchyOpen(false); await refetch(); }} /></DialogContent></Dialog>}
+      {editor && <Dialog open onOpenChange={(open) => { if (!open) setEditor(null); }}><DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto"><DialogHeader><DialogTitle>Editar línea POA</DialogTitle><DialogDescription>Se requiere el detalle completo vigente antes de habilitar cambios.</DialogDescription></DialogHeader><FreshPlanningLine id={line.id} status={line.status} onDenied={() => setEditorDenied(true)}>{(full) => <>
+        {editor === "cost" && <DraftCostModal embedded currency={full.currency ?? null} line={full} onClose={() => setEditor(null)} onSuccess={async () => { setEditor(null); await refetch(); }} />}
+        {editor === "hierarchy" && <PlanningHierarchyEditor line={full} onCatalogRenamed={async () => { await refetch(); }} onSaved={async () => { setEditor(null); await refetch(); }} />}
+        {editor === "territory" && <PlanningLineTerritoryCard lineId={full.id} selection={full.territory_selection} legacyLabel={legacyTerritoryLabel} canEdit onUpdated={async () => { setEditor(null); await refetch(); }} />}
+        {editor === "monthly" && <MonthlyTable readContextUnavailable={!resources.financialReady} lineId={full.id} fiscalYearId={full.fiscal_year_id} totalCost={full.total_cost} entries={full.monthlyDistribution ?? full.monthly_distribution} editable lineStatus={full.status} onConflictRefetch={() => { setEditor(null); void refetch(); }} onSaved={async () => { setEditor(null); if (!await refetch()) throw new Error("Detail refresh unavailable"); }} />}
+        {editor === "funding" && <FundingSourceDistribution readContextUnavailable={!resources.financialReady} lineId={full.id} totalCost={full.total_cost} fiscalYearId={full.fiscal_year_id} status={full.status} onConflictRefetch={() => { void refetch(); }} />}
+      </>}</FreshPlanningLine></DialogContent></Dialog>}
 
       {canRecordExecution && manualModalOpen && (
         <ManualExecutionModal
           lineId={line.id}
           initialMonth={manualMonth}
           open={manualModalOpen}
+          readContextUnavailable={!resources.financialReady}
           onClose={() => setManualModalOpen(false)}
           onSuccess={() => {
             setManualModalOpen(false);
@@ -387,8 +351,7 @@ export function LineDetailPage() {
           }}
         />
       )}
-      {canAmendApproved && amendmentOpen && <ApprovedAmendmentModal line={line} onCatalogRenamed={applyApprovedLine} onClose={() => setAmendmentOpen(false)} onSuccess={(warnings) => {
-        setSavedAmendmentWarnings({ line, warnings });
+      {canAmendApproved && amendmentOpen && <ApprovedAmendmentModal readContextUnavailable={!resources.financialReady} line={line} onCatalogRenamed={applyApprovedLine} onClose={() => setAmendmentOpen(false)} onSuccess={(_warnings) => {
         setAmendmentOpen(false);
         void refetch();
       }} />}
@@ -399,13 +362,7 @@ export function LineDetailPage() {
 
       {/* 5. Funding source distribution */}
       <div className="flex flex-col gap-2">
-        <FundingSourceDistribution
-          lineId={line.id}
-          totalCost={line.total_cost}
-          fiscalYearId={line.fiscal_year_id}
-          status={line.status}
-          onConflictRefetch={refetch}
-        />
+        {canEditDraftCost && <Button variant="outline" disabled={!resources.financialReady} onClick={() => setEditor("funding")}>Gestionar fuentes de financiamiento</Button>}
       </div>
 
       {/* 6. Status timeline */}

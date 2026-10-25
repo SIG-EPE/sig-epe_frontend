@@ -31,6 +31,7 @@ import {
   type MonthlyEntry,
   type MonthlyExecutionDetail,
   type MonthlyMovement,
+  type PoaExecutionProvenance,
 } from "@/types/budget";
 import { ManualExecutionModal } from "./manual-execution-modal";
 import { ROLE_CODE } from "@/lib/constants";
@@ -62,6 +63,7 @@ interface MonthlyTableProps {
   onExecutionCreated?: () => void;
   onOpenManualExecution?: (month: number) => void;
   executionRefresh?: number;
+  readContextUnavailable?: boolean;
 }
 
 function plannedValues(entries: MonthlyEntry[]): Record<number, number> {
@@ -79,7 +81,7 @@ function formatCurrency(amount: number): string {
 }
 
 // El decimal canónico evita redondear importes grandes al convertirlos a Number.
-function formatExecutedDecimal(decimal: string): string {
+export function formatExecutedDecimal(decimal: string): string {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimal);
   if (!match) return decimal;
   const [, sign, integer, fraction = ""] = match;
@@ -114,10 +116,27 @@ function sumExecutedDecimals(entries: MonthlyEntry[]): string {
   return `${negative ? "-" : ""}${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
 }
 
-function formatExecutionDate(value?: string | null): string {
+export function formatExecutionDate(value?: string | null): string {
   return formatBusinessDate(value, { dateStyle: "short" }).replace(
     "—",
     "Sin fecha",
+  );
+}
+
+export function ExecutionProvenancePanel({ provenance, complete = true }: { provenance: PoaExecutionProvenance; complete?: boolean }) {
+  return (
+    <div className="rounded-md border bg-background/60 p-3 text-xs">
+      <p className="mb-2 font-medium text-foreground">Ejecución reconciliada</p>
+      <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+        <span>Importado: {formatExecutedDecimal(provenance.imported)}</span>
+        <span>Manual: {formatExecutedDecimal(provenance.manual)}</span>
+        <span>Rendición: {formatExecutedDecimal(provenance.system_rendition)}</span>
+        <span>Asignación pagada: {formatExecutedDecimal(provenance.system_paid_allocation)}</span>
+        <span title="Pagos asociados a la línea de la solicitud, sin desglose de ejecución por asignaciones.">Pagos sin desglose por línea: {formatExecutedDecimal(provenance.system_paid_legacy)}</span>
+        <span className="font-medium text-foreground">{complete ? "Total" : "Subtotal resuelto"}: {formatExecutedDecimal(provenance.total)}</span>
+      </div>
+      {!complete && <p className="mt-2">Hay importes sin resolver; no es un total completo.</p>}
+    </div>
   );
 }
 
@@ -142,7 +161,7 @@ function getRequestDetailHref(detail: MonthlyExecutionDetail): Route | null {
   return `${ROUTES.REQUESTS}/${detail.requestId}` as Route;
 }
 
-function getMovementSourceLabel(movement: MonthlyMovement): string {
+export function getMovementSourceLabel(movement: MonthlyMovement): string {
   switch (movement.source) {
     case MONTHLY_MOVEMENT_SOURCE.REQUEST:
       if (movement.origin === "RENDITION") return "Rendición";
@@ -159,7 +178,7 @@ function getMovementSourceLabel(movement: MonthlyMovement): string {
   }
 }
 
-function getMovementConceptLabel(movement: MonthlyMovement): string {
+export function getMovementConceptLabel(movement: MonthlyMovement): string {
   // El DTO usa el origen como concepto técnico; no sustituir glosas parciales.
   const isSystemOrigin =
     ((movement.source === MONTHLY_MOVEMENT_SOURCE.REQUEST ||
@@ -208,6 +227,7 @@ export function MonthlyTable({
   onExecutionCreated,
   onOpenManualExecution,
   executionRefresh = 0,
+  readContextUnavailable = false,
 }: MonthlyTableProps) {
   const authoritativeAmounts = plannedValues(entries);
   const identity = JSON.stringify([lineId, fiscalYearId]);
@@ -269,7 +289,7 @@ export function MonthlyTable({
   }
 
   const handleSave = async () => {
-    if (!lineId) return;
+    if (!lineId || readContextUnavailable) return;
     const submittedDraft = draft;
     let savedEntries: MonthlyEntry[];
     try {
@@ -425,57 +445,7 @@ export function MonthlyTable({
                       <div className="flex flex-col gap-2 pl-2">
                         {/* Desglose de ejecuciones */}
                         {entry?.execution_provenance && (
-                          <div className="rounded-md border bg-background/60 p-3 text-xs">
-                            <p className="mb-2 font-medium text-foreground">
-                              Ejecución reconciliada
-                            </p>
-                            <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
-                              <span>
-                                Importado:{" "}
-                                {formatCurrency(
-                                  Number(entry.execution_provenance.imported),
-                                )}
-                              </span>
-                              <span>
-                                Manual:{" "}
-                                {formatCurrency(
-                                  Number(entry.execution_provenance.manual),
-                                )}
-                              </span>
-                              <span>
-                                Rendición:{" "}
-                                {formatCurrency(
-                                  Number(
-                                    entry.execution_provenance.system_rendition,
-                                  ),
-                                )}
-                              </span>
-                              <span>
-                                Asignación pagada:{" "}
-                                {formatCurrency(
-                                  Number(
-                                    entry.execution_provenance
-                                      .system_paid_allocation,
-                                  ),
-                                )}
-                              </span>
-                              <span>
-                                Pago legado:{" "}
-                                {formatCurrency(
-                                  Number(
-                                    entry.execution_provenance
-                                      .system_paid_legacy,
-                                  ),
-                                )}
-                              </span>
-                              <span className="font-medium text-foreground">
-                                Total:{" "}
-                                {formatCurrency(
-                                  Number(entry.execution_provenance.total),
-                                )}
-                              </span>
-                            </div>
-                          </div>
+                          <ExecutionProvenancePanel provenance={entry.execution_provenance} />
                         )}
                         {canonicalMovements !== null && (
                           <div className="space-y-2 text-sm text-muted-foreground">
@@ -761,7 +731,7 @@ export function MonthlyTable({
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={isSaving || exceedsTotal}
+            disabled={isSaving || exceedsTotal || readContextUnavailable}
             className="ml-auto"
           >
             {isSaving ? (

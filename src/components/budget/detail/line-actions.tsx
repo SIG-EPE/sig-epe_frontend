@@ -23,13 +23,15 @@ import type { PlanningLine } from "@/hooks/use-budget";
 import { ROLE_CODE } from "@/lib/constants";
 
 interface LineActionsProps {
-  line: PlanningLine;
+  line: Pick<PlanningLine, "id" | "status" | "created_by">;
+  actorId?: string;
+  disabled?: boolean;
   roleCode?: string;
   onRefetch: () => void;
   onApproved: (line: PlanningLine) => void;
 }
 
-export function LineActions({ line, roleCode, onRefetch, onApproved }: LineActionsProps) {
+export function LineActions({ line, roleCode, actorId, disabled = false, onRefetch, onApproved }: LineActionsProps) {
   const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
 
@@ -63,14 +65,14 @@ export function LineActions({ line, roleCode, onRefetch, onApproved }: LineActio
     }
   }
 
-  const isOwner = true; // TODO: compare with current user id
+  const isOwner = line.created_by === actorId;
 
   return (
     <>
       <div className="flex gap-2">
         {/* DRAFT propio: boton Enviar */}
         {line.status === "DRAFT" && isOwner && (
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
+          <Button onClick={handleSubmit} disabled={disabled || isSubmitting}>
             {isSubmitting ? "Enviando..." : "Enviar"}
           </Button>
         )}
@@ -81,6 +83,7 @@ export function LineActions({ line, roleCode, onRefetch, onApproved }: LineActio
             <Button
               variant="default"
               onClick={() => setApproveConfirmOpen(true)}
+              disabled={disabled}
             >
               Aprobar
             </Button>
@@ -88,6 +91,7 @@ export function LineActions({ line, roleCode, onRefetch, onApproved }: LineActio
               variant="outline"
               className="border-destructive text-destructive hover:bg-destructive/10"
               onClick={() => setRejectModalOpen(true)}
+              disabled={disabled}
             >
               Rechazar
             </Button>
@@ -114,7 +118,7 @@ export function LineActions({ line, roleCode, onRefetch, onApproved }: LineActio
             <Button
               variant="default"
               onClick={handleApprove}
-              disabled={isApproving}
+               disabled={disabled || isApproving}
             >
               {isApproving ? "Aprobando..." : "Aprobar"}
             </Button>

@@ -32,6 +32,7 @@ interface ManualExecutionModalProps {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  readContextUnavailable?: boolean;
 }
 
 export function ManualExecutionModal({
@@ -40,6 +41,7 @@ export function ManualExecutionModal({
   open,
   onClose,
   onSuccess,
+  readContextUnavailable = false,
 }: ManualExecutionModalProps) {
   const [month, setMonth] = useState<number | null>(initialMonth ?? null);
   const [amount, setAmount] = useState<string>("");
@@ -60,7 +62,7 @@ export function ManualExecutionModal({
   }
 
   async function handleSave() {
-    if (isLoading) return;
+    if (isLoading || readContextUnavailable) return;
     const error = validate();
     if (error) {
       setLocalError(error);
@@ -192,7 +194,7 @@ export function ManualExecutionModal({
           >
             Cancelar
           </Button>
-          <Button onClick={handleSave} disabled={isLoading}>
+          <Button onClick={handleSave} disabled={isLoading || readContextUnavailable}>
             {isLoading ? "Guardando..." : "Guardar"}
           </Button>
         </DialogFooter>
