@@ -297,6 +297,42 @@ async function apiDownload(
 // -------------------------------------------------------
 
 export const api = {
+  workbookBlob(path: string, sourceRevision: string, options?: RequestInit): Promise<ApiDownloadResult> {
+    return apiFetch(path, { ...options, method: "GET", body: undefined, cache: "no-store" }, async (res) => {
+      const fail = (status: number) => { throw new ApiRequestError(status, {
+        statusCode: status, code: "INVALID_WORKBOOK_DOWNLOAD", message: "No se pudo entregar la copia de lectura.",
+        error: "Invalid Workbook Download", timestamp: new Date().toISOString(), path,
+      }); };
+      if (res.headers.get("X-Workbook-Source-Revision") !== sourceRevision) return fail(409);
+      const mime = res.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+      const filename = getFilenameFromContentDisposition(res.headers.get("Content-Disposition"));
+      const limit = 10 * 1024 * 1024;
+      const length = res.headers.get("Content-Length");
+      if (mime !== XLSX_MEDIA_TYPE || !filename || !/^copia-de-lectura-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx$/.test(filename)
+        || (length !== null && (!/^\d+$/.test(length) || Number(length) > limit))) return fail(415);
+      const reader = res.body?.getReader();
+      if (!reader) return fail(415);
+      const chunks: ArrayBuffer[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          options?.signal?.throwIfAborted();
+          const { done, value } = await reader.read();
+          options?.signal?.throwIfAborted();
+          if (done) break;
+          size += value.byteLength;
+          if (size > limit) { await reader.cancel(); return fail(413); }
+          chunks.push(value.slice().buffer as ArrayBuffer);
+        }
+      } finally { reader.releaseLock(); }
+      const blob = new Blob(chunks, { type: XLSX_MEDIA_TYPE });
+      if (blob.size < 4) return fail(415);
+      const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+      if (!XLSX_SIGNATURE.every((byte, i) => signature[i] === byte)) return fail(415);
+      return { blob: blob.slice(0, blob.size, XLSX_MEDIA_TYPE), filename };
+    });
+  },
+
   documentBlob(path: string, options?: RequestInit): Promise<ApiDownloadResult> {
     return apiFetch(
       path,
