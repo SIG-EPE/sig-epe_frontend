@@ -1,4 +1,5 @@
-import { api, ApiRequestError } from "@/lib/api-client";
+import { api, ApiRequestError, type ApiDownloadResult } from "@/lib/api-client";
+import { parseWorkbookPreview, parseBusinessWorkbookPreview, type WorkbookPreviewDto, type BusinessWorkbookPreviewDto } from "@/types/workbook-preview";
 import {
   resolveSupplierIdentity,
   type SupplierIdentitySource,
@@ -129,6 +130,33 @@ export const PAYMENT_QUEUE_STATUS = {
 } as const;
 
 export const PAYMENT_REJECTION_REASON_MAX_LENGTH = 1000;
+
+export async function getRequestDocumentWorkbookPreview(
+  requestId: string, documentId: string, signal: AbortSignal,
+): Promise<WorkbookPreviewDto> {
+  const value = await api.get<unknown>(
+    `/requests/${encodeURIComponent(requestId)}/documents/${encodeURIComponent(documentId)}/preview?format=workbook`,
+    { signal, cache: "no-store" },
+  );
+  signal.throwIfAborted();
+  return parseWorkbookPreview(value, documentId);
+}
+
+export async function getRequestDocumentBusinessWorkbookPreview(
+  requestId: string, documentId: string, signal: AbortSignal,
+): Promise<BusinessWorkbookPreviewDto> {
+  const value = await api.get<unknown>(
+    `/requests/${encodeURIComponent(requestId)}/documents/${encodeURIComponent(documentId)}/preview?format=business-workbook`,
+    { signal, cache: "no-store" },
+  );
+  signal.throwIfAborted();
+  try { return parseBusinessWorkbookPreview(value, documentId); }
+  catch { throw new ApiRequestError(415, { statusCode: 415, message: "Se requiere actualizar el visor del informe.", error: "Unsupported", timestamp: "", path: "" }); }
+}
+
+export function downloadRequestBusinessWorkbook(requestId: string, documentId: string, sourceRevision: string, signal: AbortSignal): Promise<ApiDownloadResult> {
+  return api.workbookBlob(`/requests/${encodeURIComponent(requestId)}/documents/${encodeURIComponent(documentId)}/preview?format=business-workbook-download`, sourceRevision, { signal });
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null;
