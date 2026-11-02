@@ -90,6 +90,20 @@ describe("RouteAccessGuard", () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
+  it.each(Object.values(ROLE_CODE))("aplica la lectura existente de Rendiciones para %s", (role) => {
+    mockUsePathname.mockReturnValue("/renditions");
+    setAuthState(authUser(role));
+    render(<RouteAccessGuard><div>consulta de rendiciones</div></RouteAccessGuard>);
+
+    if (role === ROLE_CODE.SOLICITANTE_EPE) {
+      expect(screen.queryByText("consulta de rendiciones")).not.toBeInTheDocument();
+      expect(mockReplace).toHaveBeenCalledWith("/requests");
+    } else {
+      expect(screen.getByText("consulta de rendiciones")).toBeInTheDocument();
+      expect(mockReplace).not.toHaveBeenCalled();
+    }
+  });
+
   it.each([ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.ADMIN_SISTEMA])(
     "allows readiness issuer role %s to open management",
     (role) => {

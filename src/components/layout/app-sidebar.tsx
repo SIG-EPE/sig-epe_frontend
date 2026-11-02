@@ -26,7 +26,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 
 import { useAuthStore } from "@/stores/auth-store";
-import { ROLE_MENU_MAP, ROUTES, type MenuItem } from "@/lib/constants";
+import { ROUTES } from "@/lib/constants";
+import { getActiveSidebarHref, getSidebarMenuItems } from "@/lib/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import {
@@ -149,16 +150,17 @@ export function AppSidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const user = useAuthStore((state) => state.user);
+  const isLoading = useAuthStore((state) => state.isLoading);
   const { setOpenMobile, toggleSidebar, state: sidebarState } = useSidebar();
   const { pendingHref, startNavigation, clearNavigation } = useNavigationFeedback();
 
   // Close mobile drawer on route change
   useEffect(() => {
     setOpenMobile(false);
-  }, [pathname, setOpenMobile]);
+  }, [pathname, searchParams, setOpenMobile]);
 
   // Skeleton while user data loads
-  if (!user) {
+  if (isLoading || !user) {
     return (
       <Sidebar collapsible="icon" variant="sidebar">
         <SidebarHeader>
@@ -193,9 +195,10 @@ export function AppSidebar() {
   }
 
   const roleCode = user.role?.code;
-  const menuItems: MenuItem[] = roleCode
-    ? (ROLE_MENU_MAP[roleCode as keyof typeof ROLE_MENU_MAP] ?? [])
-    : [];
+  const menuItems = getSidebarMenuItems(roleCode);
+  const activeHref = getActiveSidebarHref(menuItems, (href) =>
+    isSidebarHrefActive(href, pathname, searchParams),
+  );
 
   return (
     <Sidebar collapsible="icon" variant="sidebar">
@@ -223,7 +226,7 @@ export function AppSidebar() {
             <SidebarMenu>
               {menuItems.map((item) => {
                 const Icon = ICON_MAP[item.icon] ?? LayoutDashboard;
-                const isActive = isSidebarHrefActive(item.href, pathname, searchParams);
+                const isActive = item.href === activeHref;
                 const isCurrent = isNavigationHrefCurrent(item.href, pathname, searchParams);
                 const isPending = pendingHref === item.href;
 
@@ -234,8 +237,9 @@ export function AppSidebar() {
                       isActive={isActive}
                       tooltip={item.label}
                       className={cn(
+                        "border-l-2 border-l-transparent data-[active=true]:border-l-sidebar-primary",
                         isPending &&
-                          "bg-sidebar-accent text-sidebar-accent-foreground ring-1 ring-sidebar-ring",
+                          "animate-pulse",
                       )}
                     >
                       <Link

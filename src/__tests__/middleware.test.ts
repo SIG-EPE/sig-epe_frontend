@@ -135,6 +135,21 @@ describe("middleware session hint continuity", () => {
     expect(mockJwtVerify).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["SOLICITANTE_EPE", false],
+    ["GIOF_GESTOR", true],
+    ["GIOF_MANAGER", true],
+    ["AUDITOR_DIRECCION", true],
+    ["ADMIN_SISTEMA", true],
+  ])("aplica lectura de Rendiciones por URL directa para %s", async (role, allowed) => {
+    mockJwtVerify.mockResolvedValue({
+      payload: { sub: "user-1", role, scope: "full", iat: 1, exp: 2 },
+    });
+    const response = await middleware(requestFor("/renditions", { access_token: "token" }));
+    expect(response.status).toBe(allowed ? 200 : 307);
+    expect(response.headers.get("location")).toBe(allowed ? null : "http://localhost:3000/requests");
+  });
+
   it("keeps token handoff precedence when returnTo is present", async () => {
     const response = await middleware(
       requestFor(

@@ -5,7 +5,7 @@ import { ROLE_CODE, type RoleCode } from "@/lib/constants";
 const ROUTE_MATRIX: ReadonlyArray<{ path: string; allowed: readonly RoleCode[] }> = [
   { path: "/requests", allowed: Object.values(ROLE_CODE) },
   { path: "/payments", allowed: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER] },
-  { path: "/renditions", allowed: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER] },
+  { path: "/renditions", allowed: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER, ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION] },
   { path: "/dashboard/giof", allowed: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER, ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.ADMIN_SISTEMA] },
   { path: "/management", allowed: [ROLE_CODE.GIOF_MANAGER, ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.ADMIN_SISTEMA] },
   { path: "/budget", allowed: [ROLE_CODE.GIOF_MANAGER, ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.ADMIN_SISTEMA] },

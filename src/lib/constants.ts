@@ -83,15 +83,7 @@ const GIOF_OPERATIONAL_MENU_ITEMS: MenuItem[] = [
   { label: "Centro de ayuda", href: ROUTES.HELP, icon: "CircleHelp" },
 ];
 
-const GIOF_MANAGER_MENU_ITEMS: MenuItem[] = [
-  ...GIOF_OPERATIONAL_MENU_ITEMS.slice(0, 3),
-  ...GIOF_OPERATIONAL_MENU_ITEMS.slice(3, 5),
-  { label: "Presupuesto", href: ROUTES.BUDGET, icon: "BarChart3" },
-  {
-    label: "Programado vs Ejecutado",
-    href: ROUTES.BUDGET_ORG_UNIT_EXECUTION,
-    icon: "BarChart3",
-  },
+const BUDGET_ADMIN_MENU_ITEMS: MenuItem[] = [
   {
     label: "Años Fiscales",
     href: ROUTES.BUDGET_FISCAL_YEARS,
@@ -107,10 +99,21 @@ const GIOF_MANAGER_MENU_ITEMS: MenuItem[] = [
     href: ROUTES.BUDGET_ALLOCATIONS,
     icon: "Handshake",
   },
+];
+
+const GIOF_MANAGER_MENU_ITEMS: MenuItem[] = [
+  ...GIOF_OPERATIONAL_MENU_ITEMS.filter((item) => item.href !== ROUTES.HELP),
+  { label: "Presupuesto", href: ROUTES.BUDGET, icon: "BarChart3" },
+  {
+    label: "Programado vs Ejecutado",
+    href: ROUTES.BUDGET_ORG_UNIT_EXECUTION,
+    icon: "BarChart3",
+  },
+  ...BUDGET_ADMIN_MENU_ITEMS,
   { label: "Reportes", href: ROUTES.REPORTS, icon: "BarChart3" },
   { label: "Catálogos", href: ROUTES.CATALOGS, icon: "BookOpen" },
   { label: "Usuarios", href: ROUTES.ADMIN_USERS, icon: "Users" },
-  GIOF_OPERATIONAL_MENU_ITEMS[GIOF_OPERATIONAL_MENU_ITEMS.length - 1],
+  { label: "Centro de ayuda", href: ROUTES.HELP, icon: "CircleHelp" },
 ];
 
 export const ROLE_MENU_MAP: Record<RoleCode, MenuItem[]> = {
@@ -130,6 +133,7 @@ export const ROLE_MENU_MAP: Record<RoleCode, MenuItem[]> = {
       href: `${ROUTES.REQUESTS}?scope=mine`,
       icon: "FileText",
     },
+    { label: "Bandeja de Rendiciones", href: ROUTES.RENDITIONS, icon: "Receipt" },
     { label: "Presupuesto", href: ROUTES.BUDGET, icon: "BarChart3" },
     {
       label: "Programado vs Ejecutado",
@@ -166,6 +170,7 @@ export const ROLE_MENU_MAP: Record<RoleCode, MenuItem[]> = {
       href: ROUTES.BUDGET_ORG_UNIT_EXECUTION,
       icon: "BarChart3",
     },
+    ...BUDGET_ADMIN_MENU_ITEMS,
     { label: "Reportes", href: ROUTES.REPORTS, icon: "BarChart3" },
     { label: "Catálogos", href: ROUTES.CATALOGS, icon: "BookOpen" },
     { label: "Usuarios", href: ROUTES.ADMIN_USERS, icon: "Users" },

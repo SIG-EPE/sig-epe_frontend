@@ -7,6 +7,7 @@ const ADMIN_ONLY_ROLES = [ROLE_CODE.ADMIN_SISTEMA] as const;
 interface RouteAccessRule {
   path: string;
   capability?: RoleCapability;
+  anyCapabilities?: readonly RoleCapability[];
   allowedRoles?: readonly RoleCode[];
   match: "exact" | "prefix" | "request-edit";
 }
@@ -33,7 +34,8 @@ export const ROUTE_ACCESS_RULES = [
   { path: `${ROUTES.REQUESTS}/`, capability: ROLE_CAPABILITY.REQUEST_OWN, match: "prefix" },
   { path: ROUTES.REQUESTS, capability: ROLE_CAPABILITY.REQUEST_OWN, match: "exact" },
   { path: ROUTES.PAYMENTS, capability: ROLE_CAPABILITY.GIOF_PAYMENT, match: "prefix" },
-  { path: ROUTES.RENDITIONS, capability: ROLE_CAPABILITY.GIOF_RENDITION, match: "prefix" },
+  // Consulta ya autorizada por el backend; no concede ejecución GIOF.
+  { path: ROUTES.RENDITIONS, anyCapabilities: [ROLE_CAPABILITY.GIOF_RENDITION, ROLE_CAPABILITY.FINANCIAL_REPORTS], match: "prefix" },
   { path: ROUTES.BUDGET_FISCAL_YEARS, capability: ROLE_CAPABILITY.BUDGET_ADMIN, match: "prefix" },
   { path: ROUTES.BUDGET_ALLOCATIONS, capability: ROLE_CAPABILITY.BUDGET_ADMIN, match: "prefix" },
   { path: ROUTES.BUDGET_PLANNING, capability: ROLE_CAPABILITY.BUDGET_ADMIN, match: "prefix" },
@@ -60,6 +62,8 @@ export function canAccessRoute(pathname: string, roleCode: string | null | undef
 
   const isAllowed = Boolean(roleCode && (rule.capability
     ? hasRoleCapability(roleCode, rule.capability)
-    : rule.allowedRoles?.includes(roleCode as RoleCode)));
+    : rule.anyCapabilities
+      ? rule.anyCapabilities.some((capability) => hasRoleCapability(roleCode, capability))
+      : rule.allowedRoles?.includes(roleCode as RoleCode)));
   return { isProtectedRoute: true, isAllowed, allowedRoles: rule.allowedRoles ?? null };
 }

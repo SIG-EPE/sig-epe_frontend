@@ -177,6 +177,7 @@ const auditorUser: AuthUser = {
 
 import { AppSidebar, isSidebarHrefActive } from "@/components/layout/app-sidebar";
 import { NavigationFeedbackProvider } from "@/components/layout/navigation-feedback-provider";
+import { getSidebarMenuItems } from "@/lib/navigation";
 import type React from "react";
 
 function renderSidebar() {
@@ -229,6 +230,9 @@ describe("AppSidebar", () => {
 
     expect(screen.getByText("Dashboard GIOF")).toBeInTheDocument();
     expect(screen.getByText("Presupuesto")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Años Fiscales" })).toHaveAttribute("href", "/budget/fiscal-years");
+    expect(screen.getByRole("link", { name: "Plan Operativo (POA)" })).toHaveAttribute("href", "/budget/planning");
+    expect(screen.getByRole("link", { name: "Aportes de Socios" })).toHaveAttribute("href", "/budget/allocations");
     expect(screen.queryByRole("link", { name: "Operaciones Drive readiness" })).not.toBeInTheDocument();
   });
 
@@ -488,5 +492,92 @@ describe("AppSidebar", () => {
     expect(
       screen.getByRole("button", { name: /expandir sidebar/i })
     ).toBeInTheDocument();
+  });
+
+  it.each([solicitanteUser, giofUser, managerUser, auditorUser, adminUser])(
+    "mantiene una sola hoja actual para cada destino de $role.code",
+    (currentUser) => {
+      mockUseAuthStore.mockImplementation(
+        (selector: (state: { user: AuthUser }) => unknown) => selector({ user: currentUser }),
+      );
+      const view = renderSidebar();
+      for (const item of getSidebarMenuItems(currentUser.role?.code)) {
+        const url = new URL(item.href, "https://example.test");
+        mockPathname = url.pathname;
+        mockSearchParams = url.searchParams;
+        view.rerender(<NavigationFeedbackProvider><AppSidebar /></NavigationFeedbackProvider>);
+        const selected = screen.getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page");
+        expect(selected, `${currentUser.role?.code}: ${item.href}`).toHaveLength(1);
+        expect(selected[0]).toHaveAttribute("href", item.href);
+      }
+    },
+  );
+
+  it("hover, foco y destino pendiente no cambian la selección de Usuarios", async () => {
+    mockPathname = "/admin/users";
+    mockUseAuthStore.mockImplementation(
+      (selector: (state: { user: AuthUser }) => unknown) => selector({ user: adminUser }),
+    );
+    const user = userEvent.setup();
+    renderSidebar();
+    const renditions = screen.getByRole("link", { name: "Bandeja de Rendiciones" });
+    await user.hover(renditions);
+    renditions.focus();
+    await user.click(renditions);
+    expect(renditions).not.toHaveAttribute("aria-current");
+    expect(renditions).toHaveAttribute("data-pending", "true");
+    expect(renditions.closest("li")).not.toHaveClass("ring-1", "bg-sidebar-accent");
+    expect(screen.getByRole("link", { name: "Usuarios" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("link").filter((link) => link.hasAttribute("aria-current"))).toHaveLength(1);
+  });
+
+  it("recalcula el menú y el activo al cambiar de rol también colapsado", () => {
+    mockSidebarState = "collapsed";
+    mockPathname = "/payments";
+    let currentUser = managerUser;
+    mockUseAuthStore.mockImplementation(
+      (selector: (state: { user: AuthUser }) => unknown) => selector({ user: currentUser }),
+    );
+    const view = renderSidebar();
+    expect(screen.getByRole("link", { name: "Cola de Pagos" })).toHaveAttribute("aria-current", "page");
+    currentUser = adminUser;
+    mockPathname = "/admin/users";
+    view.rerender(<NavigationFeedbackProvider><AppSidebar /></NavigationFeedbackProvider>);
+    expect(screen.queryByRole("link", { name: "Cola de Pagos" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Bandeja de Revisión" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Usuarios" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Bandeja de Rendiciones" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("no muestra menús de un usuario cacheado durante carga de sesión", () => {
+    mockUseAuthStore.mockImplementation(
+      (selector: (state: { user: AuthUser; isLoading: boolean }) => unknown) => selector({ user: managerUser, isLoading: true }),
+    );
+    renderSidebar();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(screen.getAllByTestId("skeleton").length).toBeGreaterThan(0);
+  });
+
+  it("cierra el panel móvil al cambiar entre scopes de la misma ruta", () => {
+    mockPathname = "/requests";
+    mockSearchParams = new URLSearchParams("scope=mine");
+    mockUseAuthStore.mockImplementation(
+      (selector: (state: { user: AuthUser }) => unknown) => selector({ user: giofUser }),
+    );
+    const view = renderSidebar();
+    mockSetOpenMobile.mockClear();
+    mockSearchParams = new URLSearchParams("scope=review");
+    view.rerender(<NavigationFeedbackProvider><AppSidebar /></NavigationFeedbackProvider>);
+    expect(mockSetOpenMobile).toHaveBeenCalledWith(false);
+    expect(screen.getByRole("link", { name: "Bandeja de Revisión" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it.each([
+    ["/reports", "/reports-extra"],
+    ["/requests?scope=mine", "/requests-extra"],
+    ["/catalogs", "/catalogs-extra"],
+    ["/admin/users", "/admin/users-extra"],
+  ])("no activa %s por prefijos ajenos como %s", (href, path) => {
+    expect(isSidebarHrefActive(href, path, new URLSearchParams())).toBe(false);
   });
 });
