@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSettlementContext } from "@/hooks/use-requests";
 import { useRequestEditor } from "@/hooks/use-request-editor";
-import { ROUTES } from "@/lib/constants";
+import { ROLE_CODE, ROUTES } from "@/lib/constants";
 import { getRequestEditStep, REQUEST_EDIT_STEP } from "@/lib/requests";
 import { REQUEST_STATUS, REQUEST_TYPE } from "@/types/requests";
 import { useAuthStore } from "@/stores/auth-store";
@@ -42,12 +42,18 @@ export function EditRequestPage() {
   const isAuthorizedGiofEditor = isGiofOperationalRole(user?.role?.code)
     && canEditAssignedGiofWork(request.giof_work, user?.id);
 
-  if (!isOwner && isGiofOperationalRole(user?.role?.code) && !isAuthorizedGiofEditor) {
+  // Admin and auditor only read requests they do not own; the editor would expose management actions.
+  const isOversightReader = !isOwner
+    && (user?.role?.code === ROLE_CODE.ADMIN_SISTEMA || user?.role?.code === ROLE_CODE.AUDITOR_DIRECCION);
+
+  if (isOversightReader || !isOwner && isGiofOperationalRole(user?.role?.code) && !isAuthorizedGiofEditor) {
     return (
       <div className="space-y-4 rounded-md border p-6">
         <div>
           <h1 className="text-xl font-semibold">Solicitud disponible en solo lectura</h1>
-          <p className="text-sm text-muted-foreground">Debes ser el responsable asignado y mantener un bloqueo activo para editar este trabajo.</p>
+          <p className="text-sm text-muted-foreground">{isOversightReader
+            ? "Tu rol permite consultar esta solicitud, pero no gestionarla."
+            : "Debes ser el responsable asignado y mantener un bloqueo activo para editar este trabajo."}</p>
         </div>
         <Button variant="outline" onClick={() => router.replace(`${ROUTES.REQUESTS}/${request.id}`)}>Volver al detalle</Button>
       </div>

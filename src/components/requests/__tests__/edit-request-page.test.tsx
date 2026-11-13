@@ -117,7 +117,13 @@ function makeSettlementContext(): SettlementContextResponse {
   };
 }
 
+function actAs(id: string, role: string): void {
+  useAuthStore.setState({ user: { id, firstName: "Persona", lastName: "Prueba", email: null, documentNumber: "00000000",
+    role: { code: role, name: role }, onboardingCompleted: true, authSource: "LOCAL" } });
+}
+
 beforeEach(() => {
+  useAuthStore.setState({ user: null });
   mocks.query = "";
   mocks.formProps = null;
   mocks.request = null;
@@ -131,14 +137,38 @@ beforeEach(() => {
 
 describe("EditRequestPage", () => {
   it.each([
+    ["ADMIN_SISTEMA", ""], ["ADMIN_SISTEMA", "context=operational"],
+    ["AUDITOR_DIRECCION", ""], ["AUDITOR_DIRECCION", "context=operational"],
+  ])("keeps a non-owner %s out of the editor (URL %s) and points to the read-only detail", async (role, query) => {
+    actAs("oversight-1", role);
+    mocks.query = query;
+    mocks.request = makeRequest({ status: REQUEST_STATUS.OBSERVED });
+    mocks.settlementContext = makeSettlementContext();
+    render(<EditRequestPage />);
+    expect(screen.getByRole("heading", { name: "Solicitud disponible en solo lectura" })).toBeInTheDocument();
+    expect(screen.getByText("Tu rol permite consultar esta solicitud, pero no gestionarla.")).toBeInTheDocument();
+    expect(screen.queryByTestId("request-form")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Volver al detalle" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/requests/request-1");
+  });
+
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("an owner %s still edits their own request", role => {
+    actAs("user-1", role);
+    mocks.request = makeRequest();
+    mocks.settlementContext = makeSettlementContext();
+    render(<EditRequestPage />);
+    expect(screen.getByTestId("request-form")).toBeInTheDocument();
+    expect(mocks.formProps?.presentationContext).toBe("requester");
+  });
+
+  it.each([
     ["SOLICITANTE_EPE", "context=operational", "requester"],
     ["SOLICITANTE_EPE", "mode=process", "requester"],
     ["SOLICITANTE_EPE", "", "requester"],
     ["GIOF_GESTOR", "context=operational", "giof"],
     ["GIOF_GESTOR", "context=personal", "requester"],
   ])("derives the report audience of owner %s from the role, URL %s", (role, query, expected) => {
-    useAuthStore.setState({ user: { id: "user-1", firstName: "Persona", lastName: "Prueba", email: null, documentNumber: "00000000",
-      role: { code: role, name: role }, onboardingCompleted: true, authSource: "LOCAL" } });
+    actAs("user-1", role);
     mocks.query = query;
     mocks.request = makeRequest();
     mocks.settlementContext = makeSettlementContext();
