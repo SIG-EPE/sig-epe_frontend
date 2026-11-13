@@ -321,7 +321,7 @@ export function RequestDetailPage() {
   const { observeRequest, isLoading: observing } = useObserveRequest("receipt");
   const { approveRequest, isLoading: approving } = useApproveRequest("receipt");
   const { rejectRequest, isLoading: rejecting } = useRejectRequest("receipt");
-  const { startAdvanceSettlement, isLoading: startingSettlement } = useStartAdvanceSettlement();
+  const { startAdvanceSettlement, isLoading: startingSettlement } = useStartAdvanceSettlement("receipt");
   const { retryRexanActivation, isLoading: retryingRexan } = useRetryRexanActivation();
 
   const RETURN_PROOF_OBSERVATION_FIELD = "Constancia de devolución";

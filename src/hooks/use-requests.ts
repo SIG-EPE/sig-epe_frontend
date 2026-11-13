@@ -72,7 +72,6 @@ import type {
   RequestRenditionGenerateResponse,
   RequestRenditionRow,
   RequestRenditionValidationResponse,
-  StartAdvanceSettlementResponse,
   UpdateRenditionRowInput,
   UpdateRequestReceiptReviewInput,
   UpsertRenditionLineReturnInput,
@@ -292,8 +291,8 @@ export async function fetchGiofCompatibleQueue<T>(
   }
 }
 
-export function getStartAdvanceSettlementPath(requestId: string): string {
-  return `/requests/${requestId}/start-advance-settlement`;
+export function getStartAdvanceSettlementPath(requestId: string, response?: ReviewActionResponse): string {
+  return `/requests/${requestId}/start-advance-settlement${response === "receipt" ? "?response=receipt" : ""}`;
 }
 
 export function getSettlementContextPath(requestId: string): string {
@@ -813,18 +812,18 @@ export function useAttachPaymentProof() {
   return { attachPaymentProof: submitPaymentProof, isLoading, error };
 }
 
-export function useStartAdvanceSettlement() {
+export function useStartAdvanceSettlement<T extends ReviewActionResponse = "full">(response?: T) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
   const startAdvanceSettlement = async (
     requestId: string,
-  ): Promise<StartAdvanceSettlementResponse> => {
+  ): Promise<ReviewActionResult<T>> => {
     setIsLoading(true);
     setError(null);
     try {
-      const result = await api.post<StartAdvanceSettlementResponse>(
-        getStartAdvanceSettlementPath(requestId),
+      const result = await api.post<ReviewActionResult<T>>(
+        getStartAdvanceSettlementPath(requestId, response),
       );
       invalidateRequestCaches();
       return result;
@@ -2221,14 +2220,14 @@ export function useHydrateRequestPlanningLines(ids: string[]) {
   };
 }
 
-export function useSubmitRequest() {
+export function useSubmitRequest<T extends ReviewActionResponse = "full">(response?: T) {
   const [isLoading, setIsLoading] = useState(false);
 
-  const submitRequest = async (id: string): Promise<PaymentRequest> => {
+  const submitRequest = async (id: string): Promise<ReviewActionResult<T>> => {
     setIsLoading(true);
     try {
-      const submitted = await api.post<PaymentRequest>(
-        `/requests/${id}/submit`,
+      const submitted = await api.post<ReviewActionResult<T>>(
+        `/requests/${id}/submit${response === "receipt" ? "?response=receipt" : ""}`,
       );
       invalidateRequestCaches();
       return submitted;

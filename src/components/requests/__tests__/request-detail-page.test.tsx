@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/lib/api-client";
@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   extraModal: vi.fn(),
   leaseOptions: vi.fn(),
   documentsCard: vi.fn(),
+  startAdvanceSettlement: vi.fn(),
+  startResponse: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -40,7 +42,7 @@ vi.mock("@/hooks/use-requests", () => ({
   useApproveRequest: () => ({ approveRequest: vi.fn(), isLoading: false }),
   useObserveRequest: () => ({ observeRequest: vi.fn(), isLoading: false }),
   useRejectRequest: () => ({ rejectRequest: vi.fn(), isLoading: false }),
-  useStartAdvanceSettlement: () => ({ startAdvanceSettlement: vi.fn(), isLoading: false }),
+  useStartAdvanceSettlement: (response?: string) => { mocks.startResponse(response); return { startAdvanceSettlement: mocks.startAdvanceSettlement, isLoading: false }; },
   useRetryRexanActivation: () => ({ retryRexanActivation: vi.fn(), isLoading: false }),
 }));
 
@@ -170,6 +172,17 @@ describe("RequestDetailPage contexto personal", () => {
 
 describe("RequestDetailPage actual valuation integration", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("starts with a receipt and navigates to the settlement ID, retaining normal source cleanup", async () => {
+    mocks.role = "SOLICITANTE_EPE";
+    loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE, status: "PAID" }));
+    mocks.startAdvanceSettlement.mockResolvedValueOnce({ id: "new-settlement-id", status: "DRAFT", response: "receipt" });
+    render(<RequestDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /iniciar rendición/i }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/requests/new-settlement-id/edit?step=documents"));
+    expect(mocks.startResponse).toHaveBeenCalledWith("receipt");
+    expect(mocks.startAdvanceSettlement).toHaveBeenCalledExactlyOnceWith("request-secret");
+  });
 
   it("keeps original USD separate from server PEN and bank/approval/close stages", () => {
     const reference: NonNullable<FxValuation["reference"]> = {

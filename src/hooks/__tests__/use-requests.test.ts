@@ -31,6 +31,7 @@ import {
   useRenditionsInbox,
   useSettlementContext,
   useStartAdvanceSettlement,
+  useSubmitRequest,
 } from "@/hooks/use-requests";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { useRequestDetail } from "@/hooks/use-request-detail";
@@ -128,6 +129,48 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearQueryCache();
   vi.useRealTimers();
+});
+
+describe("submit/start action receipts", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([undefined, "full", "receipt"] as const)("submit selector %s preserves public FULL default and invalidates on success", async response => {
+    const invalidate = vi.spyOn(queryTags, "invalidateRequestDomain");
+    const payload = response === "receipt" ? { id: "submitted-id", status: REQUEST_STATUS.SUBMITTED, response: "receipt" } : makeRequest();
+    vi.mocked(api.post).mockResolvedValueOnce(payload);
+    const { result } = renderHook(() => useSubmitRequest(response));
+    await act(async () => { expect(await result.current.submitRequest("request-1")).toEqual(payload); });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(`/requests/request-1/submit${response === "receipt" ? "?response=receipt" : ""}`);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it("start receipt returns new settlement identity and does not fetch FULL", async () => {
+    const invalidate = vi.spyOn(queryTags, "invalidateRequestDomain");
+    const receipt = { id: "new-settlement", status: REQUEST_STATUS.OBSERVED, response: "receipt" };
+    vi.mocked(api.post).mockResolvedValueOnce(receipt);
+    const { result } = renderHook(() => useStartAdvanceSettlement("receipt"));
+    await act(async () => { expect(await result.current.startAdvanceSettlement("advance-1")).toEqual(receipt); });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("/requests/advance-1/start-advance-settlement?response=receipt");
+    expect(api.get).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it.each(["submit", "start"] as const)("%s uncertain failure is propagated without retry or success invalidation", async action => {
+    const invalidate = vi.spyOn(queryTags, "invalidateRequestDomain");
+    const failure = new Error("connection lost after POST");
+    vi.mocked(api.post).mockRejectedValueOnce(failure);
+    const { result } = renderHook(() => {
+      const submit = useSubmitRequest("receipt");
+      const start = useStartAdvanceSettlement("receipt");
+      return action === "submit" ? { run: submit.submitRequest, isLoading: submit.isLoading } : { run: start.startAdvanceSettlement, isLoading: start.isLoading };
+    });
+    await act(async () => { await expect(result.current.run("source-1")).rejects.toBe(failure); });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(result.current.isLoading).toBe(false);
+  });
 });
 
 describe("receipt allocation PATCH", () => {

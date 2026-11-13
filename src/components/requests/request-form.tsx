@@ -947,7 +947,7 @@ export function RequestForm({
   });
   const { createRequest, updateRequest, isLoading: creating } = useEditorDraftMutations();
   const updating = creating;
-  const { submitRequest, isLoading: submitting } = useSubmitRequest();
+  const { submitRequest, isLoading: submitting } = useSubmitRequest("receipt");
   const reviewDocuments = useRequestDocuments(draftId ?? undefined);
   const reviewReceipts = useRequestReceiptReviews(draftId ?? undefined);
   const supplierEvidence = useSupplierDocumentEvidence(
