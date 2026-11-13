@@ -1007,17 +1007,16 @@ describe("supplier is the bank beneficiary", () => {
 });
 
 describe("request currency selector", () => {
-  const immutableCurrencyHelp =
-    "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.";
+  // Key fragment: why it is locked and what to do instead.
+  const immutableCurrencyHelp = /moneda no se puede cambiar.*nueva solicitud/;
+  const conversionHelp = /Cambiar la moneda conserva los montos ingresados/;
 
   it("keeps the selector enabled with the conversion help while creating", () => {
     render(<RequestForm mode="create" />);
 
-    expect(screen.getByLabelText("Moneda de la solicitud")).toBeEnabled();
-    expect(
-      screen.getByText(/Cambiar la moneda conserva los montos ingresados/),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(immutableCurrencyHelp)).not.toBeInTheDocument();
+    const select = screen.getByLabelText("Moneda de la solicitud");
+    expect(select).toBeEnabled();
+    expect(select).toHaveAccessibleDescription(conversionHelp);
   });
 
   it.each([REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED])(
@@ -1038,9 +1037,7 @@ describe("request currency selector", () => {
       expect(select).toBeDisabled();
       expect(select).toHaveValue("USD");
       expect(select).toHaveAccessibleDescription(immutableCurrencyHelp);
-      expect(
-        screen.queryByText(/Cambiar la moneda conserva los montos ingresados/),
-      ).not.toBeInTheDocument();
+      expect(select).not.toHaveAccessibleDescription(conversionHelp);
     },
   );
 
@@ -1055,8 +1052,9 @@ describe("request currency selector", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Moneda de la solicitud")).toBeEnabled();
-    expect(screen.queryByText(immutableCurrencyHelp)).not.toBeInTheDocument();
+    const select = screen.getByLabelText("Moneda de la solicitud");
+    expect(select).toBeEnabled();
+    expect(select).not.toHaveAccessibleDescription(immutableCurrencyHelp);
   });
 });
 

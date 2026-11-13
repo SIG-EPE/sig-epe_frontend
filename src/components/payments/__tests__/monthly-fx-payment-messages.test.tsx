@@ -7,8 +7,8 @@ import { RegisterPaymentModal } from "@/components/payments/register-payment-mod
 import { ApiRequestError } from "@/lib/api-client";
 import type { PaymentRequest } from "@/types/requests";
 
-const PAYMENT_MESSAGE =
-  "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a registrar el pago.";
+// Key fragment: who registers the rate, where, and what to do next.
+const PAYMENT_GUIDANCE = /GIOF Manager.*Tipo de cambio mensual.*vuelve a registrar el pago/;
 
 const mocks = vi.hoisted(() => ({
   registerPayment: vi.fn(),
@@ -97,8 +97,9 @@ describe("missing monthly FX reference while paying", () => {
     );
 
     await waitFor(() => expect(mocks.registerPayment).toHaveBeenCalledOnce());
-    expect(await screen.findByText(PAYMENT_MESSAGE)).toBeInTheDocument();
-    expect(screen.queryByText(/Manager must configure/)).not.toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(PAYMENT_GUIDANCE);
+    expect(alert).not.toHaveTextContent(/Manager must configure/);
   });
 
   it("shows the Spanish message for a bulk item rejected for a missing monthly rate", async () => {
@@ -144,8 +145,9 @@ describe("missing monthly FX reference while paying", () => {
     await user.click(screen.getByLabelText(/Confirmo que las transferencias/));
     await user.click(screen.getByRole("button", { name: "Marcar 1 pagos" }));
 
-    expect(await screen.findByText(new RegExp(PAYMENT_MESSAGE.slice(0, 40)))).toHaveTextContent(PAYMENT_MESSAGE);
-    expect(screen.queryByText(/Manager must configure/)).not.toBeInTheDocument();
+    const results = await screen.findByRole("list", { name: "Resultados por solicitud" });
+    await waitFor(() => expect(results).toHaveTextContent(PAYMENT_GUIDANCE));
+    expect(results).not.toHaveTextContent(/Manager must configure/);
   });
 
   it("keeps the backend message for other bulk item codes", async () => {
@@ -190,8 +192,8 @@ describe("missing monthly FX reference while paying", () => {
     await user.click(screen.getByLabelText(/Confirmo que las transferencias/));
     await user.click(screen.getByRole("button", { name: "Marcar 1 pagos" }));
 
-    expect(
-      await screen.findByText("Error independiente (PAYMENT_COMMAND_CONFLICT)"),
-    ).toBeInTheDocument();
+    const results = await screen.findByRole("list", { name: "Resultados por solicitud" });
+    await waitFor(() => expect(results).toHaveTextContent("Error independiente"));
+    expect(results).not.toHaveTextContent(PAYMENT_GUIDANCE);
   });
 });

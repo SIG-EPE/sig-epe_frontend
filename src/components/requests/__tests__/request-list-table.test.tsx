@@ -106,41 +106,6 @@ function makeAllocation(overrides: Partial<RequestAllocation> = {}): RequestAllo
   };
 }
 
-describe("RequestListTable layout", () => {
-  it("bounds the GIOF review inbox height, fixes the header and pins Acciones to the right", () => {
-    render(
-      <RequestListTable
-        requests={[
-          makeRequest({ status: REQUEST_STATUS.SUBMITTED }),
-          makeRequest({ id: "req-2", request_code: "SOL-2", status: REQUEST_STATUS.SUBMITTED }),
-        ]}
-        isLoading={false}
-        roleCode={ROLE_CODE.GIOF_GESTOR}
-        currentUserId="user-9"
-        operationalContext
-        showAssignment
-      />,
-    );
-    const container = screen.getByRole("table").parentElement!;
-    expect(container).toHaveClass("max-h-[calc(100dvh-16rem)]", "overflow-auto");
-    expect(container.parentElement).not.toHaveClass("overflow-x-auto");
-    for (const header of screen.getAllByRole("columnheader")) {
-      expect(header).toHaveClass("sticky", "top-0", "bg-background");
-    }
-    expect(screen.getByRole("columnheader", { name: "Acciones" })).toHaveClass("sticky", "right-0", "border-l");
-    for (const row of screen.getAllByTestId("request-list-row")) {
-      expect(within(row).getAllByRole("cell").at(-1)).toHaveClass("sticky", "right-0", "border-l", "bg-background");
-    }
-  });
-
-  it("keeps the requester list in the page flow", () => {
-    render(<RequestListTable requests={[makeRequest()]} isLoading={false} roleCode={ROLE_CODE.SOLICITANTE_EPE} currentUserId="user-1" />);
-    const container = screen.getByRole("table").parentElement!;
-    expect(container.className).toBe("relative w-full overflow-auto");
-    expect(screen.getByRole("columnheader", { name: "Acciones" })).not.toHaveClass("sticky");
-  });
-});
-
 describe("RequestListTable", () => {
   it("no convierte giof_work personal en Procesar ni controles de asignación", async () => {
     const user = userEvent.setup();

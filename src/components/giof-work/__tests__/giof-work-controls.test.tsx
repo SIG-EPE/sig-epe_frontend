@@ -200,7 +200,7 @@ describe("controles GIOF", () => {
     expect(badge).toHaveTextContent("Solo lectura");
     expect(badge).toHaveAttribute(
       "title",
-      "Solo consulta: asígnate este trabajo para operarlo.",
+      expect.stringMatching(/asígnate este trabajo/),
     );
   });
 

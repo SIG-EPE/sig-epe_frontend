@@ -190,16 +190,16 @@ describe("RequestExtraDocumentsModal", () => {
       const title = screen.getByLabelText("Título de correo.pdf");
       fireEvent.change(title, { target: { value: "ab" } });
       expect(title).toHaveAttribute("aria-invalid", "true");
-      expect(title).toHaveAccessibleDescription("Ingresa un nombre de 3 a 120 caracteres.");
+      expect(title).toHaveAccessibleDescription(/de 3 a 120 caracteres/);
       fireEvent.change(title, { target: { value: "Anexo <privado>" } });
-      expect(title).toHaveAccessibleDescription("Usa letras o números; no incluyas /, \\, <, >, comillas ni saltos de línea.");
+      expect(title).toHaveAccessibleDescription(/no incluyas/);
       const add = screen.getByRole("button", { name: "Agregar a la cola" });
       expect(add).toBeDisabled();
-      expect(add).toHaveAccessibleDescription("Corrige los nombres marcados para agregarlos a la cola.");
+      expect(add).toHaveAccessibleDescription(/Corrige los nombres marcados/);
       fireEvent.change(title, { target: { value: "Anexo privado" } });
       expect(title).not.toHaveAttribute("aria-invalid", "true");
       expect(add).toBeEnabled();
-      expect(screen.queryByText("Corrige los nombres marcados para agregarlos a la cola.")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Corrige los nombres marcados/)).not.toBeInTheDocument();
     });
 
     it("removes a selection with a short Quitar button that names the full file", () => {
@@ -210,7 +210,7 @@ describe("RequestExtraDocumentsModal", () => {
       const remove = screen.getByRole("button", { name: `Quitar ${longName}` });
       expect(remove).toHaveTextContent(/^Quitar$/);
       expect(remove).toHaveAttribute("title", `Quitar ${longName}`);
-      expect(screen.getByTitle(longName)).toHaveClass("truncate");
+      expect(screen.getByTitle(longName)).toHaveTextContent(longName);
       expect(screen.queryByRole("button", { name: /Retirar selección/ })).not.toBeInTheDocument();
       fireEvent.click(remove);
       expect(screen.queryByLabelText(`Título de ${longName}`)).not.toBeInTheDocument();

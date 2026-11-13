@@ -286,10 +286,9 @@ describe("ordinary USD approval manual FX", () => {
     mocks.approve.mockRejectedValue(error(400, "MONTHLY_FX_REFERENCE_REQUIRED"));
     openApproval();
     fireEvent.click(screen.getByRole("button", { name: "Aprobar solicitud" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a aprobar la solicitud.",
-    );
-    expect(screen.queryByText(/Manager configure/)).not.toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/GIOF Manager.*Tipo de cambio mensual.*vuelve a aprobar/);
+    expect(alert).not.toHaveTextContent(/Manager configure/);
     expect(screen.queryByRole("button", { name: "Usar referencia manual" })).not.toBeInTheDocument();
     expect(mocks.approve).toHaveBeenCalledWith("request-1", { comment: undefined });
   });

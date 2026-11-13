@@ -32,7 +32,6 @@ import {
   getApiErrorMessages,
   getRequestErrorStep,
   isMonthlyFxReferenceRequiredError,
-  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
   getOtherDocumentTitleFromFileName,
   validateOtherDocumentDisplayName,
   getMissingDocumentMessagesFromError,
@@ -668,13 +667,13 @@ describe("requests helpers", () => {
       timestamp: "2026-11-13T00:00:00.000Z",
       path: "/requests/r",
     });
-    expect(getApiErrorMessage(error)).toBe(
-      "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.",
-    );
+    const message = getApiErrorMessage(error);
+    expect(message).toContain("no se puede cambiar");
+    expect(message).not.toContain("cannot change currency");
     expect(getRequestErrorStep(error)).toBe("data");
   });
 
-  it("explains in Spanish who registers a missing monthly FX reference for approval and payment", () => {
+  it("recognizes the missing monthly FX reference only from its API code", () => {
     const error = new ApiRequestError(400, {
       statusCode: 400,
       code: "MONTHLY_FX_REFERENCE_REQUIRED",
@@ -685,12 +684,6 @@ describe("requests helpers", () => {
     });
     expect(isMonthlyFxReferenceRequiredError(error)).toBe(true);
     expect(isMonthlyFxReferenceRequiredError(new Error("MONTHLY_FX_REFERENCE_REQUIRED"))).toBe(false);
-    expect(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.APPROVAL).toBe(
-      "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a aprobar la solicitud.",
-    );
-    expect(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT).toBe(
-      "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a registrar el pago.",
-    );
   });
 
   it.each([

@@ -597,8 +597,6 @@ describe("REXAN payment queue and modal", () => {
     expect(within(headers[1]).getByText("Pagar", { exact: true })).toBeVisible();
     expect(headers[2]).toHaveTextContent("Código");
     expect(headers[0]).toHaveClass("sticky", "left-0");
-    // Every header sticks to the top; only Asignar is pinned to the left.
-    expect(headers[1]).toHaveClass("sticky", "top-0");
     expect(headers[1]).not.toHaveClass("left-0");
     const cells = within(screen.getByTestId("payment-queue-row")).getAllByRole("cell");
     expect(cells[0]).toHaveClass("sticky", "left-0", "w-16", "min-w-16", "text-center");

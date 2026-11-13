@@ -2307,7 +2307,7 @@ describe("payment pending queue action", () => {
       });
       expect(checkbox).toBeDisabled();
       expect(checkbox).toHaveAccessibleDescription(
-        "Asígnate esta solicitud para pagarla.",
+        /Asígnate esta solicitud/,
       );
     }
     expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(51);

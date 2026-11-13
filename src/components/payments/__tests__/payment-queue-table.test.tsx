@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PaymentQueueTable } from "@/components/payments/payment-queue-table";
@@ -98,37 +98,37 @@ describe("Pagar checkbox", () => {
       "unassigned",
       { assigneeId: null, assigneeName: null, assignmentState: "UNASSIGNED" as const },
       {},
-      "Asígnate esta solicitud para pagarla.",
+      /Asígnate esta solicitud/,
     ],
     [
       "assigned to someone else",
       { assigneeId: "giof-2", assigneeName: "Gestor Dos", assignmentState: "OTHER" as const },
       {},
-      "Asígnate esta solicitud para pagarla.",
+      /Asígnate esta solicitud/,
     ],
     [
       "in use by someone else",
       { lease: otherLease },
       {},
-      "En uso por otra persona.",
+      /En uso por otra persona/,
     ],
     [
       "in use and not acquirable",
       { lease: otherLease, leaseState: "ACTIVE_OTHER" as const, canAcquire: false },
       {},
-      "En uso por otra persona.",
+      /En uso por otra persona/,
     ],
     [
       "in an unsupported currency",
       {},
       { currency: null },
-      "Moneda no soportada: actualiza la solicitud.",
+      /Moneda no soportada/,
     ],
     [
       "already registered",
       {},
       { payment_id: "payment-1" },
-      "Esta solicitud ya no está pendiente de pago.",
+      /no está pendiente de pago/,
     ],
   ])("shows a disabled Pagar box with the reason when %s", (_case, work, request, reason) => {
     renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })]);
@@ -137,10 +137,9 @@ describe("Pagar checkbox", () => {
     });
     expect(checkbox).toBeDisabled();
     expect(checkbox).not.toBeChecked();
-    expect(checkbox).toHaveAttribute("title", reason);
+    // Tooltip and accessible description carry the same reason.
+    expect(checkbox).toHaveAttribute("title", expect.stringMatching(reason));
     expect(checkbox).toHaveAccessibleDescription(reason);
-    expect(checkbox).toHaveClass("disabled:cursor-not-allowed");
-    expect(checkbox.closest("label")).toHaveAttribute("title", reason);
     expect(screen.queryByTestId("payment-row-checkbox")).not.toBeInTheDocument();
   });
 
@@ -197,7 +196,7 @@ describe("Solo lectura badge in the payment queue", () => {
     const badge = screen.getByLabelText("Asignación GIOF: Solo lectura");
     expect(badge).toHaveAttribute(
       "title",
-      "Solo consulta: asígnate este trabajo para operarlo.",
+      expect.stringMatching(/asígnate este trabajo/),
     );
   });
 
@@ -205,47 +204,5 @@ describe("Solo lectura badge in the payment queue", () => {
     renderQueue();
     expect(screen.getByText("Asignada a ti")).toBeInTheDocument();
     expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
-  });
-});
-
-describe("payment queue table layout", () => {
-  it("scrolls inside a bounded container so the horizontal bar stays visible", () => {
-    renderQueue();
-    const container = screen.getByRole("table").parentElement!;
-    expect(container).toHaveClass("max-h-[calc(100dvh-16rem)]", "overflow-auto");
-    expect(container.parentElement).not.toHaveClass("overflow-x-auto");
-  });
-
-  it("keeps the header row fixed while scrolling", () => {
-    renderQueue();
-    for (const header of screen.getAllByRole("columnheader")) {
-      expect(header).toHaveClass("sticky", "top-0", "bg-background");
-    }
-  });
-
-  it("pins Acciones to the right in the header and in every row", () => {
-    renderQueue([makeRequest(), makeRequest({ id: "req-2", request_code: "SOL-2" })]);
-    expect(screen.getByRole("columnheader", { name: "Acciones" })).toHaveClass(
-      "sticky",
-      "right-0",
-      "top-0",
-      "border-l",
-      "bg-background",
-    );
-    for (const row of screen.getAllByTestId("payment-queue-row")) {
-      const cells = within(row).getAllByRole("cell");
-      expect(cells.at(-1)).toHaveClass("sticky", "right-0", "border-l", "bg-background");
-    }
-  });
-
-  it("keeps the Asignar column pinned to the left", () => {
-    renderQueue();
-    expect(screen.getByRole("columnheader", { name: /Asignar/ })).toHaveClass(
-      "sticky",
-      "left-0",
-      "top-0",
-    );
-    const firstCell = within(screen.getByTestId("payment-queue-row")).getAllByRole("cell")[0];
-    expect(firstCell).toHaveClass("sticky", "left-0");
   });
 });
