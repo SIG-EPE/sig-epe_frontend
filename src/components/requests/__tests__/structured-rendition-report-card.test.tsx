@@ -65,7 +65,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/api-client", async original => {
   const actual = await original<typeof import("@/lib/api-client")>();
-  return { ...actual, api: { ...actual.api, get: vi.fn(), patch: vi.fn(), post: vi.fn() } };
+  return { ...actual, api: { ...actual.api, get: vi.fn(), patch: vi.fn(), post: vi.fn(), documentBlob: vi.fn() } };
 });
 vi.mock("@/hooks/use-global-refund", () => ({
   useGlobalRefund: () => ({ data: mocks.globalData, error: mocks.globalError, loading: false,
@@ -401,6 +401,54 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Excluir del informe" })).toBeEnabled();
     expect(mocks.updateRow).not.toHaveBeenCalled();
+    expect(mocks.deleteRow).not.toHaveBeenCalled();
+  });
+
+  function coherentSourceReceipt() {
+    return makeReceiptReview({ source_confirmation: { classification: "COHERENT_INCLUDED", request_id: "request-1", document_id: "document-1", receipt_id: "receipt-1", report_id: "report-1", row_id: "row-1", expectation: "a".repeat(64), access: "READ", can_save_confirm: false, guarded_reason: null } });
+  }
+
+  it("smoke step 2A: «Ver sustento» opens the row's exact file read-only", async () => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:sustento") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    vi.mocked(api.documentBlob).mockResolvedValue({ blob: new Blob(["%PDF"], { type: "application/pdf" }), filename: "comprobante-demo.pdf" });
+    mocks.report = makeReport({ status: "DRAFT" });
+    mocks.documents = [makeDocument({ id: "other-document", request_allocation_id: "allocation-1" }), makeDocument()];
+    mocks.receipts = [coherentSourceReceipt()];
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver sustento" }));
+    const viewer = screen.getByRole("dialog", { name: "Ver sustento" });
+    expect(within(viewer).getByText("Documento original, sin edición.")).toBeInTheDocument();
+    expect(await within(viewer).findByTitle("Vista del documento actual")).toHaveAttribute("src", "blob:sustento");
+    expect(api.documentBlob).toHaveBeenCalledExactlyOnceWith("/requests/request-1/documents/document-1/preview", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(within(viewer).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(mocks.updateRow).not.toHaveBeenCalled();
+    expect(mocks.deleteRow).not.toHaveBeenCalled();
+  });
+
+  it("smoke step 7: «Excluir del informe» asks with the same verb and Cancel keeps the row and its file", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
+    mocks.receipts = [coherentSourceReceipt()];
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Excluir del informe" }));
+    const dialog = screen.getByRole("dialog", { name: "Excluir fila del informe" });
+    expect(within(dialog).getByText(/el documento de sustento permanecerá adjunto/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Excluir del informe" })).toBeEnabled();
+    expect(within(dialog).queryByRole("button", { name: /Quitar/ })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.deleteRow).not.toHaveBeenCalled();
+    expect(screen.getByText("Compra de materiales")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ver sustento" })).toBeInTheDocument();
+  });
+
+  it("manual rows keep the «Quitar» wording for their removal dialog", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [];
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Quitar" }));
+    const dialog = screen.getByRole("dialog", { name: "Quitar fila del informe" });
+    expect(within(dialog).getByRole("button", { name: "Quitar fila" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
     expect(mocks.deleteRow).not.toHaveBeenCalled();
   });
 

@@ -559,6 +559,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const [lastCheck, setLastCheck] = useState<{ context: object; frame: string; message: string } | null>(null);
   const validationInFlight = useRef(false);
   const [rowToDelete, setRowToDelete] = useState<RequestRenditionRow | null>(null);
+  // Source rows are "excluded" (their file stays in step 2); repair rows keep the "Quitar" wording.
+  const [excludingSourceRow, setExcludingSourceRow] = useState(false);
   const [isGenerateConfirmOpen, setIsGenerateConfirmOpen] = useState(false);
   const [selectedReceiptIds, setSelectedReceiptIds] = useState<Set<string>>(() => new Set());
   const [bulkReceiptResults, setBulkReceiptResults] = useState<Record<string, BulkReceiptAddResult>>({});
@@ -2062,11 +2064,11 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                               if (source?.document_id) onEditReceiptSource?.({ requestId: request.id, documentId: source.document_id, receiptId: source.receipt_id, intent: "EDIT_FISCAL" });
                             }}>Editar en paso 2</Button>
                             {document && !document.deleted_at && document.payment_request_id === request.id && document.upload_status === "PERMANENT" && /^(application\/pdf|image\/(png|jpeg))$/.test(document.mime_type ?? "") ? <Button type="button" variant="outline" size="sm" onClick={() => setSourcePreview({ documentId: document.id, context: previewContext })}>Ver sustento</Button> : null}
-                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => setRowToDelete(row)}>Excluir del informe</Button>
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(true); setRowToDelete(row); }}>Excluir del informe</Button>
                           </div> : !isSourceManagedRow(row) ? <div className="flex flex-col gap-2">
                             {row.row_type === REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT ? <p className="text-xs text-muted-foreground">Revisión excepcional de esta fila. No confirma ni sincroniza el comprobante del paso 2.</p> : null}
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setEditingRowId(row.id); setEditForm(toRowForm(row)); }}>Editar</Button>
-                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => setRowToDelete(row)}>Quitar</Button>
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(false); setRowToDelete(row); }}>Quitar</Button>
                           </div> : null}
                         </TableCell>
                       ) : null}
@@ -2171,8 +2173,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         </Dialog>
         <Dialog open={Boolean(rowToDelete)} onOpenChange={(open) => { if (!open) setRowToDelete(null); }}>
           <DialogContent>
-            <DialogHeader><DialogTitle>Quitar fila del informe</DialogTitle><DialogDescription>La fila se retirará del informe, pero el documento de sustento permanecerá adjunto.</DialogDescription></DialogHeader>
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setRowToDelete(null)}>Cancelar</Button><Button type="button" variant="destructive" onClick={() => void handleDeleteRow()} disabled={areMutationActionsBlocked || !isReportEditable}>Quitar fila</Button></DialogFooter>
+            <DialogHeader><DialogTitle>{excludingSourceRow ? "Excluir fila del informe" : "Quitar fila del informe"}</DialogTitle><DialogDescription>La fila se retirará del informe, pero el documento de sustento permanecerá adjunto.</DialogDescription></DialogHeader>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setRowToDelete(null)}>Cancelar</Button><Button type="button" variant="destructive" onClick={() => void handleDeleteRow()} disabled={areMutationActionsBlocked || !isReportEditable}>{excludingSourceRow ? "Excluir del informe" : "Quitar fila"}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
         <Dialog open={isGenerateConfirmOpen} onOpenChange={setIsGenerateConfirmOpen}>
