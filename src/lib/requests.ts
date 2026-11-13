@@ -3595,6 +3595,19 @@ export function getApiErrorMessages(error: unknown): string[] {
   if (policy) return [policy.message];
   if (error instanceof ApiRequestError) {
     const code = typeof error.body.code === "string" ? error.body.code : null;
+    if (code === "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED") {
+      const message = error.body.message;
+      // El servidor obtiene el resultado propuesto del plan financiero canónico.
+      // Versiones anteriores sin ese mensaje conservan un fallback sin inferir el resultado.
+      return [
+        typeof message === "string" && [
+          "Quedaría en EXACTO: no requiere devolución. Revisa las constancias existentes antes de guardar.",
+          "Quedaría en EXCESO: no admite constancias de devolución. Revisa las existentes antes de guardar.",
+        ].includes(message)
+          ? message
+          : "Revisa la devolución y sus constancias antes de guardar este cambio.",
+      ];
+    }
     const paymentErrorMessages: Record<string, string> = {
       OTHER_DISPLAY_NAME_REQUIRED:
         "Ingresa un nombre personalizado para el documento Otro documento.",

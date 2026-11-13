@@ -2056,6 +2056,45 @@ describe("requests helpers", () => {
   });
 
   it.each([
+    ["REXAN_REFUND_PROOF_RETIREMENT_REQUIRED", "No puedes guardar este cambio porque dejaría la rendición exacta o con exceso y todavía hay constancias de devolución. Revisa la devolución del paso 3 y sus constancias del paso 2 antes de continuar. El gasto no se ha modificado."],
+    ["REXAN_REFUND_PROOF_RETIREMENT_REQUIRED", "Conflict Exception"],
+    ["UNKNOWN_CONFLICT", "Conflict Exception"],
+  ])("prioriza el código de constancias %s sobre el mensaje %s", (code, message) => {
+    const error = new ApiRequestError(409, {
+      statusCode: 409, code, message, retryable: false, error: "CONFLICT",
+      timestamp: "2026-10-29T00:00:00Z", path: "/requests/req-1/rendition-report/rows/row-1",
+    });
+    expect(getApiErrorMessages(error)).toEqual([
+      code === "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED"
+        ? "Revisa la devolución y sus constancias antes de guardar este cambio."
+        : message,
+    ]);
+    expect(error.status).toBe(409);
+    expect(error.body).toMatchObject({ statusCode: 409, code, message, retryable: false });
+  });
+
+  it.each([
+    "Quedaría en EXACTO: no requiere devolución. Revisa las constancias existentes antes de guardar.",
+    "Quedaría en EXCESO: no admite constancias de devolución. Revisa las existentes antes de guardar.",
+  ])("conserva el mensaje contextual canónico de constancias %s", message => {
+    const error = new ApiRequestError(409, {
+      statusCode: 409, code: "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED", message, retryable: false,
+      error: "CONFLICT", timestamp: "2026-10-29T00:00:00Z", path: "/requests/req-1/rendition-report/rows/row-1",
+    });
+    expect(getApiErrorMessages(error)).toEqual([message]);
+    expect(error.status).toBe(409);
+    expect(error.body.retryable).toBe(false);
+  });
+
+  it.each(["", "Unknown outcome"])("no inventa resultado de constancias sin mensaje contextual %s", message => {
+    const error = new ApiRequestError(409, {
+      statusCode: 409, code: "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED", message, retryable: false,
+      error: "CONFLICT", timestamp: "2026-10-29T00:00:00Z", path: "/requests/req-1/rendition-report/rows/row-1",
+    });
+    expect(getApiErrorMessages(error)).toEqual(["Revisa la devolución y sus constancias antes de guardar este cambio."]);
+  });
+
+  it.each([
     [409, undefined, "payment must be registered before uploading"],
     [409, "UNKNOWN_BUSINESS_CONFLICT", "A registered payment is required."],
     [400, "UNKNOWN_BUSINESS_RULE", "payment must match the approved amount"],

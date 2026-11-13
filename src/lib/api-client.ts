@@ -429,12 +429,13 @@ export const api = {
     });
   },
 
-  patch<T>(path: string, body?: unknown, options?: RequestInit): Promise<T> {
+  patch<T>(path: string, body?: unknown, options?: RequestInit & { retryUnauthorized?: boolean }): Promise<T> {
+    const { retryUnauthorized, ...requestOptions } = options ?? {};
     return apiFetch<T>(path, {
-      ...options,
+      ...requestOptions,
       method: "PATCH",
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    }, undefined, retryUnauthorized);
   },
 
   patchForm<T>(
