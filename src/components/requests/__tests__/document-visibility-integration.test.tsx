@@ -98,10 +98,14 @@ function existingReceipt(): RequestReceiptReview {
     }, latest_extraction: null, duplicate_candidates: [],
   };
 }
-function generalDocuments() {
-  const section = screen.getByRole("heading", { name: "Documentos generales" }).closest("section");
-  if (!section) throw new Error("Lista general requerida");
-  return within(section);
+/** In an advance rendition OTHER files are manual-expense candidates listed with the receipts. */
+function renditionReceipts() {
+  return within(screen.getByTestId("settlement-receipt-groups"));
+}
+/** The card owns a report resource whose mount reconcile issues a second documents GET. */
+async function resolveMountReads(fixture: ReturnType<typeof server>, documents: RequestDocument[] = []) {
+  await waitFor(() => expect(fixture.reads).toHaveLength(2));
+  await act(async () => { fixture.reads[0].resolve(json(documents)); fixture.reads[1].resolve(json(documents)); });
 }
 async function enqueueOther() {
   const user = userEvent.setup();
@@ -151,14 +155,14 @@ describe("phase03 3.2: documentos confirmados y lecturas reales simuladas", () =
     await user.click(screen.getByRole("button", { name: /^Adjuntar$/ }));
     await act(async () => { fixture.upload.resolve(json(saved)); });
     await waitFor(() => expect(fixture.reads).toHaveLength(3));
-    expect(generalDocuments().getByText("Acta Ñ & reunión.png", { selector: "p.font-medium" })).toBeInTheDocument();
+    expect(renditionReceipts().getByText("Acta Ñ & reunión.png", { selector: "p.font-medium" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => { fixture.reads[2].resolve(json([...initial, saved])); });
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Proveedor *")).not.toBeInTheDocument();
     expect(screen.getByText("Aún no hay comprobantes agregados al informe.")).toBeInTheDocument();
-    expect(generalDocuments().getByText(/Archivo original: diagram.png/)).toBeInTheDocument();
+    expect(renditionReceipts().getByText(/Archivo original: diagram.png/)).toBeInTheDocument();
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0].body.get("document_category")).toBe("OTHER");
     expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method && init.method !== "GET")).toHaveLength(1);
@@ -171,7 +175,7 @@ describe("phase03 3.2: documentos confirmados y lecturas reales simuladas", () =
     const dialog = within(screen.getByRole("dialog", { name: "Registrar un gasto manual" }));
     expect(dialog.getByLabelText("Fecha *")).toBeInTheDocument();
     expect(dialog.getByLabelText("Proveedor *")).toHaveValue("");
-    expect(dialog.getByLabelText("Monto *")).toHaveValue(null);
+    expect(dialog.getByLabelText("Monto *")).toHaveValue("");
     await user.click(dialog.getByRole("button", { name: "Guardar comprobante" }));
     expect(toast.error).toHaveBeenCalledWith("Completa documento, línea POA, fecha, proveedor, detalle y monto.");
     await user.click(dialog.getAllByRole("combobox")[1]);
@@ -183,16 +187,15 @@ describe("phase03 3.2: documentos confirmados y lecturas reales simuladas", () =
   it.each([false, true])("publica OTHER desde POST antes del GET de reconciliación; owner provisto=%s", async (provided) => {
     const fixture = server();
     render(provided ? <ProvidedCard /> : <RequestDocumentsCard request={request} />);
-    await act(async () => { fixture.reads[0].resolve(json([])); });
+    await resolveMountReads(fixture);
     await enqueueOther();
-    expect(generalDocuments().queryByText("confirmed.pdf")).not.toBeInTheDocument();
+    expect(renditionReceipts().queryByText("confirmed.pdf", { selector: "p.font-medium" })).not.toBeInTheDocument();
     expect(fixture.writes).toHaveLength(1);
     await act(async () => { fixture.upload.resolve(json(document())); });
-    await waitFor(() => expect(fixture.reads).toHaveLength(2));
-    // La lista general es independiente del monitor de archivos en cola.
-    expect(generalDocuments().getByText("confirmed.pdf", { selector: "p.font-medium" })).toBeInTheDocument();
-    expect(screen.queryByTestId("settlement-unassigned-receipts")).not.toBeInTheDocument();
-    await act(async () => { fixture.reads[1].resolve(json([document()])); });
+    await waitFor(() => expect(fixture.reads).toHaveLength(3));
+    // La lista de comprobantes es independiente del monitor de archivos en cola.
+    expect(within(screen.getByTestId("settlement-unassigned-receipts")).getByText("confirmed.pdf", { selector: "p.font-medium" })).toBeInTheDocument();
+    await act(async () => { fixture.reads[2].resolve(json([document()])); });
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(fixture.writes[0].body.has("document_purpose")).toBe(false);
     expect(fixture.writes).toHaveLength(1);
@@ -202,17 +205,17 @@ describe("phase03 3.2: documentos confirmados y lecturas reales simuladas", () =
   it("conserva el documento confirmado si falla GET y reintenta solo la lectura con aviso veraz", async () => {
     const fixture = server();
     render(<ProvidedCard />);
-    await act(async () => { fixture.reads[0].resolve(json([])); });
+    await resolveMountReads(fixture);
     const user = await enqueueOther();
     await act(async () => { fixture.upload.resolve(json(document())); });
-    await waitFor(() => expect(fixture.reads).toHaveLength(2));
-    await act(async () => { fixture.reads[1].resolve(new Response(JSON.stringify({ message: "Lectura no disponible" }), { status: 503 })); });
+    await waitFor(() => expect(fixture.reads).toHaveLength(3));
+    await act(async () => { fixture.reads[2].resolve(new Response(JSON.stringify({ message: "Lectura no disponible" }), { status: 503 })); });
     expect(await screen.findByText(/archivo guardado; sincronización pendiente/i)).toBeInTheDocument();
-    expect(generalDocuments().getByText("confirmed.pdf", { selector: "p.font-medium" })).toBeInTheDocument();
+    expect(renditionReceipts().getByText("confirmed.pdf", { selector: "p.font-medium" })).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Reintentar" }));
-    await waitFor(() => expect(fixture.reads).toHaveLength(3));
-    await act(async () => { fixture.reads[2].resolve(json([document()])); });
+    await waitFor(() => expect(fixture.reads).toHaveLength(4));
+    await act(async () => { fixture.reads[3].resolve(json([document()])); });
     await waitFor(() => expect(screen.queryByText(/sincronización pendiente/i)).not.toBeInTheDocument());
     expect(fixture.writes).toHaveLength(1);
   });
@@ -281,13 +284,13 @@ describe("phase03 3.2: documentos confirmados y lecturas reales simuladas", () =
   it("una carga fallida no publica metadata ni inventa un documento guardado", async () => {
     const fixture = server();
     render(<ProvidedCard />);
-    await act(async () => { fixture.reads[0].resolve(json([])); });
+    await resolveMountReads(fixture);
     await enqueueOther();
     await act(async () => { fixture.upload.resolve(new Response(JSON.stringify({ message: "Carga rechazada" }), { status: 400 })); });
-    await waitFor(() => expect(fixture.reads).toHaveLength(2));
-    await act(async () => { fixture.reads[1].resolve(json([])); });
-    expect(generalDocuments().queryByText("confirmed.pdf", { selector: "p.font-medium" })).not.toBeInTheDocument();
-    expect(screen.getByText("Sin documentos adjuntos.")).toBeInTheDocument();
+    await waitFor(() => expect(fixture.reads).toHaveLength(3));
+    await act(async () => { fixture.reads[2].resolve(json([])); });
+    expect(screen.queryByText("confirmed.pdf", { selector: "p.font-medium" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Sin documentos adjuntos.").length).toBeGreaterThan(0);
     expect(toast.success).not.toHaveBeenCalled();
     expect(fixture.writes).toHaveLength(1);
   });
