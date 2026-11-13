@@ -852,13 +852,16 @@ describe("requests helpers", () => {
         "reviewer-1",
       ),
     ).toBe(true);
+    // Admin starts a settlement only on an advance it owns; auditor keeps today's rule.
     expect(
       canStartAdvanceSettlement(
         ROLE_CODE.ADMIN_SISTEMA,
         paidAdvance,
         "admin-1",
       ),
-    ).toBe(true);
+    ).toBe(false);
+    expect(canStartAdvanceSettlement(ROLE_CODE.ADMIN_SISTEMA, paidAdvance, "user-1")).toBe(true);
+    expect(canStartAdvanceSettlement(ROLE_CODE.AUDITOR_DIRECCION, paidAdvance, "auditor-1")).toBe(false);
     expect(
       canStartAdvanceSettlement(
         ROLE_CODE.SOLICITANTE_EPE,
@@ -2331,6 +2334,7 @@ describe("requests helpers", () => {
         "other-user",
       ),
     ).toBe(false);
+    // Admin and auditor only read requests they do not own.
     expect(
       canManageRequestDocuments(
         ROLE_CODE.AUDITOR_DIRECCION,
@@ -2338,7 +2342,7 @@ describe("requests helpers", () => {
         draft,
         "auditor-1",
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canManageRequestDocuments(
         ROLE_CODE.GIOF_GESTOR,
@@ -2370,7 +2374,7 @@ describe("requests helpers", () => {
         draft,
         "admin-1",
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       canManageRequestDocuments(
         ROLE_CODE.ADMIN_SISTEMA,
@@ -2378,7 +2382,14 @@ describe("requests helpers", () => {
         submitted,
         "admin-1",
       ),
-    ).toBe(true);
+    ).toBe(false);
+    // Their own requests keep today's rule: any non-terminal status.
+    for (const role of [ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION]) {
+      expect(canManageRequestDocuments(role, REQUEST_STATUS.SUBMITTED, submitted, "user-1")).toBe(true);
+      expect(canManageRequestDocuments(role, REQUEST_STATUS.DRAFT, draft, "user-1")).toBe(true);
+      expect(getRequestDocumentPermissionMessage(role, REQUEST_STATUS.SUBMITTED, submitted, "oversight-1"))
+        .toBe("Tu rol solo permite consultar los documentos de solicitudes de otras personas.");
+    }
     expect(
       canManageRequestDocuments(
         ROLE_CODE.GIOF_MANAGER,

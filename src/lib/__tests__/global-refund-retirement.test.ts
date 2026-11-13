@@ -463,6 +463,17 @@ describe("Step2 retirement client orchestration (no expense writer)", () => {
     h.context({ role: "GIOF_GESTOR" }); await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow();
     h.context({ role: "SOLICITANTE_EPE", actorId: "other" }); await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow();
   });
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s cannot retire proofs on a REXAN it does not own", async role => {
+    const h = harness();
+    h.context({ role, actorId: "oversight-1" });
+    await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow(RetirementContextError);
+    expect(h.io.patch).not.toHaveBeenCalled(); expect(h.io.deleteDocument).not.toHaveBeenCalled();
+  });
+  it("an owner ADMIN keeps retiring proofs on its own REXAN", async () => {
+    const h = harness();
+    h.context({ role: "ADMIN_SISTEMA" });
+    await expect(previewRefundRetirement(h.io, signal())).resolves.toBeTruthy();
+  });
   it("unknown DELETE still active is not marked complete or automatically repeated", async () => {
     const h = harness(false); vi.mocked(h.io.deleteDocument).mockRejectedValue(new Error("network"));
     const session = confirmRefundRetirement(h.io, await previewRefundRetirement(h.io, signal()), h.consent);

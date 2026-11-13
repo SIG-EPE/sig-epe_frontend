@@ -131,6 +131,23 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearQueryCache(); vi.unstubAllGlobals(); });
 
+describe("retirement is not offered to admin or auditor on a REXAN they do not own", () => {
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s non-owner sees the financial rejection without «Retirar constancias»", async role => {
+    useAuthStore.setState({ user: { id: "oversight-1", role: { code: role } } as AuthUser });
+    setup();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Guardar gasto" }));
+    expect(await screen.findByText(/Quedaría en EXACTO/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retirar constancias" })).not.toBeInTheDocument();
+  });
+
+  it("an owner ADMIN keeps «Retirar constancias» on its own REXAN", async () => {
+    useAuthStore.setState({ user: { id: "owner", role: { code: "ADMIN_SISTEMA" } } as AuthUser });
+    setup();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Guardar gasto" }));
+    expect(await screen.findByRole("button", { name: "Retirar constancias" })).toBeInTheDocument();
+  });
+});
+
 describe("Step2 actual mounted retirement UI + production client fetch", () => {
   it("post-DELETE null retains truthful committed progress; Verify only reads and returns to unsaved300", async () => {
     const h = setup(true, undefined, { postDeleteNullOnce: true });

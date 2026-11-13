@@ -373,6 +373,26 @@ function apiError(status: number): ApiRequestError {
   });
 }
 
+describe("RequestDetailPage inicio de rendición por rol", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.query = ""; });
+  afterEach(() => { mocks.role = "SOLICITANTE_EPE"; });
+
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s no inicia la rendición de un anticipo ajeno", role => {
+    mocks.role = role;
+    loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE, status: "PAID", currency: "PEN", requester_id: "another-owner" }));
+    render(<RequestDetailPage />);
+    expect(screen.queryByRole("button", { name: "Iniciar rendición" })).not.toBeInTheDocument();
+    expect(mocks.startAdvanceSettlement).not.toHaveBeenCalled();
+  });
+
+  it.each(["ADMIN_SISTEMA", "SOLICITANTE_EPE"])("%s dueño conserva «Iniciar rendición» en su anticipo", role => {
+    mocks.role = role;
+    loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE, status: "PAID", currency: "PEN", requester_id: "user-1" }));
+    render(<RequestDetailPage />);
+    expect(screen.getByRole("button", { name: "Iniciar rendición" })).toBeEnabled();
+  });
+});
+
 describe("RequestDetailPage error states", () => {
   beforeEach(() => {
     vi.clearAllMocks();

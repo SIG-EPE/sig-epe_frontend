@@ -1509,6 +1509,37 @@ describe("RequestDocumentsCard", () => {
     },
   );
 
+  describe("admin and auditor only read documents of requests they do not own", () => {
+    function actAs(id: string, role: string) {
+      useAuthStore.setState({ user: { id, firstName: "Persona", lastName: "Prueba", email: null, documentNumber: "00000000",
+        onboardingCompleted: true, authSource: "LOCAL", role: { code: role, name: role } }, accessToken: "token", isLoading: false });
+    }
+
+    it.each([ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION])("%s non-owner gets no upload or delete control", async role => {
+      actAs("oversight-1", role);
+      vi.mocked(api.get).mockResolvedValue([]);
+      render(<RequestDocumentsCard request={makeRequest()} documents={[makeDocument()]} />);
+      expect(await screen.findByText("Tu rol solo permite consultar los documentos de solicitudes de otras personas.")).toBeInTheDocument();
+      expect(screen.queryByLabelText(/^archivo$/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Eliminar Sustento.pdf" })).not.toBeInTheDocument();
+    });
+
+    it.each([ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.SOLICITANTE_EPE])("%s owner keeps managing its own documents", async role => {
+      actAs("user-1", role);
+      vi.mocked(api.get).mockResolvedValue([]);
+      render(<RequestDocumentsCard request={makeRequest()} documents={[makeDocument()]} />);
+      expect(await screen.findByRole("button", { name: "Eliminar Sustento.pdf" })).toBeInTheDocument();
+      expect(screen.queryByText("Tu rol solo permite consultar los documentos de solicitudes de otras personas.")).not.toBeInTheDocument();
+    });
+
+    it("an assigned GIOF editor keeps managing documents of a request it does not own", async () => {
+      actAs("giof-1", ROLE_CODE.GIOF_GESTOR);
+      vi.mocked(api.get).mockResolvedValue([]);
+      render(<RequestDocumentsCard request={makeRequest({ status: REQUEST_STATUS.SUBMITTED, giof_work: { pool: "REQUEST", assigneeId: "giof-1", assignmentVersion: "1", canAcquire: false, canEdit: true, readOnly: false, lease: null } })} documents={[makeDocument()]} />);
+      expect(await screen.findByRole("button", { name: "Eliminar Sustento.pdf" })).toBeInTheDocument();
+    });
+  });
+
   it("ejecuta un reintento OCR real una sola vez y muestra el resultado terminal", async () => {
     const failed = makeReceiptReview();
     failed.receipt.ocr_status = REQUEST_RECEIPT_OCR_STATUS.FAILED;
@@ -1525,7 +1556,7 @@ describe("RequestDocumentsCard", () => {
     reviewed.retry_outcome = "REQUIRES_REVIEW";
     useAuthStore.setState({
       user: {
-        id: "admin-1",
+        id: "user-1",
         firstName: "Ada",
         lastName: "Admin",
         email: "admin@example.com",
@@ -1587,7 +1618,7 @@ describe("RequestDocumentsCard", () => {
     timedOut.retry_reason = "OCR_TIMEOUT";
     useAuthStore.setState({
       user: {
-        id: "admin-1",
+        id: "user-1",
         firstName: "Ada",
         lastName: "Admin",
         email: "admin@example.com",

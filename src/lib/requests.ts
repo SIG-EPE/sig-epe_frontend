@@ -2390,10 +2390,10 @@ function canAccessAdvanceSettlementCta(
   request: Pick<PaymentRequest, "requester_id">,
   currentUserId?: string | null,
 ): boolean {
-  if (roleCode === ROLE_CODE.ADMIN_SISTEMA || isGiofOperationalRole(roleCode))
-    return true;
+  if (isGiofOperationalRole(roleCode)) return true;
+  // Admin starts a settlement only on its own advance.
   return (
-    roleCode === ROLE_CODE.SOLICITANTE_EPE &&
+    (roleCode === ROLE_CODE.SOLICITANTE_EPE || roleCode === ROLE_CODE.ADMIN_SISTEMA) &&
     Boolean(currentUserId) &&
     request.requester_id === currentUserId
   );
@@ -3297,6 +3297,9 @@ export function getRequestDocumentPermissionMessage(
   ) {
     return "La solicitud está en un estado final y sus documentos ya no pueden modificarse.";
   }
+  if (isOversightRole(roleCode) && request.requester_id !== currentUserId) {
+    return "Tu rol solo permite consultar los documentos de solicitudes de otras personas.";
+  }
   if (
     roleCode === ROLE_CODE.SOLICITANTE_EPE &&
     request.requester_id !== currentUserId
@@ -3920,6 +3923,11 @@ export function canEditRequest(
   );
 }
 
+/** Admin and auditor oversee every request but only manage the ones they own. */
+function isOversightRole(roleCode: string | null | undefined): boolean {
+  return roleCode === ROLE_CODE.ADMIN_SISTEMA || roleCode === ROLE_CODE.AUDITOR_DIRECCION;
+}
+
 export function canManageRequestDocuments(
   roleCode: string | null | undefined,
   status: RequestStatus,
@@ -3936,11 +3944,9 @@ export function canManageRequestDocuments(
     Boolean(currentUserId) &&
     request.requester_id === currentUserId;
   if (isOwnerEditable) return true;
-  if (
-    roleCode === ROLE_CODE.ADMIN_SISTEMA ||
-    roleCode === ROLE_CODE.AUDITOR_DIRECCION
-  )
-    return true;
+  // Admin and auditor manage documents only on their own requests; others they only read.
+  if (isOversightRole(roleCode))
+    return Boolean(currentUserId) && request.requester_id === currentUserId;
   if (isGiofOperationalRole(roleCode))
     return Boolean(request.giof_work?.canEdit);
   return false;

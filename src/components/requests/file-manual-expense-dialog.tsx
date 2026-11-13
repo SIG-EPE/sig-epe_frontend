@@ -64,7 +64,8 @@ export function FileManualExpenseDialog({ request, document, review, row, locked
   } }).current;
   const authorizedRetirement = retirementAllowed && request.request_type === "ADVANCE_SETTLEMENT"
     && ["DRAFT", "OBSERVED"].includes(request.status)
-    && (actor?.role?.code === "ADMIN_SISTEMA" || actor?.role?.code === "SOLICITANTE_EPE" && actor.id === request.requester_id);
+    // Only the owner retires proofs; an admin on someone else's REXAN only reads.
+    && (actor?.role?.code === "ADMIN_SISTEMA" || actor?.role?.code === "SOLICITANTE_EPE") && actor.id === request.requester_id;
   const serverMessage = lastApiError?.body.message;
   const retirementOutcome = lastApiError?.status === 409 && lastApiError.body.code === "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED"
     && typeof serverMessage === "string" ? (

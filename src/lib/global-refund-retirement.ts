@@ -97,7 +97,7 @@ function assertContext(io: RetirementIO, expected: RetirementContext, signal: Ab
   signal.throwIfAborted();
   const c = io.currentContext();
   if (!c.actorId || !c.requestId || !c.epoch || !c.canWrite || !["DRAFT", "OBSERVED"].includes(c.status)
-    || !(c.role === "ADMIN_SISTEMA" || c.role === "SOLICITANTE_EPE" && c.ownerId === c.actorId)
+    || !((c.role === "ADMIN_SISTEMA" || c.role === "SOLICITANTE_EPE") && c.ownerId === c.actorId)
     || JSON.stringify(c) !== JSON.stringify(expected)) fail("Cambió la autorización o la solicitud; vuelve a confirmar.");
 }
 function eligible(s: RetirementSnapshot, requestId: string): RequestDocument[] {
