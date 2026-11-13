@@ -788,6 +788,42 @@ describe("requests helpers", () => {
     },
   );
 
+  it.each([
+    [
+      "RECEIPT_SOURCE_STALE",
+      "El comprobante cambió desde que lo abriste. Recarga el comprobante para ver los datos vigentes antes de volver a guardar.",
+    ],
+    [
+      "RECEIPT_SOURCE_REPAIR_REQUIRED",
+      "No se pudo verificar la fuente de este comprobante. Recarga y revisa explícitamente la fila del informe antes de corregirla.",
+    ],
+    [
+      "REXAN_REFUND_RECONCILIATION_REQUIRED",
+      "Este cambio no coincide con la devolución registrada. Concilia explícitamente la devolución antes de guardarlo.",
+    ],
+    [
+      "REXAN_REFUND_TRANSITION_STALE",
+      "La rendición o su devolución cambió mientras guardabas. Recarga los datos y revisa el cambio antes de reintentar.",
+    ],
+    [
+      "REXAN_REFUND_SOURCE_UNAVAILABLE",
+      "No se pudo verificar el anticipo pagado ni la devolución vigente, así que no se guardó el cambio. Recarga la rendición e inténtalo de nuevo.",
+    ],
+  ])(
+    "traduce el conflicto de fuente REXAN %s en lugar de mostrar «Conflict Exception»",
+    (code, expected) => {
+      const error = new ApiRequestError(409, {
+        statusCode: 409,
+        code,
+        message: "Conflict Exception",
+        error: "Conflict",
+        timestamp: "2026-11-13T00:00:00.000Z",
+        path: "/requests/request-1/receipts/receipt-1/save-and-confirm",
+      });
+      expect(getApiErrorMessage(error)).toBe(expected);
+    },
+  );
+
   it("habilita inicio de rendición solo para anticipos pagados y usuarios autorizados", () => {
     const paidAdvance = makeRequest({
       status: REQUEST_STATUS.PAID,

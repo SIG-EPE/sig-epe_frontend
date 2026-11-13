@@ -3682,6 +3682,17 @@ export function getApiErrorMessages(error: unknown): string[] {
         "El RUC institucional no puede registrarse como emisor de este comprobante. Corrige el proveedor antes de confirmar.",
       OCR_RETRY_IN_PROGRESS:
         "Ya hay una lectura en curso para este comprobante. Espera su resultado antes de reintentar.",
+      // REXAN source guards reject inside the transaction, so nothing was saved.
+      RECEIPT_SOURCE_STALE:
+        "El comprobante cambió desde que lo abriste. Recarga el comprobante para ver los datos vigentes antes de volver a guardar.",
+      RECEIPT_SOURCE_REPAIR_REQUIRED:
+        "No se pudo verificar la fuente de este comprobante. Recarga y revisa explícitamente la fila del informe antes de corregirla.",
+      REXAN_REFUND_RECONCILIATION_REQUIRED:
+        "Este cambio no coincide con la devolución registrada. Concilia explícitamente la devolución antes de guardarlo.",
+      REXAN_REFUND_TRANSITION_STALE:
+        "La rendición o su devolución cambió mientras guardabas. Recarga los datos y revisa el cambio antes de reintentar.",
+      REXAN_REFUND_SOURCE_UNAVAILABLE:
+        "No se pudo verificar el anticipo pagado ni la devolución vigente, así que no se guardó el cambio. Recarga la rendición e inténtalo de nuevo.",
     };
     if (code && paymentErrorMessages[code]) return [paymentErrorMessages[code]];
     if (error.status === 403)
