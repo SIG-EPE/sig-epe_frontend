@@ -113,12 +113,29 @@ describe("BudgetExecutionDashboard financial completeness", () => {
     expect(card("% ejecución").getByText("0%")).toBeInTheDocument();
   });
 
-  it("does not plot unknown monthly zero or infer completeness from the total", () => {
+  it("does not plot an unknown monthly zero when the totals are incomplete", () => {
     const data = response();
+    data.totals = { ...data.totals, totals_complete: false, unresolved_count: 1 };
     data.series[0] = { month: 1, planned: 1000, executed: 0, rendered: null };
     show(data);
     expect(screen.getByTestId("line-data")).toHaveTextContent('"Pagado":null,"Gasto conocido (parcial)":null');
     expect(screen.getByRole("status")).toBeInTheDocument();
+  });
+
+  it("treats series without provenance as covered by complete totals and keeps the empty state", () => {
+    // Series omit execution_provenance when canonical reporting is off; the totals still certify them.
+    show({
+      fiscal_year_id: "fy-test", generated_at: "2026-01-01T00:00:00Z",
+      totals: { allocated: 0, committed: 0, executed: 0, available: 0, rendered: null, execution_rate: null, totals_complete: true, unresolved_count: 0 },
+      series: [{ month: 1, planned: 0, executed: 0, rendered: null }, { month: 2, planned: 0, executed: 0, rendered: null }],
+      breakdowns: { by_category: [], by_program: [], by_territory: [] },
+      alerts: [],
+    });
+    // The dashboard-level empty state (a direct child of the root), not only the empty breakdown cards.
+    expect(screen.getAllByText("Sin datos para los filtros seleccionados").some(element => element.parentElement?.classList.contains("space-y-6"))).toBe(true);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByTestId("line-data")).toHaveTextContent('"Pagado":0,"Gasto conocido (parcial)":null');
+    expect(screen.getByTestId("line-data")).not.toHaveTextContent('"Pagado":null');
   });
 
   it("propagates false or missing completeness and sums disjoint unresolved counts into Otros without ranking", () => {

@@ -116,14 +116,22 @@ function BudgetKpis({ data }: { data: BudgetDashboardExecution }) {
   );
 }
 
+/** Series omit provenance when canonical reporting is off; then the explicit totals flag certifies the month. */
+function isMonthComplete(item: BudgetDashboardExecution["series"][number], data: BudgetDashboardExecution): boolean {
+  return item.execution_provenance ? item.execution_provenance.totals_complete === true : data.totals.totals_complete === true;
+}
+
 function MonthlyChart({ data }: { data: BudgetDashboardExecution }) {
-  const chartData = data.series.map((item) => ({
-    month: formatMonthLabel(item.month),
-    "Programado mensual": Number(item.monthly_programmed_decimal ?? item.planned),
-    Pagado: item.execution_provenance?.totals_complete === true ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
-    "Gasto conocido (parcial)": item.execution_provenance?.totals_complete !== true && moneyDecimalToNumber(item.executed_decimal, item.executed) !== 0 ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
-    Rendido: chartNumberOrNull(item.rendered),
-  }));
+  const chartData = data.series.map((item) => {
+    const monthComplete = isMonthComplete(item, data);
+    return {
+      month: formatMonthLabel(item.month),
+      "Programado mensual": Number(item.monthly_programmed_decimal ?? item.planned),
+      Pagado: monthComplete ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
+      "Gasto conocido (parcial)": !monthComplete && moneyDecimalToNumber(item.executed_decimal, item.executed) !== 0 ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
+      Rendido: chartNumberOrNull(item.rendered),
+    };
+  });
 
   return (
     <Card>
@@ -353,7 +361,7 @@ export function BudgetExecutionDashboard() {
   const incomplete = data.totals.totals_complete !== true ||
     [data.breakdowns.by_category, data.breakdowns.by_program, data.breakdowns.by_territory]
       .some((rows) => rows.some((row) => row.totals_complete !== true)) ||
-    data.series.some((item) => item.execution_provenance?.totals_complete !== true);
+    data.series.some((item) => item.execution_provenance !== undefined && item.execution_provenance.totals_complete !== true);
   const displayAlerts = data.alerts
     .filter((alert) => !incomplete || (alert.code !== "UNDER_EXECUTION" && alert.code !== "OVER_EXECUTION"))
     .filter((alert) => alert.severity !== "info")
