@@ -545,7 +545,8 @@ export function useGiofWorkLeaseSet(
     return { ...current };
   }
 
-  function captureCommittedActionCompletion(requestId: string): (receipt: ReviewActionReceipt) => void {
+  /** The returned callback reports whether it consumed the captured lease; false means the caller must release it. */
+  function captureCommittedActionCompletion(requestId: string): (receipt: ReviewActionReceipt) => boolean {
     const captured = leasesRef.current.find((candidate) => candidate.requestId === requestId);
     const acquisitionGeneration = acquisitionGenerationsRef.current.get(requestId);
     const credentialGeneration = getGiofLeaseCredentialGeneration();
@@ -557,9 +558,10 @@ export function useGiofWorkLeaseSet(
         acquisitionGeneration !== acquisitionGenerationsRef.current.get(requestId) ||
         credentialGeneration !== getGiofLeaseCredentialGeneration() ||
         current.token !== captured.token || current.ownerId !== captured.ownerId ||
-        current.assignmentVersion !== captured.assignmentVersion) return;
+        current.assignmentVersion !== captured.assignmentVersion) return false;
       captureAndFence(requestId);
       invalidateRequestDomain(requestId);
+      return true;
     };
   }
 

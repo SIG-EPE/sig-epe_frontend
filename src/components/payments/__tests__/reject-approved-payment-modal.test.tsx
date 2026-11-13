@@ -238,6 +238,18 @@ describe("RejectApprovedPaymentModal", () => {
     trigger.remove();
   });
 
+  it.each([[true, true], [false, false]] as const)("cierra informando si consumió el lease capturado (consumido=%s)", async (consumed, committed) => {
+    const user = userEvent.setup();
+    mocks.rejectApprovedPayment.mockResolvedValue({ id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" });
+    const complete = vi.fn(() => consumed);
+    const props = renderModal({ captureCommittedCompletion: () => complete });
+    await user.type(await screen.findByRole("textbox", { name: /motivo/i }), "Cuenta cerrada");
+    await user.type(screen.getByRole("textbox", { name: /escribe rechazar/i }), "RECHAZAR");
+    await user.click(screen.getByRole("button", { name: "Rechazar pago" }));
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false, committed));
+    expect(complete).toHaveBeenCalledExactlyOnceWith({ id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" });
+  });
+
   it.each(["post", "refresh"] as const)("suprime avisos y callbacks antiguos si cambia la sesión durante %s", async (stage) => {
     const user = userEvent.setup();
     let resolve!: () => void;

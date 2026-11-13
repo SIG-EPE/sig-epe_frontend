@@ -74,7 +74,7 @@ interface BankRejectionSession {
 }
 
 interface RejectApprovedPaymentModalProps {
-  captureCommittedCompletion?: (requestId: string) => (result: ReviewActionReceipt) => void;
+  captureCommittedCompletion?: (requestId: string) => (result: ReviewActionReceipt) => boolean;
   bankIntent?: boolean;
   onBankSuccess?: (result: RejectBankPaymentResponse) => Promise<void> | void;
   request: PaymentRequest | null;
@@ -205,6 +205,7 @@ export function RejectApprovedPaymentModal({
     }
     submittingRef.current = true;
     setSubmitError(null);
+    let leaseConsumed = true;
     try {
       if (bankIntent) {
         setBankLoading(true);
@@ -234,7 +235,8 @@ export function RejectApprovedPaymentModal({
           lease!,
         );
         if (!isPrepaymentCurrent()) return;
-        complete?.(result);
+        // A guard mismatch leaves the lease uncaptured: report it so the caller releases it on close.
+        leaseConsumed = complete ? complete(result) === true : true;
         try {
           await onSuccess(result);
           if (!isPrepaymentCurrent()) return;
@@ -247,7 +249,7 @@ export function RejectApprovedPaymentModal({
       if (bankIntent && !bankSession!.isCurrent()) return;
       form.reset({ reason: "", confirmation: "" });
       if (bankIntent) onOpenChange(false);
-      else onOpenChange(false, true);
+      else onOpenChange(false, leaseConsumed);
     } catch (error) {
       if (bankIntent && !bankSession!.isCurrent()) return;
       if (!bankIntent && !isPrepaymentCurrent()) return;

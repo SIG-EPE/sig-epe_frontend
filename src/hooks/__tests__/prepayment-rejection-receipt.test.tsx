@@ -60,7 +60,9 @@ describe("prepayment rejection receipt transport and committed lease", () => {
     await act(async () => { await result.current.acquire("request-1", work, ["payment-1"]); });
     const complete = result.current.captureCommittedActionCompletion("request-1");
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    act(() => { complete(receipt); complete(receipt); });
+    let consumed: boolean[] = [];
+    act(() => { consumed = [complete(receipt), complete(receipt)]; });
+    expect(consumed).toEqual([true, false]);
     heartbeat.resolve({ ...lease, token: "late" });
     await act(async () => { await heartbeat.promise; await result.current.release("request-1"); });
     expect(result.current.leases).toEqual([]);
@@ -90,7 +92,9 @@ describe("prepayment rejection receipt transport and committed lease", () => {
       vi.mocked(api.post).mockResolvedValue({ ...lease, pool: "REQUEST" });
       await act(async () => { await result.current.acquire("request-1", { ...work, pool: "REQUEST" }); });
     }
-    act(() => complete({ ...receipt, ...(change === "id" ? { id: "other" } : {}), ...(change === "status" ? { status: "APPROVED" as const } : {}) }));
+    let consumed: boolean | undefined;
+    act(() => { consumed = complete({ ...receipt, ...(change === "id" ? { id: "other" } : {}), ...(change === "status" ? { status: "APPROVED" as const } : {}) }); });
+    expect(consumed).toBe(false);
     expect(result.current.leases).toHaveLength(1);
   });
 

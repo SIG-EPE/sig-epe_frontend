@@ -1350,7 +1350,7 @@ describe("payment pending queue action", () => {
 
   it.each([false, true])("adquiere lease al abrir rechazo, consume confirmado y limpia marcado masivo (refresh falla=%s)", async (refreshFails) => {
     const user = userEvent.setup();
-    const consume = vi.fn();
+    const consume = vi.fn(() => true);
     mocks.captureCommittedCompletion.mockReturnValue(consume);
     const request = {
       ...pendingSourceRequest(),
@@ -1471,6 +1471,31 @@ describe("payment pending queue action", () => {
       expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Pago rechazado.");
       expect(mocks.toastWarning).not.toHaveBeenCalled();
     }
+  });
+
+  it("libera el lease al cerrar si el rechazo confirmado no coincide con el lease capturado", async () => {
+    const user = userEvent.setup();
+    const consume = vi.fn(() => false);
+    mocks.captureCommittedCompletion.mockReturnValue(consume);
+    const request = { ...pendingSourceRequest(), status: REQUEST_STATUS.APPROVED, payment: undefined, payment_id: undefined };
+    mocks.usePaymentQueue.mockReturnValue({
+      requests: [request], total: 1, page: 1, limit: 20, isLoading: false, isRefreshing: false, error: null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      summary: { count: 1, payable_amount_by_currency: { PEN: "100.00" }, status_counts: { APPROVED: 1 } },
+    });
+    mocks.acquireLease.mockResolvedValue({
+      pool: "PAYMENT", requestId: request.id, ownerId: "user-1", token: "reject-token", assignmentVersion: "1",
+      heartbeatAt: "2026-09-15T10:00:00.000Z", expiresAt: "2099-09-15T10:05:00.000Z", ttlSeconds: 300, heartbeatIntervalSeconds: 60,
+    });
+    mocks.rejectApprovedPayment.mockResolvedValue({ id: request.id, status: REQUEST_STATUS.REJECTED, response: "receipt" });
+    render(<PaymentQueuePage />);
+    await user.click(screen.getByTestId("reject-payment-button"));
+    await user.type(await screen.findByRole("textbox", { name: /motivo/i }), "Cuenta cerrada");
+    await user.type(screen.getByRole("textbox", { name: /escribe rechazar/i }), "RECHAZAR");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Rechazar pago" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(consume).toHaveBeenCalledTimes(1);
+    expect(mocks.releaseLease).toHaveBeenCalledWith(request.id);
   });
 
   it("muestra la completitud de pago cuando no hay datos pendientes", () => {
