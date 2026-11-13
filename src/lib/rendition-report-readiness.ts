@@ -50,6 +50,7 @@ export function getRenditionReportReadiness(request: Pick<import("@/types/reques
     || item.return_validation_status === LINE_RETURN_VALIDATION_STATUS.VALID
     || (item.return_validation_status === LINE_RETURN_VALIDATION_STATUS.NOT_REQUIRED && preview?.outcome !== REXAN_OUTCOME.DEVOLUCION)));
   return {
+    covered,
     preview,
     returnRegistered,
     eligible: covered && lineReturnsSafe && (request.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT

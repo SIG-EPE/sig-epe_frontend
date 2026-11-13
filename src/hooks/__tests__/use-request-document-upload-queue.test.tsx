@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useRequestDocumentUploadQueue } from "@/hooks/use-request-document-upload-queue";
@@ -14,7 +15,9 @@ import {
   SUPPLIER_DOCUMENT_PROJECTION_REASON,
   SUPPLIER_DOCUMENT_PROJECTION_STATE,
   type RequestDocument,
+  type RequestDocumentCategory,
   type RequestDocumentUploadResponse,
+  type UploadRequestDocumentInput,
 } from "@/types/requests";
 
 const { toastSuccess, toastError } = vi.hoisted(() => ({
@@ -94,6 +97,57 @@ describe("useRequestDocumentUploadQueue", () => {
     act(() => { result.current.retryFailed(); result.current.retry(result.current.items[0].id); result.current.start(); });
     expect(uploadDocument).toHaveBeenCalledTimes(1);
   });
+  it("preserves queued Factura snapshots after selecting Boleta and transports each original file with its own category", async () => {
+    const uploadDocument = vi.fn(async (_id: string, input: UploadRequestDocumentInput) =>
+      makeDocument(input.file.name, {
+        document_category: input.document_category,
+        original_filename: input.file.name,
+      }),
+    );
+    const invoices = [makeFile("factura-uno.pdf"), makeFile("factura-dos.pdf")];
+    const salesReceipts = [makeFile("boleta-uno.pdf"), makeFile("boleta-dos.pdf")];
+    const { result } = renderHook(() => {
+      const [category, selectCategory] = useState<RequestDocumentCategory>(REQUEST_DOCUMENT_CATEGORY.INVOICE);
+      const queue = useRequestDocumentUploadQueue({
+        requestId: "request-1", uploadDocument, interFileDelayMs: 0,
+      });
+      return {
+        category, selectCategory, queue,
+        enqueueSelected: (files: File[]) => queue.enqueue(files, { category }),
+      };
+    });
+
+    act(() => result.current.enqueueSelected(invoices));
+    const invoiceIds = result.current.queue.items.map((item) => item.id);
+    act(() => result.current.selectCategory(REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT));
+    expect(result.current.category).toBe(REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT);
+    act(() => result.current.enqueueSelected(salesReceipts));
+
+    expect(result.current.queue.items.map((item) => item.documentCategory)).toEqual([
+      REQUEST_DOCUMENT_CATEGORY.INVOICE, REQUEST_DOCUMENT_CATEGORY.INVOICE,
+      REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT, REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
+    ]);
+    expect(result.current.queue.items.slice(0, 2).map((item) => item.id)).toEqual(invoiceIds);
+    expect(result.current.queue.items.map((item) => item.file.name)).toEqual([
+      "factura-uno.pdf", "factura-dos.pdf", "boleta-uno.pdf", "boleta-dos.pdf",
+    ]);
+    expect(uploadDocument).not.toHaveBeenCalled();
+
+    act(() => result.current.queue.start());
+    await waitFor(() => expect(result.current.queue.state.batchState).toBe(REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.SETTLED));
+    expect(uploadDocument).toHaveBeenCalledTimes(4);
+    expect(uploadDocument.mock.calls.map(([id, input]) => [id, input.document_category, input.file.name])).toEqual([
+      ["request-1", REQUEST_DOCUMENT_CATEGORY.INVOICE, "factura-uno.pdf"],
+      ["request-1", REQUEST_DOCUMENT_CATEGORY.INVOICE, "factura-dos.pdf"],
+      ["request-1", REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT, "boleta-uno.pdf"],
+      ["request-1", REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT, "boleta-dos.pdf"],
+    ]);
+    for (const [index, file] of [...invoices, ...salesReceipts].entries()) {
+      expect(uploadDocument.mock.calls[index][1].file).toBe(file);
+    }
+    expect(result.current.queue.summary.saved).toBe(4);
+  });
+
   it("never sends display_name for a non-OTHER file even when given a title", async () => {
     const uploadDocument = vi.fn().mockResolvedValue(makeDocument("ordinary"));
     const { result } = renderHook(() => useRequestDocumentUploadQueue({ requestId: "request-1", uploadDocument, interFileDelayMs: 0 }));

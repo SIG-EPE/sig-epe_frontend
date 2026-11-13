@@ -1,10 +1,15 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StructuredRenditionReportCard } from "@/components/requests/structured-rendition-report-card";
-import { ApiRequestError } from "@/lib/api-client";
+import { api, ApiRequestError } from "@/lib/api-client";
+import { useAuthStore } from "@/stores/auth-store";
+import { emptyRefund, refundProof as baseRefundProof } from "@/test-utils/global-refund";
+import { projectRenditionGuidance, type RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
+import type { GlobalRefundCurrentRead, GlobalRefundRead, PatchGlobalRefundInput } from "@/types/global-refund";
+import { bumpQueryCacheSessionGeneration } from "@/lib/query-cache";
 import {
   REQUEST_CURRENCY,
   REQUEST_DOCUMENT_CATEGORY,
@@ -37,16 +42,35 @@ const mocks = vi.hoisted(() => ({
   refetchReceipts: vi.fn(),
   refetchReport: vi.fn(),
   refetchReportOrThrow: vi.fn(),
+  replaceReport: vi.fn(),
   report: null as RequestRenditionReport | null,
   reportError: null as Error | null,
   reportLoading: false,
+  documentsLoading: false,
+  documentsFetched: true,
+  documentsError: null as Error | null,
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   updateRow: vi.fn(),
   uploadDocument: vi.fn(),
   upsertLineReturn: vi.fn(),
+  upsertDocument: vi.fn(),
   validateReport: vi.fn(),
+  globalData: null as GlobalRefundRead | null,
+  globalError: null as string | null,
+  globalRefetch: vi.fn<() => Promise<GlobalRefundRead | null>>(),
+  globalReadAfterWrite: vi.fn<() => Promise<GlobalRefundRead | null>>(),
+}));
+
+vi.mock("@/lib/api-client", async original => {
+  const actual = await original<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, get: vi.fn(), patch: vi.fn(), post: vi.fn() } };
+});
+vi.mock("@/hooks/use-global-refund", () => ({
+  useGlobalRefund: () => ({ data: mocks.globalData, error: mocks.globalError, loading: false,
+    hasGlobalHistory: Boolean(mocks.globalData?.refund_id), context: "report-card-offline",
+    refetch: mocks.globalRefetch, refetchAfterWrite: mocks.globalReadAfterWrite }),
 }));
 
 vi.mock("sonner", () => ({
@@ -58,9 +82,9 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/hooks/use-requests", () => ({
-  useRequestDocuments: () => ({ documents: mocks.documents, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchDocuments }),
-  useRequestReceiptReviews: () => ({ receipts: mocks.receipts, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchReceipts }),
-  useRequestRenditionReport: () => ({ report: mocks.report, error: mocks.reportError, isLoading: mocks.reportLoading, isRefreshing: false, refetch: mocks.refetchReport, refetchOrThrow: mocks.refetchReportOrThrow, upsertReportRow: vi.fn() }),
+  useRequestDocuments: () => ({ documents: mocks.documents, hasFetched: mocks.documentsFetched, error: mocks.documentsError, isLoading: mocks.documentsLoading, isRefreshing: false, refetch: mocks.refetchDocuments, upsertDocument: mocks.upsertDocument }),
+  useRequestReceiptReviews: () => ({ receipts: mocks.receipts, hasFetched: true, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchReceipts }),
+  useRequestRenditionReport: () => ({ report: mocks.report, error: mocks.reportError, isLoading: mocks.reportLoading, isRefreshing: false, refetch: mocks.refetchReport, refetchOrThrow: mocks.refetchReportOrThrow, replaceReport: mocks.replaceReport, upsertReportRow: vi.fn() }),
   useRequestRenditionReportActions: () => ({
     addReceiptRow: mocks.addReceiptRow,
     createManualRow: mocks.createManualRow,
@@ -185,6 +209,7 @@ function makeDocument(overrides: Partial<RequestDocument> = {}): RequestDocument
     request_allocation_id: "allocation-1",
     document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT,
     safe_filename: "comprobante.pdf",
+    scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION,
     original_filename: "Comprobante.pdf",
     mime_type: "application/pdf",
     size_bytes: 1024,
@@ -290,9 +315,108 @@ function createDeferred<T>() {
   return { promise, reject, resolve };
 }
 
+function makeReturnDraftReport(overrides: Partial<RequestRenditionReport> = {}): RequestRenditionReport {
+  return makeReport({
+    status: REQUEST_RENDITION_REPORT_STATUS.OBSERVED,
+    allocation_coverage: [{
+      request_allocation_id: "allocation-1", planned_amount: 300,
+      row_total_amount: 290, paid_base_amount: 300, rendered_amount: 290,
+      expected_return_amount: 10, returned_amount: 0, excess_amount: 0,
+      row_count: 1, has_rows: true, line_return: null,
+      return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISSING_PROOF,
+    }],
+    ...overrides,
+  });
+}
+
+// Fuentes originales del anticipo, distintas de la asignación destino del informe.
+function refundProof(id: string, overrides: Partial<RequestDocument> = {}) {
+  return baseRefundProof(id, { upload_status: "PERMANENT", ...overrides });
+}
+
+function bankRead(required = "175.00"): GlobalRefundCurrentRead {
+  return { ...emptyRefund(), current_outcome: "RETURN", evidence_contract_version: 2,
+    evidence_capability: { supported_versions: [1, 2], readable_versions: [1, 2], writable_versions: [2], storage_state: "READY", rollout_ready: true }, required, pending: required, sources: [{
+    source_allocation_id: "advance-source-1", origin_execution_id: "advance-execution-1",
+    budget_planning_line_id: "line-1", line_code: "POA-001", resource_description: "Materiales de campo",
+    org_unit_id: "org-1", fiscal_year: 2026, currency: "PEN", original_amount: "300.00",
+    original_amount_pen: "300.00", required_return_amount: required, required_return_amount_pen: required,
+    registered_return_amount: "0.00", remaining_return_amount: required,
+  }] };
+}
+
+function prepareBankEditor(required = "175.00") {
+  mocks.globalData = bankRead(required);
+  mocks.report = makeReport({ status: "OBSERVED", rows: [makeRow({ amount: 125 })],
+    total_amount: 125, totals: { total_amount: 125, by_allocation: [], missing_allocations: [] } });
+  mocks.documents = [makeDocument(), refundProof("proof-1", { payment_request_id: "request-1" })];
+  useAuthStore.setState({ user: { id: "user-1", firstName: "Actor", lastName: "Prueba", email: null,
+    documentNumber: "synthetic", role: { code: "SOLICITANTE_EPE", name: "Solicitante" },
+    onboardingCompleted: true, authSource: "LOCAL" }, accessToken: "synthetic-offline", isLoading: false });
+}
+
+function bankRequest(overrides: Partial<PaymentRequest> = {}) {
+  return makeRequest({ ...overrides, relatedRequest: { ...makeRequest().relatedRequest!, requested_amount: 300 } });
+}
+
+function addBankDraft(amount = "175", justification = "Saldo no utilizado") {
+  fireEvent.change(screen.getByLabelText("Importe asignado POA-001"), { target: { value: amount } });
+  setBankNote(justification);
+  openBankProofs();
+  fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("checkbox")[0]);
+  closeBankProofs();
+  expect(screen.queryByRole("button", { name: "Completar distribución operación 1" })).not.toBeInTheDocument();
+}
+
+function setBankNote(text: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Justificación línea POA-001" }));
+  fireEvent.change(screen.getByLabelText("Justificación por fuente"), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: text.trim() ? "Aplicar al borrador" : "Cancelar" }));
+}
+
+function openBankProofs() { fireEvent.click(screen.getByRole("button", { name: "Seleccionar constancias generales" })); }
+function closeBankProofs() { fireEvent.click(screen.getByRole("button", { name: "Cerrar selector" })); }
+
+function bankCommand(index = 0): PatchGlobalRefundInput {
+  return vi.mocked(api.patch).mock.calls[index][1] as PatchGlobalRefundInput;
+}
+
+function savedBankRead(): GlobalRefundCurrentRead {
+  const body = bankCommand(vi.mocked(api.patch).mock.calls.length - 1);
+  const removed = body.movements.length === 0;
+  return { ...bankRead(), refund_id: "global-refund-1", revision: String(vi.mocked(api.patch).mock.calls.length),
+    registered: removed ? "0.00" : "175.00", pending: removed ? "175.00" : "0.00",
+    movements: body.movements.map(row => ({ ...row, operation_reference: row.operation_reference ?? null,
+      splits: row.splits.map(split => ({ ...split, amount_pen: split.amount })) })) };
+}
+
 describe("StructuredRenditionReportCard", () => {
+  it("source actions use exact server provenance and preserve exclusion without deleting files", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
+    mocks.receipts = [makeReceiptReview({ source_confirmation: { classification: "COHERENT_INCLUDED", request_id: "request-1", document_id: "document-1", receipt_id: "receipt-1", report_id: "report-1", row_id: "row-1", expectation: "a".repeat(64), access: "READ", can_save_confirm: false, guarded_reason: null } })];
+    const edit = vi.fn();
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={edit} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar en paso 2" }));
+    expect(edit).toHaveBeenCalledWith({ requestId: "request-1", documentId: "document-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" });
+    expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Excluir del informe" })).toBeEnabled();
+    expect(mocks.updateRow).not.toHaveBeenCalled();
+    expect(mocks.deleteRow).not.toHaveBeenCalled();
+  });
+
+  it.each(["REPAIR_REQUIRED", "UNAVAILABLE"] as const)("source %s keeps exceptional editor and no invented step2 authority", async classification => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
+    mocks.receipts = [makeReceiptReview({ source_confirmation: { classification, request_id: "request-1", document_id: "document-1", receipt_id: "receipt-1", report_id: "report-1", row_id: "row-1", expectation: null, access: "READ", can_save_confirm: false, guarded_reason: "Revisa la fuente histórica" } })];
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Editar en paso 2" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    expect(screen.getByRole("dialog", { name: "Editar fila del informe" })).toBeInTheDocument();
+  });
   beforeEach(() => {
     mocks.reportLoading = false;
+    mocks.documentsLoading = false;
+    mocks.documentsFetched = true;
+    mocks.documentsError = null;
     vi.clearAllMocks();
     Object.defineProperty(HTMLElement.prototype, "hasPointerCapture", { value: vi.fn(), configurable: true });
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
@@ -300,6 +424,328 @@ describe("StructuredRenditionReportCard", () => {
     mocks.receipts = [];
     mocks.report = makeReport();
     mocks.reportError = null;
+    mocks.globalData = { ...bankRead("0.00"), current_outcome: "EXACT", can_finalize: true, can_generate_report: true, can_send: true,
+      sources: bankRead("0.00").sources.map(source => ({ ...source, original_amount: "125.50", original_amount_pen: "125.50" })) };
+    mocks.globalError = null;
+    mocks.globalRefetch.mockReset().mockImplementation(async () => mocks.globalData);
+    mocks.globalReadAfterWrite.mockReset().mockImplementation(async () => mocks.globalData);
+    vi.mocked(api.patch).mockReset().mockResolvedValue({ revision: "receipt-only" });
+    useAuthStore.setState({ user: { id: "user-1", firstName: "Actor", lastName: "Prueba", email: null,
+      documentNumber: "synthetic", role: { code: "SOLICITANTE_EPE", name: "Solicitante" },
+      onboardingCompleted: true, authSource: "LOCAL" }, accessToken: "synthetic-offline", isLoading: false });
+  });
+
+  it("Ver informe reads only canonical current ID even readonly EXPORTED and financial readiness unknown", async () => {
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.globalData = null;
+    mocks.documents = ["historical-same-name", "generated-current"].map(id => makeDocument({ id,
+      document_category: REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT, scope_type: "REQUEST", request_allocation_id: null,
+      safe_filename: "informe.xlsx", original_filename: "informe.xlsx" }));
+    vi.mocked(api.get).mockResolvedValue({ kind: "business-workbook", version: 1, projectionVersion: 1, sourceRevision: "a".repeat(64), warnings: [], documentId: "generated-current", filename: "informe.xlsx",
+      sheets: ["Resumen", "Filas", "Totales POA", "Devoluciones"].map((name, i) => ({ id: String(i), name, rowCount: 0, columns: [], rows: [], merges: [] })) });
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="requester" readOnly />);
+    expect(api.get).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+    expect(await screen.findByRole("tab", { name: "Resumen" })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith("/requests/request-1/documents/generated-current/preview?format=business-workbook", { signal: expect.any(AbortSignal), cache: "no-store" });
+    expect(mocks.generateReport).not.toHaveBeenCalled(); expect(mocks.validateReport).not.toHaveBeenCalled();
+    expect(mocks.refetchDocuments).not.toHaveBeenCalled(); expect(mocks.refetchReport).not.toHaveBeenCalled();
+    expect(mocks.globalRefetch).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled(); expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("operational GIOF preserves safe external original even same owner and readonly=%s", readOnly => {
+    const actor = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...actor, role: { code: "GIOF_GESTOR", name: "GIOF" } } });
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })];
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="giof" readOnly={readOnly} />);
+    expect(screen.getByRole("link", { name: "Ver informe" })).toHaveAttribute("href", "https://drive.google.com/file/d/synthetic/view");
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("personal GIOF owner uses business view, not role-only external navigation", async () => {
+    const actor = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...actor, role: { code: "GIOF_GESTOR", name: "GIOF" } } });
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT" })];
+    vi.mocked(api.get).mockResolvedValue({ kind: "business-workbook", version: 1, projectionVersion: 1, sourceRevision: "a".repeat(64), warnings: [], documentId: "generated-current", filename: "informe.xlsx",
+      sheets: ["Resumen", "Filas", "Totales POA", "Devoluciones"].map((name, i) => ({ id: String(i), name, rowCount: 0, columns: [], rows: [], merges: [] })) });
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="requester" />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+    expect(await screen.findByRole("tab", { name: "Resumen" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+  });
+
+  it("explicit audience hides actions for unknown actor, missing context and loading auth without fetching", () => {
+    const actor = useAuthStore.getState().user!;
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })];
+    useAuthStore.setState({ user: null });
+    const view = render(<StructuredRenditionReportCard request={bankRequest()} presentationContext="requester" />);
+    const expectNoAction = () => {
+      expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+      expect(api.get).not.toHaveBeenCalled();
+    };
+    expectNoAction();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} presentationContext="giof" />);
+    expectNoAction();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} />);
+    expectNoAction();
+    act(() => useAuthStore.setState({ user: actor }));
+    expectNoAction();
+    act(() => useAuthStore.setState({ isLoading: true }));
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} presentationContext="giof" />);
+    expectNoAction();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} presentationContext="requester" />);
+    expectNoAction();
+  });
+
+  it("explicit personal audience nonowner never falls back to external original", () => {
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })];
+    const view = render(<StructuredRenditionReportCard request={bankRequest({ requester_id: "other-owner" })} presentationContext="requester" />);
+    expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest({ requester_id: "other-owner" })} presentationContext="requester" readOnly />);
+    expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+    expect(screen.getByText(/Comprobante.pdf/)).toBeInTheDocument();
+  });
+
+  it("explicit audience change unmounts open personal preview and clears its private cache", async () => {
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })];
+    vi.mocked(api.get).mockResolvedValue({ kind: "business-workbook", version: 1, projectionVersion: 1, sourceRevision: "a".repeat(64), warnings: [], documentId: "generated-current", filename: "informe.xlsx",
+      sheets: ["Resumen", "Filas", "Totales POA", "Devoluciones"].map((name, i) => ({ id: String(i), name, rowCount: 0, columns: [], rows: [], merges: [] })) });
+    const view = render(<StructuredRenditionReportCard request={bankRequest()} presentationContext="requester" />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+    expect(await screen.findByRole("tab", { name: "Resumen" })).toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} presentationContext="requester" />);
+    fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+    expect(await screen.findByRole("tab", { name: "Resumen" })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides Ver informe until current document metadata is ready and for deleted current file", () => {
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT })];
+    mocks.documentsLoading = true;
+    const view = render(<StructuredRenditionReportCard request={bankRequest()} readOnly />);
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    mocks.documentsLoading = false; mocks.documents[0].deleted_at = "2026-11-01T00:00:00Z";
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} readOnly />);
+    expect(screen.queryByRole("button", { name: "Ver informe" })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("loading availability masks unknown proof, coverage and generated metadata without missing or permission claims", () => {
+    prepareBankEditor("42.00");
+    mocks.documents = [];
+    mocks.documentsLoading = true;
+    mocks.documentsFetched = false;
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    const view = render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} />);
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Documento generado pendiente")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Informe generado desactualizado:/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Regenerar informe/ })).toBeDisabled();
+    mocks.documentsLoading = false;
+    // Disabled/idle is not a successful empty read.
+    view.rerender(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} />);
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(mocks.generateReport).not.toHaveBeenCalled();
+  });
+
+  it.each(["EXACT", "EXCESS"] as const)("canonical paid principal and authoritative %s do not use planned/requested amounts or require proof", (outcome) => {
+    prepareBankEditor("0.00");
+    mocks.globalData = { ...bankRead("0.00"), current_outcome: outcome, status: "NOT_REQUIRED", can_finalize: true,
+      can_generate_report: true, can_send: true };
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current", total_amount: 300,
+      totals: { total_amount: 300, by_allocation: [], missing_allocations: [] } });
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED", requested_amount: 999,
+      relatedRequest: { ...bankRequest().relatedRequest!, requested_amount: 999 } })} />);
+    const summary = within(screen.getByTestId("rendition-global-summary"));
+    expect(summary.getByText(/Anticipo entregado:.*300/)).toBeInTheDocument();
+    expect(summary.getByText(outcome === "EXACT" ? "Resultado global: Coincide con el anticipo" : "Resultado global: Exceso")).toBeInTheDocument();
+    expect(screen.getByText("No requiere devolución")).toBeInTheDocument();
+    expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Seleccionar constancias generales/ })).not.toBeInTheDocument();
+    if (outcome === "EXCESS") expect(summary.queryByText(/Coincide con el anticipo/)).not.toBeInTheDocument();
+  });
+
+  it("failed documents exposes a local READ retry, not proof absence or a permanent loading skeleton", () => {
+    prepareBankEditor("42.00");
+    mocks.documentsError = new Error("Lectura interrumpida");
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    expect(screen.getByRole("button", { name: "Reintentar lectura de documentos" })).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar lectura de documentos" }));
+    expect(mocks.refetchDocuments).toHaveBeenCalledTimes(1);
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("guided snapshot keeps all unknown blockers, source contexts and budget warnings while standalone checklist remains", async () => {
+    mocks.report = makeReport({ status: "DRAFT", allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100,
+      row_total_amount: 125, row_count: 1, has_rows: true, excess_amount: 25 }] });
+    mocks.validateReport.mockResolvedValueOnce({ ready: false, blockers: [
+      { code: "FUTURE_CODE", message: "Pendiente A", request_allocation_id: "allocation-1", row_id: "row-1" },
+      { code: "FUTURE_CODE", message: "Pendiente B", request_allocation_id: "allocation-2" },
+    ] });
+    mocks.refetchReportOrThrow.mockResolvedValueOnce(undefined);
+    const onReadinessChange = vi.fn<(ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void>();
+    render(<StructuredRenditionReportCard request={makeRequest()} onReadinessChange={onReadinessChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    await screen.findByText("Comprobación completada: 2 pendientes.");
+    await waitFor(() => expect(onReadinessChange.mock.lastCall?.[2]?.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "FUTURE_CODE", allocationId: "allocation-1", rowId: "row-1", description: "Pendiente A", status: "blocker" }),
+      expect.objectContaining({ code: "FUTURE_CODE", allocationId: "allocation-2", description: "Pendiente B", status: "blocker" }),
+      expect.objectContaining({ code: "excess-review", status: "warning" }),
+    ])));
+    expect(screen.getByTestId("rendition-readiness-checklist")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir al primer pendiente" })).toBeInTheDocument();
+  });
+
+  it("guided snapshot changes on material data and request epoch without exposing source content", () => {
+    mocks.report = makeReport({ rows: [makeRow({ provider_name: "synthetic-private-provider" })] });
+    const callback = vi.fn<(ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void>();
+    const request = makeRequest();
+    const { rerender } = render(<StructuredRenditionReportCard request={request} onReadinessChange={callback} />);
+    const first = callback.mock.lastCall?.[2];
+    expect(first).toBeDefined(); expect(Object.keys(first!.context)).toEqual([]);
+    expect(JSON.stringify(first)).not.toContain("synthetic-private-provider");
+    const count = callback.mock.calls.length;
+    mocks.report = structuredClone(mocks.report);
+    rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} />);
+    expect(callback).toHaveBeenCalledTimes(count);
+    mocks.report = { ...mocks.report!, rows: [makeRow({ amount: 258 })] };
+    rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} />);
+    expect(callback.mock.lastCall?.[2]?.frame).not.toBe(first?.frame);
+    expect(callback.mock.lastCall?.[2]?.context).toBe(first?.context);
+    rerender(<StructuredRenditionReportCard request={makeRequest({ id: "request-2" })} onReadinessChange={callback} />);
+    expect(callback.mock.lastCall?.[2]?.context).not.toBe(first?.context);
+    expect(callback.mock.lastCall?.[2]?.requestId).toBe("request-2");
+  });
+
+  it("guided replacement retires hosted duplicate only with full current coverage; stale, missing warnings and readOnly preserve fallback", () => {
+    mocks.report = makeReport({ allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100,
+      row_total_amount: 125, row_count: 1, has_rows: true, excess_amount: 25 }] });
+    const callback = vi.fn<(ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void>();
+    const request = makeRequest();
+    const view = render(<StructuredRenditionReportCard request={request} onReadinessChange={callback} />);
+    const current = callback.mock.lastCall![2]!;
+    const replacement = projectRenditionGuidance(current);
+    expect(replacement.detail.some(item => item.status === "warning")).toBe(true);
+    view.rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} guidedReplacement={{ ...replacement, detail: replacement.detail.filter(item => item.status !== "warning") }} />);
+    expect(screen.getByTestId("rendition-readiness-checklist")).toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} guidedReplacement={replacement} />);
+    expect(screen.queryByTestId("rendition-readiness-checklist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ir al primer pendiente" })).not.toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} guidedReplacement={{ ...replacement, frame: "stale" }} />);
+    expect(screen.getByTestId("rendition-readiness-checklist")).toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={request} onReadinessChange={callback} readOnly guidedReplacement={replacement} />);
+    expect(screen.getByTestId("rendition-readiness-checklist")).toBeInTheDocument();
+  });
+
+  it("Batch1A leaves complete linked FILE_MANUAL_V1 RHE/CASH rows read-only without an empty actions column", () => {
+    mocks.documents = [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT })];
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, rows: [makeRow({
+      row_type: REQUEST_RENDITION_ROW_TYPE.MANUAL_EXTRA, request_receipt_id: null, request_ocr_extraction_id: null,
+      source_snapshot: { provenance: "FILE_MANUAL_V1", source: "MANUAL_EXTRA", document_id: "document-1", request_allocation_id: "allocation-1", currency: "PEN" },
+    })] });
+    const { rerender } = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Quitar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Acciones" })).not.toBeInTheDocument();
+    mocks.documents = [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT })];
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.queryByRole("columnheader", { name: "Acciones" })).not.toBeInTheDocument();
+  });
+
+  it("Batch1A preserves legacy, OTHER, missing source and divergent fiscal repair controls", () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    const { rerender } = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    for (const document of [makeDocument(), makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.OTHER }), null]) {
+      mocks.documents = document ? [document] : [];
+      rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+      expect(screen.getByRole("button", { name: "Editar" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Quitar" })).toBeEnabled();
+    }
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED });
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.queryByRole("columnheader", { name: "Acciones" })).not.toBeInTheDocument();
+  });
+
+  it("Batch1A exposes one check action and keyboard-accessible help without validating", async () => {
+    const user = userEvent.setup();
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.getAllByRole("button", { name: "Comprobar pendientes del informe" })).toHaveLength(1);
+    const help = screen.getByRole("button", { name: "¿Qué comprueba el informe?" });
+    help.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog")).toHaveTextContent("No envía, no registra transferencias ni incluye comprobantes automáticamente.");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.validateReport).not.toHaveBeenCalled();
+  });
+
+  it("Batch1A retains the check result across equivalent server objects and invalidates a material amount change", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.validateReport.mockResolvedValueOnce({ ready: false, blockers: [{ code: "TEST_PENDING", message: "Pendiente de prueba" }] });
+    mocks.refetchReportOrThrow.mockResolvedValueOnce(undefined);
+    const { rerender } = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    await screen.findByText("Comprobación completada: 1 pendiente.");
+    mocks.report = structuredClone(mocks.report);
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.getByText("Comprobación completada: 1 pendiente.")).toBeInTheDocument();
+    expect(mocks.validateReport).toHaveBeenCalledTimes(1);
+    mocks.report = { ...mocks.report!, rows: [makeRow({ amount: 257 })] };
+    rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.getByText("Los datos cambiaron; vuelve a comprobar.")).toBeInTheDocument();
+  });
+
+  it("Batch1A discards a late check after request context changes", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    const pending = createDeferred<{ ready: boolean; blockers: [] }>();
+    mocks.validateReport.mockReturnValueOnce(pending.promise);
+    const { rerender } = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    rerender(<StructuredRenditionReportCard request={makeRequest({ id: "request-2" })} />);
+    await act(async () => pending.resolve({ ready: true, blockers: [] }));
+    expect(screen.queryByText(/Comprobación completada/)).not.toBeInTheDocument();
+    expect(mocks.refetchReportOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("Batch1A discards a late successful check on logout", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    const pending = createDeferred<{ ready: boolean; blockers: [] }>();
+    mocks.validateReport.mockReturnValueOnce(pending.promise);
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    act(() => { bumpQueryCacheSessionGeneration(); useAuthStore.setState({ user: null, accessToken: null }); });
+    await act(async () => pending.resolve({ ready: true, blockers: [] }));
+    expect(screen.queryByText(/Comprobación completada/)).not.toBeInTheDocument();
+    expect(mocks.refetchReportOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("Batch1A reports a failed command visibly without claiming completion", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.validateReport.mockRejectedValueOnce(new Error("Solicitud inválida"));
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    await screen.findByText(/No se pudo completar la comprobación:/);
+    expect(screen.queryByText(/Comprobación completada/)).not.toBeInTheDocument();
+    expect(mocks.refetchReportOrThrow).not.toHaveBeenCalled();
   });
 
   it("phase6 report KPIs do not invent zero or Preparing during loading/error but retain loaded zero", () => {
@@ -369,6 +815,30 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.queryByText(new RegExp(rawAllocationId))).not.toBeInTheDocument();
   });
 
+  it("phase03 3.3: muestra el mismo nombre comercial OTHER en fila y Sustento sin reescribir snapshots", async () => {
+    const metadata = { request_other_document_v1: { display_name: "Acta de reunión", display_filename: "Acta de reunión.jpg", original_filename: "diagram.jpg", title_source: "CUSTOM" } };
+    mocks.documents = [
+      makeDocument({ document_category: "OTHER", original_filename: "diagram.jpg", metadata_json: metadata }),
+      makeDocument({ id: "document-2", document_category: "OTHER", original_filename: "duplicate.jpg", metadata_json: metadata }),
+    ];
+    mocks.report = makeReport({ status: "DRAFT", rows: [makeRow({ source_snapshot: { original_filename: "historical.jpg" } })] });
+    const snapshot = structuredClone(mocks.report);
+    const user = userEvent.setup();
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+
+    expect(screen.getByRole("cell", { name: "Acta de reunión.jpg" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Editar" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Editar fila del informe" }));
+    await user.click(dialog.getAllByRole("combobox")[1]);
+    const options = screen.getAllByRole("option", { name: "Acta de reunión.jpg" });
+    expect(options).toHaveLength(2);
+    await user.click(options[1]);
+    expect(mocks.updateRow).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(mocks.updateRow).toHaveBeenCalledWith("request-1", "row-1", expect.objectContaining({ request_document_id: "document-2" })));
+    expect(mocks.report).toEqual(snapshot);
+  });
+
   it("muestra el formulario manual solo en un modal y valida obligatorios", async () => {
     mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
 
@@ -378,8 +848,8 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.queryByLabelText("Fecha *")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Proveedor *")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Agregar comprobante adicional" }));
-    expect(screen.getByRole("dialog", { name: "Agregar comprobante adicional" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Registrar un gasto manual" }));
+    expect(screen.getByRole("dialog", { name: "Registrar un gasto manual" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Guardar comprobante" }));
 
@@ -394,7 +864,7 @@ describe("StructuredRenditionReportCard", () => {
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    await user.click(screen.getByRole("button", { name: "Agregar comprobante adicional" }));
+    await user.click(screen.getByRole("button", { name: "Registrar un gasto manual" }));
     fireEvent.change(screen.getByLabelText("Fecha *"), { target: { value: "2026-06-05" } });
     fireEvent.change(screen.getByLabelText("Proveedor *"), { target: { value: "Proveedor adicional" } });
     fireEvent.change(screen.getByLabelText("Nro. comprobante"), { target: { value: "B001-777" } });
@@ -418,7 +888,7 @@ describe("StructuredRenditionReportCard", () => {
         amount: 75.5,
       });
     });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Agregar comprobante adicional" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrar un gasto manual" })).not.toBeInTheDocument());
   }, 10_000);
 
   it("habilita el modal manual con dos líneas POA aunque aún falte adjuntar sustento", async () => {
@@ -428,13 +898,13 @@ describe("StructuredRenditionReportCard", () => {
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeTwoAllocationRequest()} />);
 
-    const addManualButton = screen.getByRole("button", { name: "Agregar comprobante adicional" });
+    const addManualButton = screen.getByRole("button", { name: "Registrar un gasto manual" });
     expect(addManualButton).toBeEnabled();
     expect(screen.getByText(/primero adjunta el documento de sustento/i)).toBeInTheDocument();
 
     await user.click(addManualButton);
 
-    expect(screen.getByRole("dialog", { name: "Agregar comprobante adicional" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Registrar un gasto manual" })).toBeInTheDocument();
     expect(screen.getByText(/adjunta primero el documento de sustento/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Guardar comprobante" })).toBeDisabled();
   });
@@ -494,7 +964,7 @@ describe("StructuredRenditionReportCard", () => {
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    await user.click(screen.getByRole("button", { name: "Validar informe" }));
+    await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
 
     await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith("Hay pendientes del informe por resolver antes de continuar."));
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith("El informe tiene pendientes por resolver");
@@ -583,7 +1053,7 @@ describe("StructuredRenditionReportCard", () => {
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    await user.click(screen.getByRole("button", { name: "Validar informe" }));
+    await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
 
     expect(await screen.findByText("Hay 2 comprobantes pendientes de revisión para Línea 1: POA-001. Confirma sus datos o elimínalos antes de generar el informe.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
@@ -648,6 +1118,7 @@ describe("StructuredRenditionReportCard", () => {
   });
 
   it("mantiene saldo de distribución pendiente cuando falta la lectura del anticipo pagado", () => {
+    mocks.globalData = null;
     mocks.report = makeReport({
       status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
       allocation_coverage: [{
@@ -668,14 +1139,15 @@ describe("StructuredRenditionReportCard", () => {
 
     render(<StructuredRenditionReportCard request={makeRequest({ relatedRequest: undefined })} />);
 
-    expect(screen.getByText("Saldo de distribución")).toBeInTheDocument();
-    expect(screen.getAllByText(/Valida informe para determinar devolución total/i).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Resultado global por verificar")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("Devolución requerida")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución \*/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
   });
 
   it("requiere constancia de devolución cuando la rendición fue observada", () => {
+    mocks.globalData = bankRead("174.50");
     mocks.report = makeReport({
       status: REQUEST_RENDITION_REPORT_STATUS.OBSERVED,
       allocation_coverage: [{
@@ -698,10 +1170,10 @@ describe("StructuredRenditionReportCard", () => {
     request.relatedRequest = { ...request.relatedRequest!, requested_amount: 300 };
     render(<StructuredRenditionReportCard request={request} />);
 
-    expect(screen.getByText(/Devolución requerida:.*174/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Adjunta o selecciona la constancia de la devolución total ahora/).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Registrar devolución" })).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Monto devuelto \*/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveTextContent("174.50");
+    expect(screen.getByText(/registros anteriores por línea se conservan en solo lectura/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Monto requerido a devolver")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución \*/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Justificación \*/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
@@ -726,15 +1198,15 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-
-    expect(screen.getByLabelText(/Monto devuelto \*/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Constancia de devolución \*/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Justificación \*/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Guardar devolución de línea" })).toBeInTheDocument();
+    prepareBankEditor("174.50");
+    render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    expect(screen.getByLabelText("Importe asignado POA-001")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Justificación línea POA-001" })).toBeInTheDocument();
+    openBankProofs();
+    expect(within(screen.getByRole("dialog")).getAllByRole("checkbox")).toHaveLength(1);
+    closeBankProofs();
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
   });
 
   it("mantiene visible la validación de una devolución ya registrada aunque la solicitud siga en draft", () => {
@@ -770,11 +1242,12 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByText("Devolución registrada")).toBeInTheDocument();
     expect(screen.getByText("Constancia: pendiente de identificar")).toBeInTheDocument();
     expect(screen.getByText("Justificación: Saldo no utilizado")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Editar devolución" })).toBeInTheDocument();
+    expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Editar devolución" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución \*/i)).not.toBeInTheDocument();
   });
 
-  it("abre edición para una devolución registrada en draft", async () => {
+  it("no abre edición LINE para una devolución histórica registrada en draft", async () => {
     mocks.report = makeReport({
       status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
       allocation_coverage: [{
@@ -801,12 +1274,11 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeRequest()} />);
-
-    await user.click(screen.getByRole("button", { name: "Editar devolución" }));
-
-    expect(screen.getByLabelText(/Constancia de devolución \*/i)).toBeInTheDocument();
+    expect(screen.getByText("Justificación: Saldo no utilizado")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Editar devolución" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Constancia de devolución \*/i)).not.toBeInTheDocument();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
   });
 
   it("abre confirmación antes de generar y llama API solo al confirmar", async () => {
@@ -825,6 +1297,143 @@ describe("StructuredRenditionReportCard", () => {
     await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
 
     await waitFor(() => expect(mocks.generateReport).toHaveBeenCalledWith("request-1"));
+  });
+
+  it("espera la fuente del informe posterior a generar antes del read-back financiero", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.globalData = { ...emptyRefund(), refund_id: "refund", can_finalize: true, can_generate_report: true };
+    const reportRead = createDeferred<void>();
+    mocks.refetchReportOrThrow.mockReturnValueOnce(reportRead.promise);
+    mocks.generateReport.mockResolvedValue({ report: makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED, settlement_report_document_id: "generated-document" }), document: makeDocument({ id: "generated-document" }) });
+    mocks.globalReadAfterWrite.mockResolvedValue({ ...mocks.globalData, can_send: true });
+    const user = userEvent.setup();
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(screen.getByRole("button", { name: "Generar informe" }));
+    await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+    await waitFor(() => expect(mocks.refetchReportOrThrow).toHaveBeenCalledTimes(1));
+    expect(mocks.globalReadAfterWrite).not.toHaveBeenCalled();
+    await act(async () => { reportRead.resolve(); });
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Informe generado correctamente"));
+    expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1);
+    expect(mocks.generateReport).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Reintentar sincronización" })).not.toBeInTheDocument();
+  });
+
+  it("el paso guiado registra gastos por archivo sin ofrecer el creador manual legacy", () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    render(<StructuredRenditionReportCard request={makeRequest()} onManageReturnDocuments={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Registrar un gasto manual" })).not.toBeInTheDocument();
+    expect(screen.getByText("Los gastos con fuente coherente se editan en el paso 2. Las filas sin evidencia suficiente conservan su revisión excepcional aquí.")).toBeInTheDocument();
+  });
+
+  it.each(["publicación", "GET", "incierto GET", "error GET", "GET rechazado", "incierto GET rechazado"].flatMap(stage =>
+    ["solicitud", "actor", "sesión", "solo lectura", "vuelta A"].map(change => ({ stage, change }))))(
+    "original-context fence: $stage descarta continuación de $change", async ({ stage, change }) => {
+      prepareBankEditor();
+      mocks.report = makeReport({ status: "DRAFT" });
+      mocks.globalData = { ...emptyRefund(), refund_id: "refund", can_finalize: true, can_generate_report: true };
+      const gate = createDeferred<GlobalRefundRead | null>();
+      const publication = createDeferred<void>();
+      const generated = { report: makeReport({ status: "EXPORTED", settlement_report_document_id: "old-generated" }), document: makeDocument({ id: "old-generated" }) };
+      if (stage.startsWith("incierto")) mocks.generateReport.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "RenditionActionTimeoutError" }));
+      else if (stage === "error GET") mocks.generateReport.mockRejectedValueOnce(new Error("Rechazo original"));
+      else mocks.generateReport.mockResolvedValueOnce(generated);
+      if (stage === "publicación") mocks.refetchReportOrThrow.mockReturnValueOnce(publication.promise);
+      else mocks.globalReadAfterWrite.mockReturnValueOnce(gate.promise);
+      const request = makeRequest();
+      const view = render(<StructuredRenditionReportCard request={request} />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Generar informe" }));
+      await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+      await waitFor(() => expect(stage === "publicación" ? mocks.refetchReportOrThrow : mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1));
+      if (change === "actor") act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, id: "user-2" } }));
+      if (change === "sesión") act(() => bumpQueryCacheSessionGeneration());
+      view.rerender(<StructuredRenditionReportCard request={change === "solicitud" ? makeRequest({ id: "request-2" }) : request} readOnly={change === "solo lectura" || change === "vuelta A"} />);
+      if (change === "vuelta A") view.rerender(<StructuredRenditionReportCard request={request} />);
+      const replaceCount = mocks.replaceReport.mock.calls.length;
+      mocks.toastSuccess.mockClear(); mocks.toastError.mockClear();
+      await act(async () => { publication.resolve(); if (stage.includes("rechazado")) gate.reject(new Error("GET antiguo falló")); else gate.resolve(mocks.globalData); });
+      expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(stage === "publicación" ? 0 : 1);
+      expect(mocks.globalRefetch).not.toHaveBeenCalled();
+      expect(mocks.replaceReport).toHaveBeenCalledTimes(replaceCount);
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Reintentar sincronización" })).not.toBeInTheDocument();
+      expect(mocks.generateReport).toHaveBeenCalledTimes(1);
+    });
+
+  it("original-context fence: publicación vieja no borra pending de una generación nueva", async () => {
+    prepareBankEditor(); mocks.report = makeReport({ status: "DRAFT" });
+    mocks.globalData = { ...emptyRefund(), refund_id: "refund", can_finalize: true, can_generate_report: true };
+    const oldPublication = createDeferred<void>(); const newRead = createDeferred<GlobalRefundRead | null>();
+    mocks.refetchReportOrThrow.mockReturnValueOnce(oldPublication.promise);
+    mocks.globalReadAfterWrite.mockReturnValueOnce(newRead.promise);
+    mocks.generateReport.mockResolvedValue({ report: makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-document" }), document: makeDocument({ id: "generated-document" }) });
+    const callback = vi.fn<(ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void>();
+    const view = render(<StructuredRenditionReportCard request={makeRequest()} onReadinessChange={callback} />);
+    const user = userEvent.setup();
+    const generate = async () => {
+      await user.click(screen.getByRole("button", { name: "Generar informe" }));
+      await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+    };
+    await generate();
+    await waitFor(() => expect(mocks.refetchReportOrThrow).toHaveBeenCalledTimes(1));
+    mocks.report = makeReport({ request_id: "request-2", status: "DRAFT" });
+    view.rerender(<StructuredRenditionReportCard request={makeRequest({ id: "request-2" })} onReadinessChange={callback} />);
+    await generate();
+    await waitFor(() => expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1));
+    mocks.report = makeReport({ request_id: "request-2", status: "EXPORTED", settlement_report_document_id: "new-document" });
+    mocks.documents = [makeDocument({ id: "new-document", document_category: "SETTLEMENT_REPORT" })];
+    mocks.globalData = { ...mocks.globalData, can_send: true };
+    view.rerender(<StructuredRenditionReportCard request={makeRequest({ id: "request-2" })} onReadinessChange={callback} />);
+    await act(async () => oldPublication.resolve());
+    expect(screen.getByText("Verificando la vigencia del informe generado.")).toBeInTheDocument();
+    expect(callback.mock.lastCall?.[2]?.generatedAligned).toBe(false);
+    expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    await act(async () => newRead.resolve(mocks.globalData));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Informe generado correctamente"));
+    expect(screen.queryByText("Verificando la vigencia del informe generado.")).not.toBeInTheDocument();
+    expect(mocks.generateReport).toHaveBeenCalledTimes(2);
+  });
+
+  it("recupera solo por lectura un Generate confirmado cuyo read-back financiero falló", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.globalData = { ...emptyRefund(), refund_id: "refund", can_finalize: true, can_generate_report: true };
+    mocks.generateReport.mockResolvedValue({ report: makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED, settlement_report_document_id: "generated-document" }), document: makeDocument({ id: "generated-document" }) });
+    mocks.globalReadAfterWrite.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...mocks.globalData, can_send: true });
+    const user = userEvent.setup();
+    const view = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(screen.getByRole("button", { name: "Generar informe" }));
+    await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+    const retry = await screen.findByRole("button", { name: "Reintentar sincronización" });
+    expect(screen.getByRole("button", { name: "Registrar un gasto manual" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Editar" })).toBeDisabled();
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-document" });
+    view.rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(retry);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar sincronización" })).not.toBeInTheDocument());
+    expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(2);
+    expect(mocks.generateReport).toHaveBeenCalledTimes(1);
+    expect(mocks.createManualRow).not.toHaveBeenCalled();
+  });
+
+  it("original-context fence: incierto sin documento autoritativo conserva bloqueo y retry solo lee", async () => {
+    mocks.report = makeReport({ status: "DRAFT" });
+    mocks.generateReport.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "RenditionActionTimeoutError" }));
+    const view = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Generar informe" }));
+    await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+    await user.click(await screen.findByRole("button", { name: "Reintentar sincronización" }));
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/acciones permanecen bloqueadas/)));
+    expect(screen.getByRole("button", { name: "Registrar un gasto manual" })).toBeDisabled();
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "recovered-document" });
+    view.rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(screen.getByRole("button", { name: "Reintentar sincronización" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar sincronización" })).not.toBeInTheDocument());
+    expect(mocks.generateReport).toHaveBeenCalledTimes(1);
+    expect(mocks.createManualRow).not.toHaveBeenCalled();
   });
 
   it("ante timeout de generación informa resultado incierto, refresca y no reintenta automáticamente", async () => {
@@ -1224,8 +1833,8 @@ describe("StructuredRenditionReportCard", () => {
 
     expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Quitar" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Agregar comprobante adicional" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Validar informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar un gasto manual" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Comprobar pendientes del informe" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Generar informe" })).not.toBeInTheDocument();
   });
 
@@ -1240,8 +1849,8 @@ describe("StructuredRenditionReportCard", () => {
 
     expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Quitar" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Agregar comprobante adicional" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Validar informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar un gasto manual" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Comprobar pendientes del informe" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Generar informe" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Regenerar informe actualizado" })).not.toBeInTheDocument();
     expect(screen.getByText(/El informe generado bloquea los comprobantes, documentos y filas/i)).toBeInTheDocument();
@@ -1255,9 +1864,9 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByText(/La rendición fue observada; puedes actualizar sustentos y regenerar el informe antes de reenviar/i)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Editar" })[0]).toBeEnabled();
     expect(screen.getAllByRole("button", { name: "Quitar" })[0]).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Agregar comprobante adicional" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Validar informe" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Regenerar informe actualizado" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Registrar un gasto manual" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Comprobar pendientes del informe" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Regenerar informe" })).toBeEnabled();
     expect(screen.queryByText(/El informe generado bloquea los comprobantes, documentos y filas/i)).not.toBeInTheDocument();
   });
 
@@ -1268,8 +1877,8 @@ describe("StructuredRenditionReportCard", () => {
 
     expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Quitar" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Agregar comprobante adicional" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Validar informe" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar un gasto manual" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Comprobar pendientes del informe" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Regenerar informe actualizado" })).toBeEnabled();
   });
 
@@ -1297,6 +1906,54 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByText(/Generado:/)).toBeInTheDocument();
     expect(screen.getByText(/El informe generado bloquea los comprobantes, documentos y filas/i)).toBeInTheDocument();
     expect(screen.getByText("Listo para enviar a revisión: el informe generado está alineado con la validación actual.")).toBeInTheDocument();
+  });
+
+  it.each(["requester", "giof"] as const)("SUBMITTED con EXPORTED muestra revisión pasiva y detalle OK cerrado para %s", context => {
+    mocks.documents.push(makeDocument({ id: "generated-document", document_category: REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT }));
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-document" });
+    const request = makeRequest({ status: "SUBMITTED" });
+    const view = render(<StructuredRenditionReportCard request={request} readOnly presentationContext={context} />);
+    const checklist = within(screen.getByTestId("rendition-readiness-checklist"));
+    expect(checklist.getByText("Solicitud en revisión · Informe generado")).toBeInTheDocument();
+    expect(screen.queryByText(/Listo para enviar a revisión/)).not.toBeInTheDocument();
+    expect(checklist.queryByText("Validación sin bloqueos")).not.toBeInTheDocument();
+    expect(checklist.queryByText("Informe generado alineado")).not.toBeInTheDocument();
+    const toggle = checklist.getByRole("button", { name: "Ver detalle de validación" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(checklist.getByText("Validación sin bloqueos")).toBeInTheDocument();
+    expect(checklist.getByText("Informe generado alineado")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generar informe" })).not.toBeInTheDocument();
+    view.rerender(<StructuredRenditionReportCard request={{ ...request, id: "request-2" }} readOnly presentationContext={context} />);
+    expect(screen.queryByText("Validación sin bloqueos")).not.toBeInTheDocument();
+  });
+
+  it.each(["APPROVED", "PAID", "CLOSED", "REJECTED", "VOIDED"] as const)("%s no propone reenviar", status => {
+    render(<StructuredRenditionReportCard request={makeRequest({ status })} readOnly />);
+    const checklist = within(screen.getByTestId("rendition-readiness-checklist"));
+    expect(checklist.getByText("Estado del informe")).toBeInTheDocument();
+    expect(checklist.queryByText(/Siguiente paso:|Listo para enviar/)).not.toBeInTheDocument();
+    expect(checklist.getByText("Informe pendiente de generación")).toBeInTheDocument();
+  });
+
+  it("SUBMITTED conserva bloqueos y advertencias visibles fuera del detalle informativo", () => {
+    mocks.report = makeReport({ totals: { total_amount: 125.5, by_allocation: [], missing_allocations: ["allocation-1"] },
+      allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100, row_total_amount: 125.5, row_count: 1, has_rows: true, excess_amount: 25.5 }] });
+    render(<StructuredRenditionReportCard request={makeRequest({ status: "SUBMITTED" })} readOnly />);
+    const checklist = within(screen.getByTestId("rendition-readiness-checklist"));
+    expect(checklist.getByText(/Falta al menos un comprobante para/)).toBeInTheDocument();
+    expect(checklist.getByText("Exceso rendido para revisión GIOF")).toBeInTheDocument();
+    expect(checklist.getByText(/Solicitud en revisión · Requiere revisión/)).toBeInTheDocument();
+  });
+
+  it.each([false, true])("SUBMITTED con lectura desconocida/error=%s no presume validación OK", error => {
+    mocks.reportLoading = !error;
+    mocks.reportError = error ? new Error("Lectura no disponible") : null;
+    render(<StructuredRenditionReportCard request={makeRequest({ status: "SUBMITTED" })} readOnly />);
+    const state = screen.getByRole("region", { name: "Estado del informe" });
+    expect(within(state).getByText("Solicitud en revisión")).toBeInTheDocument();
+    expect(within(state).queryByText(/Informe generado|Listo para enviar|Validación sin bloqueos/)).not.toBeInTheDocument();
+    expect(within(state).getByText(error ? /Lectura incompleta/ : "Revisando datos")).toBeInTheDocument();
   });
 
   it("explica bloqueo futuro cuando la generación está pendiente pero todavía no existe documento", () => {
@@ -1363,10 +2020,10 @@ describe("StructuredRenditionReportCard", () => {
 
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    expect(screen.getByText(/Documento generado: Rendicion\.xlsx/)).toBeInTheDocument();
+    expect(screen.getByText(/Último informe generado: Rendicion\.xlsx/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reintentar generación" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Generar informe" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Agregar comprobante adicional" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar un gasto manual" })).not.toBeInTheDocument();
   });
 
   it("no reporta listo para enviar si el documento generado quedó desalineado con pendientes actuales", async () => {
@@ -1391,12 +2048,16 @@ describe("StructuredRenditionReportCard", () => {
 
     render(<StructuredRenditionReportCard request={makeRequest()} onReadinessChange={onReadinessChange} />);
 
-    await waitFor(() => expect(onReadinessChange).toHaveBeenCalledWith(false, ["Informe generado desactualizado: el Excel no coincide con la validación actual. Revisa los pendientes y regenera el informe actualizado antes de enviar."]));
-    expect(screen.getByText(/Documento generado: Rendicion\.xlsx/)).toBeInTheDocument();
+    await waitFor(() => expect(onReadinessChange).toHaveBeenCalledWith(false, ["Informe generado desactualizado: el Excel no coincide con la validación actual. Revisa los pendientes y regenera el informe actualizado antes de enviar."], expect.objectContaining({
+      requestId: "request-1", generated: true, generatedAligned: false, canGenerate: false,
+      items: expect.arrayContaining([expect.objectContaining({ code: "MISSING_ALLOCATION_COVERAGE", allocationId: "allocation-1", status: "blocker" }),
+        expect.objectContaining({ code: "generated-report", status: "blocker" })]),
+    })));
+    expect(screen.getByText(/Último informe generado: Rendicion\.xlsx/)).toBeInTheDocument();
     expect(screen.getAllByText(/Informe generado desactualizado/i).length).toBeGreaterThan(0);
   });
 
-  it("muestra panel de devolución por línea con importes y pendiente de constancia", () => {
+  it("muestra saldos históricos por línea en PAID sin acreditar devolución bancaria ni habilitar escritura", () => {
     mocks.report = makeReport({
       status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
       rows: [makeRow({ amount: 125 })],
@@ -1420,14 +2081,19 @@ describe("StructuredRenditionReportCard", () => {
 
     const request = makeRequest({ status: REQUEST_STATUS.OBSERVED });
     request.relatedRequest = { ...request.relatedRequest!, requested_amount: 300 };
-    render(<StructuredRenditionReportCard request={request} />);
+    render(<StructuredRenditionReportCard request={{ ...request, status: REQUEST_STATUS.PAID }} readOnly />);
 
-    expect(screen.getByText("Saldos por línea POA")).toBeInTheDocument();
-    expect(screen.getByText(/Devolución requerida:.*175/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Adjunta o selecciona la constancia de la devolución total ahora/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Saldos por línea POA")).not.toBeInTheDocument();
+    expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
+    const historicalLine = within(screen.getByTestId("line-return-allocation-1"));
+    expect(historicalLine.getByText("Saldo esperado").parentElement).toHaveTextContent(/175/);
+    expect(historicalLine.getByText("Monto devuelto").parentElement).toHaveTextContent(/0/);
+    expect(historicalLine.getByText(/No acredita una devolución bancaria/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Registrar devolución" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución/i)).not.toBeInTheDocument();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+    expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
   });
 
   it("no muestra devolución requerida antes de gestionar comprobantes y orienta el siguiente paso", () => {
@@ -1455,8 +2121,8 @@ describe("StructuredRenditionReportCard", () => {
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
     expect(screen.queryByText("Saldos por línea POA")).not.toBeInTheDocument();
-    expect(screen.getByText("Agrega y revisa comprobantes para calcular saldos por línea POA.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Monto devuelto *")).not.toBeInTheDocument();
+    expect(screen.getByText(/lectura del anticipo pagado para determinar el resultado global/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Monto requerido a devolver")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución/i)).not.toBeInTheDocument();
   });
 
@@ -1482,17 +2148,20 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    expect(screen.getByText("Saldos por línea POA")).toBeInTheDocument();
-    expect(screen.getByText("Saldo de distribución")).toBeInTheDocument();
-    expect(screen.getAllByText(/Valida informe para determinar devolución total/i).length).toBeGreaterThan(0);
+    mocks.report.allocation_coverage[0].line_return = {
+      id: "legacy-observed", returned_amount: 300, justification: "Devolución anterior pendiente de constancia",
+      return_proof_document_id: "", return_proof_filename: null, status: "OBSERVED", validated_at: null,
+    };
+    mocks.report.allocation_coverage[0].returned_amount = 300;
+    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.SUBMITTED })} readOnly />);
+    expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
+    expect(screen.getByText("Falta constancia")).toBeInTheDocument();
+    expect(screen.getByText("Justificación: Devolución anterior pendiente de constancia")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Registrar devolución" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-    expect(screen.getByLabelText("Monto devuelto *")).toBeInTheDocument();
-    expect(screen.getAllByLabelText(/Constancia de devolución/i).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Monto requerido a devolver")).not.toBeInTheDocument();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+    expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
   });
 
   it("muestra falta de base pagada como aviso administrativo no ingresable en rendición", () => {
@@ -1517,7 +2186,7 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    render(<StructuredRenditionReportCard request={makeRequest({ relatedRequest: undefined })} />);
+    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.PAID, relatedRequest: undefined })} readOnly />);
 
     expect(screen.getByText("Resultado global: Pendiente de evaluación")).toBeInTheDocument();
     expect(screen.getAllByText("Pendiente administrativo GIOF").length).toBeGreaterThan(0);
@@ -1525,127 +2194,172 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByText(/no se ingresa en la rendición/i)).toBeInTheDocument();
     expect(screen.getByText(/El exceso por línea es una referencia de distribución/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
-    expect(screen.queryByLabelText("Monto devuelto *")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Monto requerido a devolver")).not.toBeInTheDocument();
   });
 
-  it("valida que el monto devuelto coincida exactamente antes de guardar", async () => {
-    mocks.report = makeReport({
-      status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
-      allocation_coverage: [{
-        request_allocation_id: "allocation-1",
-        planned_amount: 300,
-        row_total_amount: 125,
-        paid_base_amount: 300,
-        rendered_amount: 125,
-        expected_return_amount: 175,
-        returned_amount: 0,
-        excess_amount: 0,
-        row_count: 1,
-        has_rows: true,
-        line_return: null,
-        return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISMATCH,
-      }],
-    });
-
+  it("G2 permite importe bancario parcial pero exige distribución exacta dentro del tope", async () => {
     const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-    const amountInput = screen.getByLabelText("Monto devuelto *");
-    await user.clear(amountInput);
-    await user.type(amountInput, "170");
-    await user.click(screen.getByRole("button", { name: "Guardar devolución de línea" }));
-
+    prepareBankEditor();
+    const baseline = bankRead();
+    // 325 pagados - 125 rendidos = 200 requeridos; topes originales 175 + 25.
+    // Así, 176 excede solo la primera fuente, no el requerido global.
+    mocks.globalData = { ...baseline, required: "200.00", pending: "200.00", sources: [baseline.sources[0], {
+      ...baseline.sources[0], source_allocation_id: "advance-source-2", origin_execution_id: "advance-execution-2",
+      budget_planning_line_id: "line-2", line_code: "POA-002", resource_description: "Segunda fuente original",
+      original_amount: "25.00", original_amount_pen: "25.00", required_return_amount: "25.00",
+      required_return_amount_pen: "25.00", remaining_return_amount: "25.00",
+    }] };
+    mocks.globalData = { ...mocks.globalData, refund_id: "saved-partial", revision: "1", registered: "100.00", pending: "100.00",
+      movements: [{ id: "saved-bank", actual_amount: "100.00", justification: "Saldo original", operation_reference: null,
+        document_ids: ["proof-1"], splits: [{ source_allocation_id: "advance-source-1", origin_execution_id: "advance-execution-1", amount: "100.00", amount_pen: "100.00" }] }] };
+    const request = bankRequest({ status: REQUEST_STATUS.OBSERVED });
+    request.relatedRequest = { ...request.relatedRequest!, requested_amount: 325 };
+    render(<StructuredRenditionReportCard request={request} />);
+    const editor = within(screen.getByRole("region", { name: "Registro de operaciones bancarias" }));
+    const source = editor.getByLabelText("Importe asignado POA-001");
+    const reviewNote = editor.getByRole("button", { name: "Justificación línea POA-001" });
+    expect(reviewNote).toHaveTextContent("Revisar justificación");
+    await user.click(reviewNote);
+    const noteDialog = within(screen.getByRole("dialog", { name: "Justificación de la línea" }));
+    expect(noteDialog.getByText("Motivo registrado: Saldo original")).toBeInTheDocument();
+    expect(noteDialog.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(noteDialog.getByRole("button", { name: "Cambiar justificación" }));
+    fireEvent.change(noteDialog.getByLabelText("Justificación por fuente"), { target: { value: "Saldo no utilizado" } });
+    await user.click(noteDialog.getByRole("button", { name: "Aplicar al borrador" }));
+    // Una operación parcial es válida; su distribución debe sumar su importe real.
+    expect(source).toHaveValue("100.00");
+    expect(editor.queryByRole("alert")).not.toBeInTheDocument();
+    expect(editor.getByRole("button", { name: "Guardar devolución" })).toBeEnabled();
+    await user.clear(source);
+    await user.type(source, "175.00");
+    expect(editor.getAllByRole("alert").some(alert => /distribución|Distribuye/.test(alert.textContent ?? ""))).toBe(true);
+    expect(editor.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    await user.click(editor.getByRole("button", { name: "Gestionar transferencias" }));
+    const bankDialog = within(screen.getByRole("dialog", { name: "Detalles bancarios" }));
+    expect(bankDialog.getByText("Importe transferido: S/100.00")).toBeInTheDocument();
+    expect(bankDialog.queryByLabelText("Importe transferencia 1")).not.toBeInTheDocument();
+    await user.click(bankDialog.getByRole("button", { name: "Corregir importe" }));
+    const amount = screen.getByLabelText("Importe transferencia 1");
+    expect(amount).toHaveValue("100.00");
+    await user.clear(amount);
+    await user.type(amount, "176.00");
+    await user.click(screen.getByRole("button", { name: "Volver a la tabla" }));
+    await user.clear(source);
+    await user.type(source, "176.00");
+    expect(source).toHaveValue("176.00");
+    expect(editor.getAllByRole("alert").some(alert => /supera el (disponible|tope TOTAL)/.test(alert.textContent ?? ""))).toBe(true);
+    expect(editor.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    await user.click(editor.getByRole("button", { name: "Guardar devolución" }));
+    expect(api.patch).not.toHaveBeenCalled();
+    // El guard global también permanece: 176 + 25 = 201 > 200.
+    await user.type(editor.getByLabelText("Importe asignado POA-002"), "25.00");
+    expect(editor.getAllByRole("alert").some(alert => /supera el/.test(alert.textContent ?? ""))).toBe(true);
+    expect(editor.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    await user.click(editor.getByRole("button", { name: "Guardar devolución" }));
+    expect(api.patch).not.toHaveBeenCalled();
     expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
-    expect(mocks.toastError).toHaveBeenCalledWith("El monto devuelto debe coincidir exactamente con el saldo esperado de la línea POA.");
   });
 
   it("exige constancia y justificación antes de guardar la devolución", async () => {
-    mocks.report = makeReport({
-      status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
-      allocation_coverage: [{
-        request_allocation_id: "allocation-1",
-        planned_amount: 300,
-        row_total_amount: 125,
-        paid_base_amount: 300,
-        rendered_amount: 125,
-        expected_return_amount: 175,
-        returned_amount: 0,
-        excess_amount: 0,
-        row_count: 1,
-        has_rows: true,
-        line_return: null,
-        return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISSING_PROOF,
-      }],
-    });
-
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-    await user.click(screen.getByRole("button", { name: "Guardar devolución de línea" }));
-    expect(mocks.toastError).toHaveBeenCalledWith("Selecciona o adjunta la constancia de devolución de esta línea POA.");
+    prepareBankEditor();
+    render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    addBankDraft("175", "");
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    setBankNote("Saldo");
+    openBankProofs();
+    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("checkbox")[0]);
+    closeBankProofs();
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(api.patch).not.toHaveBeenCalled();
     expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
   });
 
-  it("guarda y elimina una devolución por línea con constancia existente", async () => {
-    const proof = makeDocument({
-      id: "return-proof-1",
-      document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
-      original_filename: "Constancia.pdf",
-      safe_filename: "constancia.pdf",
-      request_allocation_id: "allocation-1",
+  it("G2 guarda y quita una operación explícita sin eliminar la constancia", async () => {
+    prepareBankEditor();
+    const documents = [...mocks.documents];
+    mocks.globalReadAfterWrite.mockImplementation(async () => {
+      const fresh = savedBankRead(); mocks.globalData = fresh; return fresh;
     });
-    mocks.documents = [makeDocument(), proof];
-    const lineReturn = {
-      id: "line-return-1",
-      returned_amount: 175,
-      justification: "Saldo no utilizado en la línea POA.",
-      return_proof_document_id: proof.id,
-      return_proof_filename: "Constancia.pdf",
-      status: "DRAFT",
-      validated_at: null,
-    };
-    const report = makeReport({
-      status: REQUEST_RENDITION_REPORT_STATUS.DRAFT,
-      allocation_coverage: [{
-        request_allocation_id: "allocation-1",
-        planned_amount: 300,
-        row_total_amount: 125,
-        paid_base_amount: 300,
-        rendered_amount: 125,
-        expected_return_amount: 175,
-        returned_amount: 175,
-        excess_amount: 0,
-        row_count: 1,
-        has_rows: true,
-        line_return: lineReturn,
-        return_validation_status: LINE_RETURN_VALIDATION_STATUS.VALID,
-      }],
-    });
-    mocks.report = report;
-    mocks.upsertLineReturn.mockResolvedValue(report);
-    mocks.deleteLineReturn.mockResolvedValue({ deleted: true });
-
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest()} />);
-
-    expect(screen.getByText("Devolución registrada")).toBeInTheDocument();
-    expect(screen.getByText("Constancia: Constancia.pdf")).toBeInTheDocument();
-    expect(screen.getByText("Justificación: Saldo no utilizado en la línea POA.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Editar devolución" }));
-    await user.click(screen.getByRole("button", { name: "Guardar devolución de línea" }));
-    expect(mocks.upsertLineReturn).toHaveBeenCalledWith("request-1", "allocation-1", {
-      returned_amount: 175,
-      justification: "Saldo no utilizado en la línea POA.",
-      return_proof_document_id: "return-proof-1",
-    });
-
-    await user.click(screen.getAllByRole("button", { name: "Quitar devolución" })[0]);
-    expect(mocks.deleteLineReturn).toHaveBeenCalledWith("request-1", "allocation-1");
+    const view = render(<StructuredRenditionReportCard request={bankRequest()} />);
+    addBankDraft();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText("Devolución guardada");
+    expect(bankCommand()).toEqual({ evidence_contract_version: 2, expected_report_revision: "a".repeat(64), expected_refund_revision: "0",
+      idempotency_key: expect.any(String), remove_movement_ids: [], movements: [{ id: expect.any(String),
+        actual_amount: "175.00", justification: "Saldo no utilizado", document_ids: ["proof-1"],
+        splits: [{ source_allocation_id: "advance-source-1", origin_execution_id: "advance-execution-1", amount: "175.00", justification: "Saldo no utilizado" }],
+        document_coverage: [{ document_id: "proof-1", scope: "GLOBAL", source_allocation_ids: [] }] }] });
+    // El doble del recurso publica el GET autoritativo igual que el hook real.
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} />);
+    fireEvent.change(screen.getByLabelText("Importe asignado POA-001"), { target: { value: "174" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gestionar transferencias" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quitar transferencia 1" }));
+    expect(screen.getByRole("dialog", { name: "Retirar transferencia" })).toHaveTextContent("No borra el archivo ni revierte una transferencia bancaria");
+    fireEvent.click(screen.getByRole("button", { name: "Conservar operación" }));
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Quitar transferencia 1" }));
+    expect(screen.getByRole("button", { name: "Confirmar quitar operación" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Motivo de retirada"), { target: { value: "Registro duplicado, no hubo otra transferencia" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que no corresponde a una transferencia bancaria real" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar quitar operación" }));
+    fireEvent.click(screen.getByRole("button", { name: "Volver a la tabla" }));
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    expect(bankCommand(1)).toMatchObject({ expected_refund_revision: "1", movements: [],
+      remove_movement_ids: [bankCommand().movements[0].id] });
+    expect(mocks.documents).toEqual(documents);
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+    expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
   });
 
-  it("adjunta constancia de devolución con alcance de la misma línea y la autoselecciona al guardar", async () => {
+  it("ajuste A confirma registro quitado aunque falle readback y reintenta solo lectura", async () => {
+    prepareBankEditor();
+    mocks.globalData = { ...bankRead(), refund_id: "refund", revision: "1", registered: "175.00", pending: "0.00", movements: [{ id: "saved-movement",
+      actual_amount: "175.00", operation_reference: null, justification: "Saldo", document_ids: ["proof-1"],
+      splits: [{ source_allocation_id: "advance-source-1", origin_execution_id: "advance-execution-1", amount: "175.00", amount_pen: "175.00" }] }] };
+    mocks.globalReadAfterWrite.mockRejectedValueOnce(new Error("offline"));
+    mocks.globalRefetch.mockImplementation(async () => ({ ...bankRead(), refund_id: "refund", revision: "2" }));
+    const documents = [...mocks.documents];
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    fireEvent.change(screen.getByLabelText("Importe asignado POA-001"), { target: { value: "174" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gestionar transferencias" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quitar transferencia 1" }));
+    expect(screen.getByRole("button", { name: "Confirmar quitar operación" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Motivo de retirada"), { target: { value: "Registro duplicado, no hubo otra transferencia" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Confirmo que no corresponde a una transferencia bancaria real" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar quitar operación" }));
+    fireEvent.click(screen.getByRole("button", { name: "Volver a la tabla" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/Guardado recibido; confirmación de lectura pendiente/);
+    expect(bankCommand()).toMatchObject({ movements: [], remove_movement_ids: ["saved-movement"] });
+    fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" }));
+    await screen.findByText("Devolución guardada");
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1);
+    expect(mocks.globalRefetch).toHaveBeenCalledTimes(1);
+    expect(mocks.documents).toEqual(documents);
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+  });
+
+  it("G2 no publica readback tardío de guardado tras cambiar la sesión", async () => {
+    prepareBankEditor();
+    const readback = createDeferred<GlobalRefundRead | null>();
+    mocks.globalReadAfterWrite.mockReturnValueOnce(readback.promise);
+    const view = render(<StructuredRenditionReportCard request={bankRequest()} />);
+    addBankDraft();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(mocks.globalReadAfterWrite).toHaveBeenCalledTimes(1));
+    bumpQueryCacheSessionGeneration();
+    view.rerender(<StructuredRenditionReportCard request={bankRequest()} />);
+    await act(async () => readback.reject(new Error("offline")));
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Devolución guardada")).not.toBeInTheDocument();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
+  });
+
+  it("selecciona explícitamente una constancia existente sin cargar archivo en paso 3", async () => {
     const uploadedProof = makeDocument({
       id: "uploaded-return-proof-1",
       document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
@@ -1653,51 +2367,160 @@ describe("StructuredRenditionReportCard", () => {
       safe_filename: "constancia-subida.pdf",
       request_allocation_id: "allocation-1",
     });
-    mocks.documents = [makeDocument()];
-    mocks.uploadDocument.mockResolvedValue(uploadedProof);
-    mocks.upsertLineReturn.mockResolvedValue(makeReport());
-    mocks.report = makeReport({
-      status: REQUEST_RENDITION_REPORT_STATUS.OBSERVED,
-      allocation_coverage: [{
-        request_allocation_id: "allocation-1",
-        planned_amount: 300,
-        row_total_amount: 125,
-        paid_base_amount: 300,
-        rendered_amount: 125,
-        expected_return_amount: 175,
-        returned_amount: 0,
-        excess_amount: 0,
-        row_count: 1,
-        has_rows: true,
-        line_return: null,
-        return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISSING_PROOF,
-      }],
-    });
-
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-    const proofFile = new File(["constancia"], "constancia.pdf", { type: "application/pdf" });
-    await user.upload(screen.getByLabelText(/Adjuntar constancia de devolución para/i), proofFile);
-    expect(await screen.findByText(/Constancia adjuntada y seleccionada para esta línea POA/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Justificación *"), { target: { value: "Saldo no utilizado." } });
-    await user.click(screen.getByRole("button", { name: "Guardar devolución de línea" }));
-
-    await waitFor(() => expect(mocks.uploadDocument).toHaveBeenCalledWith("request-1", {
-      file: proofFile,
-      document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
-      scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION,
-      request_allocation_id: "allocation-1",
-    }));
-    await waitFor(() => expect(mocks.upsertLineReturn).toHaveBeenCalledWith("request-1", "allocation-1", {
-      returned_amount: 175,
-      justification: "Saldo no utilizado.",
-      return_proof_document_id: "uploaded-return-proof-1",
-    }));
+    prepareBankEditor();
+    mocks.documents = [makeDocument(), { ...uploadedProof, scope_type: "REQUEST", request_allocation_id: null }];
+    render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    openBankProofs();
+    expect(screen.getByRole("checkbox", { name: /Constancia subida.pdf/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Constancia subida.pdf/ }));
+    closeBankProofs();
+    fireEvent.change(screen.getByLabelText("Importe asignado POA-001"), { target: { value: "175" } });
+    setBankNote("Saldo no utilizado.");
+    expect(screen.queryByRole("button", { name: "Completar distribución operación 1" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(bankCommand().movements[0]).toMatchObject({ actual_amount: "175.00", document_ids: [uploadedProof.id], justification: "Saldo no utilizado." });
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
   });
 
-  it("muestra el error de carga de constancia de devolución dentro del formulario", async () => {
+  it("phase03 conserva escritura y selección explícita al llegar otro documento sin guardar automáticamente", async () => {
+    prepareBankEditor("10.00");
+    const proof = mocks.documents[1];
+    const request = bankRequest({ status: REQUEST_STATUS.OBSERVED });
+    const { rerender } = render(<StructuredRenditionReportCard request={request} />);
+    addBankDraft("10", "Texto escrito mientras se adjunta.");
+    const amount = screen.getByLabelText("Importe asignado POA-001");
+    mocks.documents = [proof, refundProof("proof-new", { payment_request_id: "request-1", original_filename: "Nueva.pdf" })];
+    rerender(<StructuredRenditionReportCard request={{ ...request }} />);
+    expect(screen.getAllByText("Texto escrito mientras se adjunta.").length).toBeGreaterThan(0);
+    expect(amount).toHaveValue("10");
+    expect(api.patch).not.toHaveBeenCalled();
+    openBankProofs();
+    expect(screen.getByRole("checkbox", { name: /Nueva.pdf/ })).not.toBeChecked();
+    expect(within(screen.getByRole("dialog")).getAllByRole("checkbox")[0]).toBeChecked();
+    closeBankProofs();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(bankCommand().movements[0]).toMatchObject({ actual_amount: "10.00", justification: "Texto escrito mientras se adjunta.", document_ids: ["proof-1"] });
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+  });
+
+  it("phase03 descarta borrador al cambiar solicitud aunque coincida el ID de línea", async () => {
+    prepareBankEditor("10.00");
+    const { rerender } = render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    addBankDraft("10", "Borrador anterior");
+    mocks.report = makeReturnDraftReport({ id: "report-2", request_id: "request-2" });
+    mocks.globalData = bankRead("10.00");
+    mocks.documents = [refundProof("new-proof", { payment_request_id: "request-2" })];
+    rerender(<StructuredRenditionReportCard request={bankRequest({ id: "request-2", status: REQUEST_STATUS.OBSERVED })} />);
+    expect(screen.queryByLabelText("Justificación operación 1")).not.toBeInTheDocument();
+    setBankNote("Borrador nuevo");
+    mocks.documents = [refundProof("old-proof", { payment_request_id: "request-1" })];
+    rerender(<StructuredRenditionReportCard request={bankRequest({ id: "request-2", status: REQUEST_STATUS.OBSERVED })} />);
+    expect(screen.getAllByText("Borrador nuevo").length).toBeGreaterThan(0);
+    openBankProofs();
+    expect(screen.queryByRole("checkbox", { name: /^Constancia/ })).not.toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.refetchDocuments).not.toHaveBeenCalled();
+  });
+
+  it("phase03 conserva selección más reciente cuando se reordena la lista documental", async () => {
+    prepareBankEditor("10.00");
+    const first = refundProof("proof-first", { payment_request_id: "request-1", original_filename: "Primera.pdf" });
+    const second = refundProof("proof-second", { payment_request_id: "request-1", original_filename: "Segunda.pdf" });
+    mocks.documents = [first, second];
+    const view = render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    addBankDraft("10", "Selección reciente");
+    openBankProofs();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Primera.pdf/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Segunda.pdf/ }));
+    mocks.documents = [second, first];
+    view.rerender(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.OBSERVED })} />);
+    expect(screen.getByRole("checkbox", { name: /Segunda.pdf/ })).toBeChecked();
+    closeBankProofs();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(bankCommand().movements[0]).toMatchObject({ actual_amount: "10.00", justification: "Selección reciente", document_ids: ["proof-second"] });
+  });
+
+  it.each(["informe", "sesión", "solo lectura", "desmontaje", "fuente retirada"])("G2 aísla o bloquea el borrador al cambiar %s", async (change) => {
+    prepareBankEditor("10.00");
+    const request = bankRequest({ status: REQUEST_STATUS.OBSERVED });
+    const view = render(<StructuredRenditionReportCard request={request} />);
+    addBankDraft("10", "Texto del contexto anterior");
+    if (change === "desmontaje") view.unmount();
+    else {
+      if (change === "informe") mocks.report = makeReturnDraftReport({ id: "report-next" });
+      if (change === "sesión") bumpQueryCacheSessionGeneration();
+      if (change === "fuente retirada") mocks.globalData = { ...bankRead("10.00"), sources: [], source_fingerprint: "d".repeat(64) };
+      view.rerender(<StructuredRenditionReportCard request={request} readOnly={change === "solo lectura"} />);
+      if (change === "fuente retirada") {
+        expect(screen.getAllByText("Texto del contexto anterior").length).toBeGreaterThan(0);
+        expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+        expect(screen.getByText(/Cambió la versión del servidor/)).toBeInTheDocument();
+      } else expect(screen.queryByText("Texto del contexto anterior", { exact: true })).not.toBeInTheDocument();
+    }
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+    expect(mocks.upsertDocument).not.toHaveBeenCalled();
+    expect(mocks.refetchDocuments).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("phase03 conserva valores guardados como semilla cuando solo cambia la constancia", async () => {
+    prepareBankEditor("10.00");
+    mocks.globalData = { ...bankRead("10.00"), refund_id: "refund", revision: "1", registered: "10.00", pending: "0.00", movements: [{ id: "movement-existing",
+      actual_amount: "10.00", operation_reference: "0000035", justification: "Justificación guardada", document_ids: ["proof-1"],
+      splits: [{ source_allocation_id: "advance-source-1", origin_execution_id: "advance-execution-1", amount: "10.00", amount_pen: "10.00" }] }] };
+    mocks.documents.push(refundProof("proof-replacement", { payment_request_id: "request-1", original_filename: "Nueva.pdf" }));
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    openBankProofs();
+    fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("checkbox")[0]);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Nueva.pdf/ }));
+    closeBankProofs();
+    expect(screen.getAllByText(/Justificación guardada/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    expect(bankCommand().movements[0]).toMatchObject({ id: "movement-existing", actual_amount: "10.00",
+      operation_reference: "0000035", justification: "Justificación guardada", document_ids: ["proof-replacement"] });
+  });
+
+  it("phase03 conserva borrador y selección si falla guardado sin un POST de carga", async () => {
+    prepareBankEditor("10.00");
+    vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline"));
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    addBankDraft("10", "Conservar borrador");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/No se pudo confirmar el guardado/);
+    expect(screen.getAllByText("Conservar borrador").length).toBeGreaterThan(0);
+    expect(screen.getByText("1 general(es) · 0 específica(s)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Seleccionar constancias generales" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Revisar cambios de devolución" })).toBeEnabled();
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(bankCommand().movements[0]).toMatchObject({ actual_amount: "10.00", justification: "Conservar borrador", document_ids: ["proof-1"] });
+  });
+
+  it("G2 bloquea ediciones durante el guardado para conservar exactamente el comando enviado", async () => {
+    prepareBankEditor("10.00");
+    const save = createDeferred<unknown>();
+    vi.mocked(api.patch).mockReturnValueOnce(save.promise);
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    addBankDraft("10", "Texto inicial");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    expect(screen.getByRole("button", { name: "Justificación línea POA-001" })).toBeDisabled();
+    expect(screen.getByLabelText("Importe asignado POA-001")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Importe asignado POA-001"), { target: { value: "9" } });
+    await act(async () => save.resolve({ revision: "receipt" }));
+    expect(bankCommand().movements[0]).toMatchObject({ actual_amount: "10.00", justification: "Texto inicial", document_ids: ["proof-1"] });
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("explica la gestión en paso 2 sin botón muerto en una tarjeta independiente", async () => {
     mocks.documents = [makeDocument()];
     mocks.uploadDocument.mockRejectedValue(new Error("Drive no respondió"));
     mocks.report = makeReport({
@@ -1718,18 +2541,18 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-    const proofFile = new File(["constancia"], "constancia.pdf", { type: "application/pdf" });
-    await user.upload(screen.getByLabelText(/Adjuntar constancia de devolución para/i), proofFile);
-
-    expect(await screen.findByText(/Drive no respondió/i)).toBeInTheDocument();
-    expect(mocks.toastError).toHaveBeenCalledWith("Drive no respondió");
+    prepareBankEditor();
+    mocks.documents = [makeDocument()];
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    expect(screen.getByLabelText("Importe asignado POA-001")).toBeDisabled();
+    openBankProofs();
+    expect(screen.getByText("No hay constancias permanentes elegibles. Adjunta archivos en el Paso 2.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ir a documentos" })).not.toBeInTheDocument();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
   });
 
-  it("no ofrece constancias de otra línea en el registro de devolución", async () => {
+  it("G2 no ofrece constancias ALLOCATION históricas como pruebas de operaciones globales", async () => {
     mocks.documents = [
       makeDocument(),
       makeDocument({
@@ -1757,13 +2580,14 @@ describe("StructuredRenditionReportCard", () => {
       }],
     });
 
-    const user = userEvent.setup();
-    render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
-
-    await user.click(screen.getByRole("button", { name: "Registrar devolución" }));
-
-    expect(screen.queryByText("Constancia otra línea.pdf")).not.toBeInTheDocument();
-    expect(screen.getByText(/Aún no hay constancia activa para esta línea POA/i)).toBeInTheDocument();
+    const historicalDocuments = [...mocks.documents];
+    prepareBankEditor();
+    mocks.documents = historicalDocuments;
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    openBankProofs();
+    expect(screen.queryByRole("checkbox", { name: /Constancia otra línea.pdf/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No hay constancias permanentes elegibles. Adjunta archivos en el Paso 2.")).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("bloquea generación cuando backend reporta pendiente de devolución por línea", async () => {
@@ -1784,11 +2608,123 @@ describe("StructuredRenditionReportCard", () => {
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    await user.click(screen.getByRole("button", { name: "Validar informe" }));
+    await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
 
     expect(await screen.findByText("Devolución requerida")).toBeInTheDocument();
-    expect(screen.getAllByText(/Valida informe para determinar devolución total/i).length).toBeGreaterThan(0);
+    expect(within(screen.getByTestId("rendition-readiness-checklist")).getByText(/La devolución general se consulta como operaciones bancarias/)).toBeInTheDocument();
+    expect(mocks.validateReport).toHaveBeenCalledWith("request-1");
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
+  });
+
+  it("G2 deriva a Documentos globales sin perder importe real ni justificación", async () => {
+    prepareBankEditor("10.00");
+    const manage = vi.fn();
+    render(<StructuredRenditionReportCard request={bankRequest()} onManageGlobalReturnDocuments={manage} />);
+    addBankDraft("10", "Conservar texto");
+    expect(screen.getByLabelText("Importe asignado POA-001")).toHaveValue("10");
+    fireEvent.click(screen.getByRole("button", { name: "Ir al Paso 2 para adjuntar constancias" }));
+    expect(manage).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText("Conservar texto").length).toBeGreaterThan(0);
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(mocks.uploadDocument).not.toHaveBeenCalled();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+  });
+
+  it("G2 no reescribe importe real 30 cuando la fuente requerida cambia a 12", async () => {
+    prepareBankEditor("30.00");
+    const request = bankRequest({ status: REQUEST_STATUS.OBSERVED });
+    const view = render(<StructuredRenditionReportCard request={request} />);
+    addBankDraft("30", "Texto previo");
+    mocks.globalData = { ...bankRead("12.00"), source_fingerprint: "d".repeat(64) };
+    view.rerender(<StructuredRenditionReportCard request={request} />);
+    expect(screen.getByLabelText("Importe asignado POA-001")).toHaveValue("30");
+    expect(screen.getAllByText("Texto previo").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Cambió la versión del servidor/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("ajuste A bloquea importe desconocido y selección eliminada sin convertirlos en cero", async () => {
+    prepareBankEditor();
+    const request = bankRequest({ status: REQUEST_STATUS.OBSERVED });
+    const view = render(<StructuredRenditionReportCard request={request} />);
+    addBankDraft("175", "Conservar");
+    mocks.documents = mocks.documents.map(doc => doc.id === "proof-1" ? { ...doc, deleted_at: "2026-10-20" } : doc);
+    view.rerender(<StructuredRenditionReportCard request={request} />);
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(screen.getByText(/alguna ya no es elegible/)).toBeInTheDocument();
+    mocks.globalData = { ...bankRead(), source_fingerprint: null };
+    view.rerender(<StructuredRenditionReportCard request={request} />);
+    expect(screen.getByLabelText("Importe asignado POA-001")).toHaveValue("175");
+    expect(screen.getAllByText("Conservar").length).toBeGreaterThan(0);
+    expect(screen.getByText(/fuente original está pendiente de lectura/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+  });
+
+  it("ajuste A excluye OTHER, PAYMENT_PROOF, EXTRA, eliminados y constancias ajenas", async () => {
+    prepareBankEditor();
+    const proof = refundProof("valid", { payment_request_id: "request-1", original_filename: "Elegible.pdf" });
+    mocks.documents = [proof,
+      { ...proof, id: "other", document_category: "OTHER", original_filename: "Other.pdf" },
+      { ...proof, id: "payment", document_category: "PAYMENT_PROOF", original_filename: "Payment.pdf" },
+      { ...proof, id: "extra", document_purpose: "EXTRA", original_filename: "Extra.pdf" },
+      { ...proof, id: "foreign", payment_request_id: "foreign", original_filename: "Foreign.pdf" },
+      { ...proof, id: "other-line", scope_type: "ALLOCATION", request_allocation_id: "other-line", original_filename: "OtherLine.pdf" },
+      { ...proof, id: "deleted", deleted_at: "2026-10-20", original_filename: "Deleted.pdf" },
+    ];
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    openBankProofs();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: /Elegible.pdf/ })).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it.each(["SOLICITANTE_EPE", "GIOF_GESTOR", "AUDITOR_DIRECCION", "ADMIN_SISTEMA"])(
+    "LEGACY_VIEW_READONLY conserva importes y documento histórico sin escribir para %s", (role) => {
+      useAuthStore.setState({ user: { id: "user-1", firstName: "Actor", lastName: "Histórico", email: null,
+        documentNumber: "synthetic", role: { code: role, name: role }, onboardingCompleted: true, authSource: "LOCAL" }, accessToken: "synthetic-offline" });
+      mocks.report = makeReturnDraftReport({ allocation_coverage: [{ request_allocation_id: "allocation-1",
+        planned_amount: 300, paid_base_amount: 300, row_total_amount: 125, rendered_amount: 125,
+        expected_return_amount: 175, returned_amount: 175, excess_amount: 0, row_count: 1, has_rows: true,
+        return_validation_status: "VALID", line_return: { id: "historical-return", returned_amount: 175,
+          justification: "Saldo histórico conservado", return_proof_document_id: "proof-legacy",
+          return_proof_filename: "Histórica.pdf", status: "VALIDATED", validated_at: "2026-06-03" } }] });
+      mocks.documents.push(makeDocument({ id: "proof-legacy", document_category: "RETURN_PROOF", original_filename: "Histórica.pdf" }));
+      const snapshot = structuredClone(mocks.report);
+      render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.PAID })} readOnly />);
+      expect(screen.getByText("Constancia: Histórica.pdf")).toBeInTheDocument();
+      expect(screen.getByText("Justificación: Saldo histórico conservado")).toBeInTheDocument();
+      expect(screen.getByText(/Monto: S\/.*175\.00/)).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Registrar devolución|Editar devolución|Quitar registro de devolución|Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+      expect(mocks.report).toEqual(snapshot);
+      expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+      expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+  it("G2 schema ausente conserva historia LINE y bloquea escritura sin inventar cero", () => {
+    prepareBankEditor();
+    mocks.report = makeReturnDraftReport();
+    mocks.report.allocation_coverage[0].line_return = { id: "historical", returned_amount: 10,
+      justification: "Historia intacta", return_proof_document_id: "legacy-proof", return_proof_filename: "Histórica.pdf",
+      status: "DRAFT", validated_at: null };
+    mocks.globalData = null;
+    mocks.globalError = "Configuración de devolución global pendiente. Los demás datos de la solicitud siguen disponibles.";
+    render(<StructuredRenditionReportCard request={bankRequest()} />);
+    const summary = within(screen.getByRole("region", { name: "Devolución global" }));
+    expect(summary.getAllByText("Pendiente de lectura")).toHaveLength(3);
+    expect(summary.getByText("Configuración de devolución global pendiente. Los demás datos de la solicitud siguen disponibles.")).toHaveAttribute("role", "alert");
+    expect(screen.getByText("Justificación: Historia intacta")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Guardar devolución|Editar devolución|Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
+    expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
+    expect(mocks.deleteLineReturn).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("notifica la preparación una sola vez aunque el padre use un callback inline", async () => {

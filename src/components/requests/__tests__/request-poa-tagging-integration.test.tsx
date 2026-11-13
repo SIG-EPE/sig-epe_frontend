@@ -73,11 +73,12 @@ function json(data: unknown) {
   return new Response(JSON.stringify({ data }), { headers: { "Content-Type": "application/json" } });
 }
 
-function server(batchSize = 1, uploadFirst = false) {
+function server(batchSize = 1, uploadFirst = false, category: RequestDocument["document_category"] = "RECEIPT") {
   let currentReview = structuredClone(review);
   const documents = Array.from({ length: batchSize }, (_, index) => batchSize === 1 ? document : {
     ...document, id: `document-${index}`, original_filename: `receipt-${index}.pdf`, safe_filename: `receipt-${index}.pdf`,
   });
+  documents.forEach((doc, index) => { documents[index] = { ...doc, document_category: category }; });
   let reviews = documents.map((doc, index) => batchSize === 1 ? currentReview : {
     ...structuredClone(review), receipt: { ...review.receipt, id: `receipt-${index}`, document_id: doc.id, request_allocation_id: null },
   });
@@ -132,11 +133,13 @@ function server(batchSize = 1, uploadFirst = false) {
   }));
   return {
     calls,
+    setDocuments: (next: RequestDocument[]) => { documents.splice(0, documents.length, ...next); },
     setReport: (next: RequestRenditionReport | null) => { currentReport = next; },
     setReportResponse: (next: () => Promise<Response>) => { reportResponse = next; },
     setReceiptResponse: (next: () => Promise<Response>) => { receiptResponse = next; },
     failPatch: (status: number) => { patchStatus = status; },
     getReview: () => currentReview,
+    setReview: (next: RequestReceiptReview) => { currentReview = next; },
     getReviews: () => reviews,
     failures,
     afterPatch: (next: () => Promise<void>) => { afterPatch = next; },
@@ -172,6 +175,55 @@ describe("individual POA tagging with real report/receipt hooks, card and PATCH 
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); clearQueryCache(); useAuthStore.getState().clearAuth(); });
+
+  it.each(["RECEIPT", "INVOICE", "PROFESSIONAL_FEE_RECEIPT", "SALES_RECEIPT", "CASH_RECEIPT"] as const)(
+    "existing %s is taggable without reupload, one POA and four POAs 10/20/20/10",
+    async (category) => {
+      for (const count of [1, 4]) {
+        const fixture = server(count, false, category);
+        const amounts = count === 1 ? [60] : [10, 20, 20, 10];
+        if (count === 1) fixture.setReview({ ...review, receipt: { ...review.receipt, request_allocation_id: null, amount: 60 } });
+        else fixture.setReviews(fixture.getReviews().map((item, index) => ({ ...item, receipt: { ...item.receipt, amount: amounts[index] } })));
+        const allocations = amounts.map((amount, index) => ({ ...request.allocations![0], amount,
+          id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, sort_order: index + 1 }));
+        render(<ConnectedCard currentRequest={{ ...request, requested_amount: 60, allocations }} />);
+        await waitFor(() => expect(screen.getByTestId("resources")).toHaveTextContent("settled"));
+        const user = userEvent.setup();
+        for (let index = 0; index < count; index++) {
+          const filename = count === 1 ? "receipt.pdf" : `receipt-${index}.pdf`;
+          await user.click(await screen.findByRole("combobox", { name: `POA de ${filename}` }));
+          expect(screen.getAllByRole("option")).toHaveLength(count);
+          await user.click(screen.getByRole("option", { name: new RegExp(`Línea ${index + 1}:`) }));
+          await user.click(screen.getByRole("button", { name: `Guardar POA de ${filename}` }));
+          await waitFor(() => expect(within(screen.getAllByTestId("settlement-receipt-group")[index])
+            .getByRole("link", { name: `Ver documento ${filename}` })).toBeInTheDocument());
+        }
+        expect(screen.getAllByRole("link", { name: /Ver documento receipt/ })).toHaveLength(count);
+        expect(fixture.calls.filter((call) => call.method !== "GET").every((call) => call.method === "PATCH")).toBe(true);
+        const patches = fixture.calls.filter((call) => call.method === "PATCH");
+        expect(patches).toHaveLength(count);
+        expect(patches.map((call) => JSON.parse(String(call.init?.body)))).toEqual(allocations.map((allocation) => ({ request_allocation_id: allocation.id })));
+        expect(screen.getAllByTestId("settlement-receipt-group").every((group) => within(group).getAllByRole("link", { name: /Ver documento/ }).length === 1)).toBe(true);
+        cleanup(); clearQueryCache();
+      }
+    }, 20000,
+  );
+
+  it.each(["readOnly", "EXTRA", "deleted", "temporary", "foreign", "QUOTATION", "OTHER"] as const)(
+    "excludes %s from POA tagging without broadening fiscal policy",
+    async (guard) => {
+      const fixture = server(1, false, "INVOICE");
+      fixture.setDocuments([{ ...document, document_category: guard === "QUOTATION" || guard === "OTHER" ? guard : "INVOICE",
+        document_purpose: guard === "EXTRA" ? "EXTRA" : undefined,
+        deleted_at: guard === "deleted" ? "2026-10-01T00:00:00Z" : null,
+        upload_status: guard === "temporary" ? "TEMPORARY" : "PERMANENT",
+        payment_request_id: guard === "foreign" ? "foreign-request" : request.id }]);
+      render(<ConnectedCard readOnly={guard === "readOnly"} />);
+      await waitFor(() => expect(screen.getByTestId("resources")).toHaveTextContent("settled"));
+      expect(screen.queryByRole("combobox", { name: "POA de receipt.pdf" })).not.toBeInTheDocument();
+      expectNoMutations(fixture.calls);
+    },
+  );
 
   it.each(["receipt", "document"])("loaded OCR report row identified by %s blocks tags after reconciliation", async (identity) => {
     const fixture = server();
@@ -355,11 +407,14 @@ describe("individual POA tagging with real report/receipt hooks, card and PATCH 
     const user = userEvent.setup();
     await waitFor(() => expect(screen.getByTestId("resources")).toHaveTextContent("settled"));
     await user.click(screen.getByRole("combobox", { name: /categoría/i }));
-    await user.click(screen.getByRole("option", { name: /^comprobante$/i }));
+    expect(screen.queryByRole("option", { name: /^comprobante$/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /^factura$/i }));
+    fireEvent.click(screen.getByLabelText("Archivo"));
+    await user.click(screen.getByRole("button", { name: "Entendido, seleccionar archivo" }));
     const files = Array.from({ length: 7 }, (_, index) => new File([`fixture-${index}`], `receipt-${index}.pdf`, { type: "application/pdf" }));
     const queueKeys = vi.spyOn(crypto, "randomUUID");
     // Una sola selección, sin escoger POA ni sustituir el hook/cola de carga reales.
-    await user.upload(screen.getByLabelText("Archivo"), files);
+    fireEvent.change(screen.getByLabelText("Archivo"), { target: { files } });
     const keys = queueKeys.mock.results.map((result) => result.value as string);
     expect(keys).toHaveLength(7);
     expect(new Set(keys).size).toBe(7);
@@ -373,7 +428,7 @@ describe("individual POA tagging with real report/receipt hooks, card and PATCH 
       expect(call.init?.body).toBeInstanceOf(FormData);
       const form = call.init!.body as FormData;
       expect(Array.from(form.keys()).sort()).toEqual(["document_category", "file"]);
-      expect(form.get("document_category")).toBe("RECEIPT");
+      expect(form.get("document_category")).toBe("INVOICE");
       expect(form.get("file")).toBe(files[index]);
       expect(new Headers(call.init?.headers).get("Idempotency-Key")).toBe(keys[index]);
     });

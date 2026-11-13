@@ -1,6 +1,12 @@
 "use client";
+import { useGlobalRefund } from "@/hooks/use-global-refund";
+import { globalRefundReportSource } from "@/lib/global-refund";
+import { isRenditionCollectionReady } from "@/lib/rendition-resource-availability";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
+import type { RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { GlobalRefundEditorDraft } from "./global-refund-editor";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
@@ -105,6 +111,7 @@ import { BudgetPreviewCard } from "./budget-preview-card";
 import { PlanningLineSelector } from "./planning-line-selector";
 import { RequestTypeSelector } from "./request-type-selector";
 import { RequestDocumentsCard } from "./request-documents-card";
+import type { ReceiptSourceTarget } from "@/types/requests";
 import { SettlementContextCard } from "./settlement-context-card";
 import { SettlementPreparationFlow } from "./settlement-preparation/settlement-preparation-flow";
 import {
@@ -113,6 +120,7 @@ import {
 } from "./settlement-preparation/settlement-budget-classification";
 import { SettlementUploadProgressPanel } from "./settlement-preparation/settlement-upload-progress-panel";
 import { StructuredRenditionReportCard } from "./structured-rendition-report-card";
+import type { ReportPresentationContext } from "@/types/workbook-preview";
 import { SupplierFields } from "./supplier-fields";
 import {
   resolveSupplierIdentity,
@@ -791,6 +799,7 @@ export const REQUEST_BUDGET_CEILING_BLOCK_MESSAGE =
   "El monto supera el techo presupuestal disponible de la unidad orgánica. Ajusta el monto o selecciona otra línea POA antes de continuar.";
 
 interface RequestFormProps {
+  presentationContext?: ReportPresentationContext;
   initialRequest?: RequestFormRequest;
   mode?: "create" | "edit";
   activeStep?: RequestEditStep;
@@ -803,6 +812,7 @@ interface RequestFormProps {
 }
 
 export function RequestForm({
+  presentationContext = "requester",
   initialRequest,
   mode = "create",
   activeStep = REQUEST_EDIT_STEP.DATA,
@@ -815,15 +825,23 @@ export function RequestForm({
 }: RequestFormProps) {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const guidedSession = useAuthStore(() => getQueryCacheAuthNamespace());
   const [draftId, setDraftId] = useState<string | null>(
     initialRequest?.id ?? null,
   );
   const [currentRequest, setCurrentRequest] = useState<RequestFormRequest | null>(
     initialRequest ?? null,
   );
+  const receiptTargetContext = JSON.stringify([guidedSession, user?.id, user?.role?.code, initialRequest?.id, currentRequest?.id, currentRequest?.status, currentRequest?.giof_work?.assignmentVersion]);
+  const [receiptTargetState, setReceiptTargetState] = useState<{ context: string; target: ReceiptSourceTarget } | null>(null);
+  if (receiptTargetState && receiptTargetState.context !== receiptTargetContext) setReceiptTargetState(null);
+  const receiptSourceTarget = receiptTargetState?.context === receiptTargetContext ? receiptTargetState.target : null;
+  const sourceTargetMounted = useRef(true);
+  useEffect(() => { sourceTargetMounted.current = true; return () => { sourceTargetMounted.current = false; }; }, []);
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
   const [documentStepErrors, setDocumentStepErrors] = useState<string[]>([]);
   const [isNavigatingStep, setIsNavigatingStep] = useState(false);
+  const pendingSettlementTarget = useRef<{ step: RequestEditStep; id: string; requestId: string; actorKey: string } | null>(null);
   const [pendingAction, setPendingAction] = useState<"save" | "submit" | null>(
     null,
   );
@@ -958,6 +976,10 @@ export function RequestForm({
     draftId ?? undefined,
     isAdvanceSettlement && mode === "edit",
   );
+  const globalRefundResource = useGlobalRefund(draftId ?? "",
+    isAdvanceSettlement && Boolean(renditionReport.report) && Boolean(currentRequest)
+      && (currentRequest?.status === REQUEST_STATUS.DRAFT || currentRequest?.status === REQUEST_STATUS.OBSERVED),
+    globalRefundReportSource(renditionReport.report));
   const documentUploadQueue = useRequestDocumentUploadQueue({
     requestId: draftId ?? undefined,
     requestType: effectiveRequestType,
@@ -966,7 +988,7 @@ export function RequestForm({
     upsertDocument: reviewDocuments.upsertDocument,
     commitSupplierEvidence: supplierEvidence.commitEvidence,
     refreshDocuments: () => Promise.all([
-      reviewDocuments.refetch({ background: true }),
+      reviewDocuments.refetch({ background: true, throwOnError: true }),
       isAdvanceSettlement ? renditionReport.refetchOrThrow({ background: true }) : undefined,
     ]).then(() => undefined),
     refreshSupplierEvidence: supplierEvidence.refetch,
@@ -1038,7 +1060,7 @@ export function RequestForm({
 
   async function refreshDocumentsAndStructuredReport(): Promise<void> {
     await Promise.all([
-      reviewDocuments.refetch({ background: true }),
+      reviewDocuments.refetch({ background: true, throwOnError: true }),
     ]);
   }
   const hasBudgetCeilingSubmitError = dataStepBlockingMessages.includes(
@@ -1067,11 +1089,63 @@ export function RequestForm({
     isAdvanceSettlement && (currentRequest?.allocations?.length ?? 0) === 0
       ? (settlementContext?.original_advance.allocations ?? [])
       : [];
+  const [returnDocumentsTarget, setReturnDocumentsTarget] = useState<{ requestId: string; allocationId: string } | null>(null);
+  // Borrador financiero solo en memoria del editor padre, nunca en URL/storage/cache.
+  const globalRefundDraftStorage = useRef<GlobalRefundEditorDraft | null>(null);
+  useEffect(() => {
+    if (!returnDocumentsTarget) return;
+    if (returnDocumentsTarget.requestId !== currentRequest?.id) {
+      setReturnDocumentsTarget(null);
+      return;
+    }
+    if (activeStep !== REQUEST_EDIT_STEP.DOCUMENTS) return;
+    const target = document.getElementById(`return-proof-documents-${returnDocumentsTarget.allocationId}`);
+    if (!target || target.closest('[hidden], [aria-hidden="true"]')) return;
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+    setReturnDocumentsTarget(null);
+  }, [activeStep, currentRequest?.id, returnDocumentsTarget]);
   const settlementPreparationExperience = getSettlementPreparationExperience({
     mode,
     requestType: effectiveRequestType,
     status: currentRequest?.status ?? initialRequest?.status ?? null,
   });
+  // La época pertenece al contexto real; los ecos del padre no crean versiones.
+  const guidedScopeKey = JSON.stringify([guidedSession, user?.id, user?.role?.code,
+    initialRequest?.id, currentRequest?.id, currentRequest?.status, currentRequest?.giof_work?.assignmentVersion,
+    renditionReport.report, reviewDocuments.documents, reviewReceipts.receipts,
+    globalRefundResource.data, globalRefundResource.loading, globalRefundResource.error,
+    renditionReport.isLoading, renditionReport.isRefreshing, renditionReport.error?.message,
+    reviewDocuments.hasFetched, reviewReceipts.hasFetched,
+    reviewDocuments.isLoading, reviewDocuments.isRefreshing, reviewDocuments.error?.message,
+    reviewReceipts.isLoading, reviewReceipts.isRefreshing, reviewReceipts.error?.message]);
+  const guidedScope = useRef({ key: guidedScopeKey });
+  if (guidedScope.current.key !== guidedScopeKey) guidedScope.current = { key: guidedScopeKey };
+  const currentGuidedScope = guidedScope.current;
+  const guidedActorKey = JSON.stringify([guidedSession, user?.id, user?.role?.code,
+    currentRequest?.id, currentRequest?.giof_work?.assignmentVersion]);
+  const [guidedState, setGuidedState] = useState<{ scope: object; snapshot: RenditionGuidedSnapshot } | null>(null);
+  const acceptedGuidance = useRef<typeof guidedState>(null);
+  if (acceptedGuidance.current?.scope !== currentGuidedScope) acceptedGuidance.current = null;
+  if (guidedState && guidedState.scope !== currentGuidedScope) setGuidedState(null);
+  const guidedSnapshot = guidedState?.scope === currentGuidedScope ? guidedState.snapshot : undefined;
+  function handleStructuredReadiness(ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot): void {
+    if (guidedScope.current !== currentGuidedScope || currentRequest?.id !== initialRequest?.id) return;
+    if (snapshot && snapshot.requestId !== currentRequest?.id) return;
+    const accepted = acceptedGuidance.current;
+    if (snapshot && accepted?.scope === currentGuidedScope && accepted.snapshot.context === snapshot.context
+      && Number(accepted.snapshot.frame) >= Number(snapshot.frame)) return;
+    acceptedGuidance.current = snapshot ? { scope: currentGuidedScope, snapshot } : null;
+    setStructuredReportReady(ready);
+    setStructuredReportMessages(previous => previous.join("\n") === messages.join("\n") ? previous : [...messages]);
+    setGuidedState(previous => {
+      if (!snapshot) return previous === null ? previous : null;
+      if (previous?.scope === currentGuidedScope && previous.snapshot.context === snapshot.context
+        && Number(previous.snapshot.frame) >= Number(snapshot.frame)) return previous;
+      return { scope: currentGuidedScope, snapshot: { ...snapshot, items: snapshot.items.map(item => ({ ...item })),
+        finance: { ...snapshot.finance }, draft: snapshot.draft ? { ...snapshot.draft } : null } };
+    });
+  }
   const settlementPreparationVm =
     currentRequest && isAdvanceSettlement
       ? buildSettlementPreparationVm({
@@ -1080,13 +1154,15 @@ export function RequestForm({
           documents: reviewDocuments.documents,
           receipts: reviewReceipts.receipts,
           report: renditionReport.report,
+          globalRefund: globalRefundResource,
+          guidedSnapshot,
           resourcesReady:
-            !reviewDocuments.isLoading &&
-            !reviewReceipts.isLoading &&
-            !renditionReport.isLoading &&
-            !reviewDocuments.error &&
-            !reviewReceipts.error &&
-            !renditionReport.error,
+            isRenditionCollectionReady(reviewDocuments) &&
+            isRenditionCollectionReady(reviewReceipts) &&
+            renditionReport.report?.request_id === currentRequest.id &&
+            !renditionReport.isLoading && !renditionReport.isRefreshing && !renditionReport.error &&
+            !globalRefundResource.loading && !globalRefundResource.error && Boolean(globalRefundResource.data),
+          resourceError: Boolean(reviewDocuments.error || reviewReceipts.error || renditionReport.error || globalRefundResource.error),
           requestDataComplete: hasCompleteRequestData,
           documentChecklistComplete: authoritativeChecklist.isComplete,
           progressResourcesReady:
@@ -1134,7 +1210,11 @@ export function RequestForm({
 
   useEffect(() => {
     setIsNavigatingStep(false);
-  }, [activeStep]);
+    const pending = pendingSettlementTarget.current;
+    if (!pending || pending.step !== activeStep) return;
+    if (pending.requestId !== currentRequest?.id || pending.actorKey !== guidedActorKey) { pendingSettlementTarget.current = null; return; }
+    if (focusSettlementTarget(pending.id)) pendingSettlementTarget.current = null;
+  }, [activeStep, currentRequest?.id, guidedActorKey, guidedSnapshot?.frame]);
 
   useEffect(() => {
     if (form.getValues("request_type") === REQUEST_TYPE.SUPPLIER_PAYMENT)
@@ -1279,7 +1359,7 @@ export function RequestForm({
     setIsNavigatingStep(true);
     const hash = targetId ? `#${targetId}` : "";
     router.push(
-      `${ROUTES.REQUESTS}/${requestId}/edit?step=${step}${hash}` as Parameters<
+      `${ROUTES.REQUESTS}/${requestId}/edit?step=${step}${presentationContext === "giof" ? "&context=operational" : ""}${hash}` as Parameters<
         typeof router.push
       >[0],
     );
@@ -1301,30 +1381,54 @@ export function RequestForm({
   function handleSettlementPendingNavigation(
     item: NonNullable<typeof settlementPreparationVm>["pendingItems"][number],
   ): void {
+    if (isBusy || !currentRequest) return;
     const targetStep = toRequestEditStep(item.targetStep);
-    const lineTask = item.allocationId
-      ? settlementPreparationVm?.lineTasks.find(
-          (task) => task.id === item.allocationId,
-        )
-      : null;
     const targetId =
-      lineTask?.state === "needs-confirmation" ||
-      lineTask?.state === "needs-report-row"
+      item.targetId ?? (targetStep === REQUEST_EDIT_STEP.REVIEW
         ? "structured-rendition-report-card"
         : item.allocationId
-          ? `settlement-task-${item.allocationId}`
+          ? item.targetId ?? `settlement-documents-${item.allocationId}`
           : targetStep === REQUEST_EDIT_STEP.DATA
             ? "request-form"
-            : "documents";
+             : "documents");
 
     if (targetStep !== activeStep) {
+      if (!validateStepNavigation(targetStep)) return;
+      pendingSettlementTarget.current = { step: targetStep, id: targetId, requestId: currentRequest.id, actorKey: guidedActorKey };
       navigateToStep(targetStep, draftId, targetId);
       return;
     }
 
-    const target = document.getElementById(targetId);
-    target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-    target?.focus({ preventScroll: true });
+    focusSettlementTarget(targetId);
+  }
+
+  function focusSettlementTarget(id: string): boolean {
+    const anchor = document.getElementById(id);
+    // La tarea de adjuntar enfoca el control autorizado, no solo su contenedor.
+    const target = id === "global-return-proof-upload"
+      ? anchor?.querySelector<HTMLInputElement>('input[type="file"]:not(:disabled)')
+      : anchor;
+    if (!target || target.matches(":disabled") || target.closest('[hidden], [aria-hidden="true"]')) return false;
+    // Abre el grupo mediante su control existente, conservando el borrador del editor.
+    let revealed = false;
+    for (let ancestor = target.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement && !ancestor.open) {
+        ancestor.querySelector<HTMLElement>(":scope > summary")?.click();
+        revealed = true;
+      }
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    if (target.hasAttribute("data-guided-detail")) target.click();
+    if (revealed) {
+      const scope = guidedScope.current;
+      requestAnimationFrame(() => {
+        if (scope !== guidedScope.current || !target.isConnected || target.closest('[hidden], [aria-hidden="true"]')) return;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      });
+    }
+    return true;
   }
 
   function focusStructuredReportActions(): void {
@@ -1532,7 +1636,7 @@ export function RequestForm({
       if (mode === "create") {
         setIsNavigatingStep(true);
         router.push(
-          `${ROUTES.REQUESTS}/${saved.id}/edit?step=${REQUEST_EDIT_STEP.DOCUMENTS}` as Parameters<
+          `${ROUTES.REQUESTS}/${saved.id}/edit?step=${REQUEST_EDIT_STEP.DOCUMENTS}${presentationContext === "giof" ? "&context=operational" : ""}` as Parameters<
             typeof router.push
           >[0],
         );
@@ -2249,6 +2353,7 @@ export function RequestForm({
 
     return (
       <StructuredRenditionReportCard
+        presentationContext={presentationContext}
         request={currentRequest}
         guidanceAllocations={settlementGuidanceAllocations}
         hideBudgetClassification={
@@ -2258,10 +2363,20 @@ export function RequestForm({
         reportResource={renditionReport}
         documentsResource={reviewDocuments}
         receiptsResource={reviewReceipts}
-        onReadinessChange={(ready, messages) => {
-          setStructuredReportReady(ready);
-          setStructuredReportMessages(messages);
+        globalRefundDraftStorage={globalRefundDraftStorage}
+        onEditReceiptSource={target => {
+          if (!sourceTargetMounted.current || guidedScope.current !== currentGuidedScope || target.requestId !== currentRequest.id || currentRequest.id !== initialRequest?.id) return;
+          setReceiptTargetState({ context: receiptTargetContext, target });
+          navigateToStep(REQUEST_EDIT_STEP.DOCUMENTS, currentRequest.id);
         }}
+        globalRefundResource={globalRefundResource}
+        onManageGlobalReturnDocuments={() => navigateToStep(REQUEST_EDIT_STEP.DOCUMENTS, currentRequest.id)}
+        onManageReturnDocuments={(allocationId) => {
+          setReturnDocumentsTarget({ requestId: currentRequest.id, allocationId });
+          navigateToStep(REQUEST_EDIT_STEP.DOCUMENTS, currentRequest.id);
+        }}
+        onReadinessChange={handleStructuredReadiness}
+        guidedReplacement={settlementPreparationExperience === SETTLEMENT_PREPARATION_EXPERIENCE.V2_FOUNDATION ? settlementPreparationVm?.progress?.guided : undefined}
         onLockChange={setStructuredReportLocked}
       />
     );
@@ -2278,6 +2393,8 @@ export function RequestForm({
         {includeSettlementContext && renderSettlementContextState()}
         <RequestDocumentsCard
           request={currentRequest}
+          receiptSourceTarget={receiptSourceTarget}
+          onReceiptSourceTargetConsumed={() => setReceiptTargetState(null)}
           guidanceAllocations={settlementGuidanceAllocations}
           structuredReportLocked={structuredReportLocked}
           documents={reviewDocuments.documents}
@@ -2286,6 +2403,7 @@ export function RequestForm({
           documentsResource={reviewDocuments}
           receiptsResource={reviewReceipts}
           reportResource={renditionReport}
+          globalRefundResource={globalRefundResource}
           supplierEvidenceResource={supplierEvidence}
           onDocumentsChanged={refreshDocumentsAndStructuredReport}
           uploadQueue={documentUploadQueue}
@@ -2678,6 +2796,7 @@ export function RequestForm({
               documentsResource={reviewDocuments}
               receiptsResource={reviewReceipts}
               reportResource={renditionReport}
+              globalRefundResource={globalRefundResource}
               supplierEvidenceResource={supplierEvidence}
               onDocumentsChanged={refreshDocumentsAndStructuredReport}
               uploadQueue={documentUploadQueue}
@@ -2686,16 +2805,16 @@ export function RequestForm({
             {currentRequest.request_type ===
               REQUEST_TYPE.ADVANCE_SETTLEMENT && (
               <StructuredRenditionReportCard
+                presentationContext={presentationContext}
                 request={currentRequest}
                 readOnly
                 guidanceAllocations={settlementGuidanceAllocations}
                 reportResource={renditionReport}
+                globalRefundResource={globalRefundResource}
                 documentsResource={reviewDocuments}
                 receiptsResource={reviewReceipts}
-                onReadinessChange={(ready, messages) => {
-                  setStructuredReportReady(ready);
-                  setStructuredReportMessages(messages);
-                }}
+                onReadinessChange={handleStructuredReadiness}
+                guidedReplacement={settlementPreparationExperience === SETTLEMENT_PREPARATION_EXPERIENCE.V2_FOUNDATION ? settlementPreparationVm?.progress?.guided : undefined}
                 onLockChange={setStructuredReportLocked}
               />
             )}

@@ -39,13 +39,20 @@ export function supplierPayeeConsentKey(source: SupplierPayeeSource & { id: stri
     source.beneficiary_document_number, source.beneficiary_name]);
 }
 
+/** Formato compartido del proyecto; CE mantiene compatibilidad de 6–12 caracteres. */
+export function isValidPartyDocumentNumber(type: unknown, number: unknown): boolean {
+  if (typeof number !== "string") return false;
+  return type === "RUC" ? /^[0-9]{11}$/.test(number) : type === "DNI" ? /^[0-9]{8}$/.test(number)
+    : type === "CE" && /^[A-Z0-9]{6,12}$/.test(number);
+}
+
 export function resolveSupplierIdentity(source: SupplierIdentitySource): SupplierIdentity | null {
   const typed = source.supplier_document_type != null || source.supplier_document_number != null;
   const type = typed ? source.supplier_document_type?.trim().toUpperCase() : BENEFICIARY_DOCUMENT_TYPE.RUC;
   const number = (typed ? source.supplier_document_number : source.supplier_ruc)?.trim().toUpperCase() ?? "";
   const name = source.supplier_name?.trim() ?? "";
   if (!name || name.length > 255) return null;
-  if (type === "RUC" && /^\d{11}$/.test(number) || type === "DNI" && /^\d{8}$/.test(number) || type === "CE" && /^[A-Z0-9]{6,12}$/.test(number)) {
+  if (isValidPartyDocumentNumber(type, number)) {
     return { supplier_document_type: type as BeneficiaryDocumentType, supplier_document_number: number, supplier_name: name };
   }
   return null;

@@ -848,9 +848,10 @@ export function RequestDetailPage() {
         </Card>
       )}
 
-      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
+      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly presentationContext={!isPersonalContext && (searchParams.get("context") === "operational" || shouldProcess) ? "giof" : request.requester_id === user?.id ? "requester" : "giof"} reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
 
-      <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} receiptsResource={requestReceipts} />
+      <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} receiptsResource={requestReceipts} reportResource={isAdvanceSettlement ? structuredReportState : undefined}
+        presentationContext={!isPersonalContext && (searchParams.get("context") === "operational" || shouldProcess) ? "giof" : request.requester_id === user?.id ? "requester" : undefined} />
       {showExtraManagement && request.status !== "DRAFT" && <RequestExtraDocumentsModal
         key={`${request.id}:${user?.id}:${roleCode}:${searchParams.get("manageExtra")}`}
         initialOpen={searchParams.get("manageExtra") === "1"}

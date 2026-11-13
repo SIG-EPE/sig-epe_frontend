@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   extraModal: vi.fn(),
   leaseOptions: vi.fn(),
   documentsCard: vi.fn(),
+  reportCard: vi.fn(),
   startAdvanceSettlement: vi.fn(),
   startResponse: vi.fn(),
 }));
@@ -61,7 +62,7 @@ vi.mock("@/components/requests/request-extra-documents-modal", () => ({
   RequestExtraDocumentsModal: (props: unknown) => { mocks.extraModal(props); return <span>Gestión extra operativa</span>; },
 }));
 vi.mock("@/components/requests/structured-rendition-report-card", () => ({
-  StructuredRenditionReportCard: () => null,
+  StructuredRenditionReportCard: (props: unknown) => { mocks.reportCard(props); return null; },
 }));
 
 const valuation: FxValuation = {
@@ -291,6 +292,30 @@ describe("RequestDetailPage actual valuation integration", () => {
 
 describe("RequestDetailPage contrato DETAIL y flujo de lectura", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.role = "SOLICITANTE_EPE"; });
+
+  it("comparte exactamente el mismo recurso de informe con documentos después de enviar", () => {
+    mocks.query = "context=personal";
+    mocks.role = "ADMIN_SISTEMA";
+    loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, status: "SUBMITTED", requester_id: "user-1" }));
+    render(<RequestDetailPage />);
+    const reportProps = mocks.reportCard.mock.lastCall?.[0] as { reportResource: unknown };
+    const documentProps = mocks.documentsCard.mock.lastCall?.[0] as { reportResource: unknown; presentationContext: string };
+    expect(documentProps.reportResource).toBe(reportProps.reportResource);
+    expect(documentProps.presentationContext).toBe("requester");
+  });
+
+  it.each([
+    ["GIOF_GESTOR", "context=personal", "user-1", "requester"],
+    ["GIOF_GESTOR", "context=operational", "user-1", "giof"],
+    ["GIOF_GESTOR", "mode=process", "user-1", "giof"],
+    ["ADMIN_SISTEMA", "", "user-1", "requester"],
+    ["GIOF_GESTOR", "", "another-owner", "giof"],
+  ])("propagates actual report audience: %s %s %s", (role, query, owner, expected) => {
+    mocks.role = role; mocks.query = query;
+    loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, requester_id: owner }));
+    render(<RequestDetailPage />);
+    expect(mocks.reportCard).toHaveBeenLastCalledWith(expect.objectContaining({ presentationContext: expected, readOnly: true }));
+  });
 
   it.each(["DRAFT", "SUBMITTED", "OBSERVED", "PAID", "BANK_REJECTED"] as const)("%s preserva datos bancarios, POA raíz y documentos readonly", (status) => {
     const line = makeEditor().allocations[0].planning_line;

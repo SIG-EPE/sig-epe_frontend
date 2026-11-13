@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeSettlementRegistrationInput } from "@/test-utils/settlement-registration";
-
+import type { RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
 import {
   SETTLEMENT_LINE_TASK_STATE,
   SETTLEMENT_PREPARATION_CTA,
@@ -20,6 +20,118 @@ import {
   type RequestReceiptReview,
   type RequestRenditionReport,
 } from "@/types/requests";
+
+describe("montos informativos de Tu avance", () => {
+  it.each([0, 1, null])("inserta constancia estable antes del registro sin alterar métricas ni cobertura (documentos=%s)", count => {
+    const value = makeSettlementRegistrationInput();
+    const baseline = buildSettlementPreparationVm(value);
+    const guidedSnapshot: RenditionGuidedSnapshot = { requestId: value.request.id!, context: {}, frame: "current", items: [],
+      canEdit: true, canWriteRefund: true, canGenerate: false, generated: false, generatedAligned: false,
+      proof: { loading: false, persistedEligibleCount: count },
+      finance: { loading: false, error: null, known: true, coherent: true, legacyBlocked: false,
+        reconciliationRequired: false, noRefundRequired: false, required: "42.00", pending: "42.00", currency: "PEN",
+        eligibleProofCount: 99, canFinalize: false, canSend: false } };
+    const vm = buildSettlementPreparationVm({ ...value, guidedSnapshot });
+    const tasks = vm.progress!.tasks;
+    expect(tasks.find(task => task.id === "refund-proof")?.state).toBe(count === 1 ? "complete" : count === 0 ? "pending" : "review");
+    expect(tasks.findIndex(task => task.id === "refund-proof")).toBe(tasks.findIndex(task => task.id === "refund") - 1);
+    expect(tasks.filter(task => task.id === "refund-proof")).toHaveLength(1);
+    expect(tasks.find(task => task.id === "receipts")).toEqual(baseline.progress!.tasks.find(task => task.id === "receipts"));
+    expect(vm.locks).toEqual(baseline.locks);
+    expect(vm.progress!.guided?.detail).toEqual([]);
+  });
+
+  function input() {
+    const value = makeSettlementRegistrationInput();
+    value.receipts = value.receipts.map((review, index) => ({ ...review, receipt: { ...review.receipt,
+      amount: index === 1 ? 27 : 10, confirmed_at: index === 1 || index === 3 ? review.receipt.confirmed_at : null } }));
+    return value;
+  }
+
+  it("separa 37 confirmados por incluir de 20 en informe y saldo 40; agregar 27 mueve solo esos importes", () => {
+    const value = input();
+    const before = buildSettlementPreparationVm(value);
+    expect(before.progress?.pendingInclusionAmount).toBe(37);
+    expect(before.totals).toMatchObject({ allocatedAmount: 60, reportedAmount: 20, differenceAmount: 40 });
+    const review = value.receipts[1];
+    const report = value.report!;
+    const after = buildSettlementPreparationVm({ ...value, report: { ...report, total_amount: 47,
+      totals: { ...report.totals, total_amount: 47 }, rows: [...report.rows, {
+        ...report.rows[0], id: "row-fiscal-b", request_allocation_id: "b", request_document_id: review.receipt.document_id!,
+        request_receipt_id: review.receipt.id, row_type: "OCR_RECEIPT", amount: 27, source_snapshot: null,
+      }] } });
+    expect(after.progress?.pendingInclusionAmount).toBe(10);
+    expect(after.totals).toMatchObject({ reportedAmount: 47, differenceAmount: 13 });
+    expect([before.progress?.assignedLines, after.progress?.assignedLines]).toEqual([4, 4]);
+    expect([before.progress?.includedLines, after.progress?.includedLines]).toEqual([2, 3]);
+    expect(value.report!.rows).toHaveLength(2);
+  });
+
+  it("usa centavos nativos USD sin conversión ni fallback a soles", () => {
+    const value = input();
+    value.request.currency = "USD";
+    value.request.allocations!.forEach(item => { item.currency = "USD"; });
+    value.report = { ...value.report!, currency: "USD" };
+    value.receipts = value.receipts.map((item, index) => ({ ...item, receipt: { ...item.receipt, currency: "USD", amount: index === 1 ? 0.1 : 0.2 } }));
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBe(0.3);
+  });
+
+  it.each(["unconfirmed", "duplicate", "stale", "deleted", "foreign", "allocation", "manual", "ambiguous", "identity"])("excluye %s sin modificar controles financieros", (kind) => {
+    const value = input();
+    const review = value.receipts[1];
+    if (kind === "unconfirmed") review.receipt.confirmed_at = null;
+    if (kind === "duplicate") review.receipt.duplicate_status = "DUPLICATE_CONFIRMED";
+    if (kind === "stale") { review.receipt.duplicate_status = "NOT_DUPLICATE_REVIEWED"; }
+    if (kind === "deleted") value.documents[1].deleted_at = "2026-10-23T00:00:00Z";
+    if (kind === "foreign") review.receipt.request_id = "other-request";
+    if (kind === "allocation") review.receipt.request_allocation_id = "unknown-poa";
+    if (kind === "manual") value.documents[1].document_category = "CASH_RECEIPT";
+    if (kind === "ambiguous") value.receipts.push({ ...review, receipt: { ...review.receipt, id: "ambiguous" } });
+    if (kind === "identity") value.receipts[0].receipt.number = review.receipt.number;
+    const before = buildSettlementPreparationVm(value);
+    expect(before.progress?.pendingInclusionAmount).toBe(10);
+    const unchanged = buildSettlementPreparationVm({ ...value, progressResourcesReady: false });
+    expect(unchanged.locks).toEqual(before.locks);
+    expect(unchanged.cta).toEqual(before.cta);
+    expect(unchanged.readiness).toEqual(before.readiness);
+    expect(unchanged.totals).toEqual(before.totals);
+  });
+
+  it("no duplica el mismo archivo físico ni sus copias incluidas", () => {
+    const value = input();
+    value.documents[1].sha256_hash = "same-file";
+    value.documents[3].sha256_hash = "same-file";
+    value.receipts[3].receipt.amount = 27;
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBe(27);
+    value.documents[4].sha256_hash = "same-file";
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBe(0);
+  });
+
+  it("admite RECEIPT legado revisado expresamente, conserva cero conocido y detecta hash con importes incompatibles", () => {
+    const value = input();
+    value.documents[1].document_category = "RECEIPT";
+    value.receipts[1].receipt.duplicate_status = "NOT_DUPLICATE_REVIEWED";
+    value.receipts[1].duplicate_resolution = { action: "NOT_DUPLICATE", reason: "Revisión explícita", actor_id: "test-user",
+      actor_role: "SOLICITANTE_EPE", decided_at: "2026-10-23T00:00:00Z", fresh: true };
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBe(37);
+    value.documents[1].sha256_hash = "same-file";
+    value.documents[3].sha256_hash = "same-file";
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBeNull();
+    const empty = { ...value, documents: [], receipts: [] };
+    expect(buildSettlementPreparationVm(empty).progress?.pendingInclusionAmount).toBe(0);
+  });
+
+  it.each(["resources", "currency", "mixed", "amount", "report", "context"])("muestra desconocido para %s en vez de cero", (kind) => {
+    const value = input();
+    if (kind === "resources") value.progressResourcesReady = false;
+    if (kind === "currency") value.request.currency = null;
+    if (kind === "mixed") value.receipts[1].receipt.currency = "USD";
+    if (kind === "amount") value.receipts[1].receipt.amount = null;
+    if (kind === "report") value.report = null;
+    if (kind === "context") value.report!.request_id = "other-request";
+    expect(buildSettlementPreparationVm(value).progress?.pendingInclusionAmount).toBeNull();
+  });
+});
 
 function makeAllocation(id: string): RequestAllocation {
   return {
@@ -423,7 +535,8 @@ describe("buildSettlementPreparationVm", () => {
     const vm = buildSettlementPreparationVm(input);
     expect(vm.progress?.tasks.find((task) => task.id === "receipts")?.state).toBe("complete");
     expect(vm.progress?.tasks.find((task) => task.id === "refund")?.state).toBe("review");
-    expect(vm.progress?.tasks.find((task) => task.id === "report")?.state).toBe("review");
+    expect(vm.progress?.tasks.find((task) => task.id === "report")).toMatchObject({ label: "Informe generado", state: "complete" });
+    expect(vm.progress?.send?.state).toBe("review");
     const revoked = buildSettlementPreparationVm({ ...input, receipts: [makeReceipt("allocation-1", false)] });
     expect(revoked.progress?.tasks.find((task) => task.id === "receipts")?.state).toBe("pending");
     const invalidated = buildSettlementPreparationVm({ ...input, report: makeReport({ settlement_report_document_id: "old" }) });
@@ -533,7 +646,15 @@ describe("buildSettlementPreparationVm", () => {
     const withoutExtrasBlocker = buildSettlementPreparationVm(baseInput);
     const withExtrasBlocker = buildSettlementPreparationVm({ ...baseInput, extrasHasBlocker: true });
 
-    expect(withoutExtrasBlocker.pendingItems.length).toBeGreaterThan(0);
+    expect(withoutExtrasBlocker.pendingItems).toEqual([]);
+    for (const vm of [withoutExtrasBlocker, withExtrasBlocker]) {
+      expect(vm.readiness.isReady).toBe(false);
+      expect(vm.locks.canGenerate).toBe(false);
+      expect(vm.locks.canSubmit).toBe(false);
+      expect(vm.lineTasks.every(task => task.nextAction === null && task.blocker === null)).toBe(true);
+      expect(vm.progress?.resourcesReady).toBe(false);
+      expect(vm.progress?.tasks.every(task => task.state === "checking" && !task.action)).toBe(true);
+    }
     expect(withoutExtrasBlocker.extras.hasBlocker).toBe(false);
     expect(withExtrasBlocker.pendingItems).toEqual(withoutExtrasBlocker.pendingItems);
     expect(withExtrasBlocker.extras.hasBlocker).toBe(true);

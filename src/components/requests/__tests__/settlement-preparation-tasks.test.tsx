@@ -60,9 +60,9 @@ describe("SettlementPendingPanel", () => {
     );
 
     expect(screen.getByLabelText("Comprobantes confirmados: Pendiente")).toBeInTheDocument();
-    expect(screen.getByText("Anticipo").nextSibling).toHaveTextContent(/S\/\s*500\.00/);
-    expect(screen.getByText("Rendido").nextSibling).toHaveTextContent(/S\/\s*320\.00/);
-    expect(screen.getByText("Diferencia").nextSibling).toHaveTextContent(/S\/\s*180\.00/);
+    expect(screen.getByText("Monto asignado en las líneas POA").nextSibling).toHaveTextContent(/S\/\s*500\.00/);
+    expect(screen.getByText("Incluido en informe").nextSibling).toHaveTextContent(/S\/\s*320\.00/);
+    expect(screen.getByText("Saldo actual").nextSibling).toHaveTextContent(/S\/\s*180\.00/);
 
     await user.click(screen.getByRole("button", { name: "Ver detalle" }));
     expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();

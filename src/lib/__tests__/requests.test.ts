@@ -500,11 +500,10 @@ function makeDocument(
 }
 
 describe("requests helpers", () => {
-  it("conserva las 15 opciones actuales y planifica solo dos adicionales para anticipo/reembolso", () => {
+  it("ofrece 14 opciones específicas y planifica dos adicionales para anticipo/reembolso", () => {
     const oldCodes = [
       REQUEST_DOCUMENT_CATEGORY.PXQ,
       REQUEST_DOCUMENT_CATEGORY.REQUEST_SUPPORT,
-      REQUEST_DOCUMENT_CATEGORY.RECEIPT,
       REQUEST_DOCUMENT_CATEGORY.INVOICE,
       REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
       REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
@@ -573,8 +572,15 @@ describe("requests helpers", () => {
       roles: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER, ROLE_CODE.ADMIN_SISTEMA],
     });
     expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE, [REQUEST_DOCUMENT_CATEGORY.PXQ]).find((entry) => entry.category === REQUEST_DOCUMENT_CATEGORY.PXQ)?.placement).toBe("required");
-    expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.REIMBURSEMENT, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]).find((entry) => entry.category === REQUEST_DOCUMENT_CATEGORY.RECEIPT)?.placement).toBe("required");
-    expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]).find((entry) => entry.category === REQUEST_DOCUMENT_CATEGORY.RECEIPT)?.placement).toBe("grouped");
+    const reimbursementChoices = getPlannedRequestDocumentCategories(REQUEST_TYPE.REIMBURSEMENT, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]);
+    expect(reimbursementChoices.filter((entry) => entry.placement === "required").map((entry) => entry.category)).toEqual([
+      REQUEST_DOCUMENT_CATEGORY.INVOICE,
+      REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
+      REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
+      REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
+    ]);
+    expect(reimbursementChoices.map((entry) => entry.category)).not.toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
+    expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]).find((entry) => entry.category === REQUEST_DOCUMENT_CATEGORY.INVOICE)?.placement).toBe("grouped");
   });
   it("etiqueta todos los tipos del contrato y mantiene Rexan fuera de opciones iniciales", () => {
     expect(Object.keys(REQUEST_TYPE_LABELS)).toEqual([
@@ -2124,6 +2130,23 @@ describe("requests helpers", () => {
     ).toEqual([
       "Revisa los datos ingresados. Hay un campo obligatorio o con formato inválido.",
     ]);
+  });
+
+  it.each([
+    REQUEST_DOCUMENT_CATEGORY.RECEIPT,
+    REQUEST_DOCUMENT_CATEGORY.INVOICE,
+    REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
+    REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
+    REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
+  ])("satisface el único requisito de reembolso con %s vinculado", (category) => {
+    const request = makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT });
+    const document = makeDocument({ document_category: category });
+    const linkedReceipt = { request_id: request.id, document_id: document.id, receipt_type: "INVOICE" };
+    const complete = getRequiredDocumentChecklist(REQUEST_TYPE.REIMBURSEMENT, [document], request, [linkedReceipt]);
+    expect(complete.isComplete).toBe(true);
+    expect(complete.missingMessages).toEqual([]);
+    expect(complete.items.filter((item) => item.required)).toHaveLength(1);
+    expect(getRequiredDocumentChecklist(REQUEST_TYPE.REIMBURSEMENT, [document], request, []).isComplete).toBe(false);
   });
 
   it("evalúa checklist de documentos requeridos por tipo", () => {

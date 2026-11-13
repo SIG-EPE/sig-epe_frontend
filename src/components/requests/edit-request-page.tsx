@@ -118,6 +118,7 @@ export function EditRequestPage() {
       )}
 
       <RequestForm
+        presentationContext={searchParams.get("context") === "operational" || (searchParams.get("context") !== "personal" && searchParams.get("mode") === "process") ? "giof" : isOwner ? "requester" : "giof"}
         initialRequest={request}
         mode="edit"
         activeStep={activeStep}

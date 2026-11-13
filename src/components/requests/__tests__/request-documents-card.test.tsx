@@ -10,6 +10,8 @@ import {
 import userEvent from "@testing-library/user-event";
 
 import { RequestDocumentsCard } from "@/components/requests/request-documents-card";
+import { emptyRefund, refundProof } from "@/test-utils/global-refund";
+import type { useGlobalRefund } from "@/hooks/use-global-refund";
 import type { useRequestRenditionReport } from "@/hooks/use-requests";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { ROLE_CODE } from "@/lib/constants";
@@ -235,6 +237,11 @@ function makeTagReportResource(
   };
 }
 
+function makeGlobalProofResource(overrides: Partial<ReturnType<typeof useGlobalRefund>> = {}): ReturnType<typeof useGlobalRefund> {
+  return { data: emptyRefund(), error: null, loading: false, context: "proof-test", hasGlobalHistory: false,
+    refetch: vi.fn().mockResolvedValue(emptyRefund()), refetchAfterWrite: vi.fn().mockResolvedValue(emptyRefund()), ...overrides };
+}
+
 function makeUploadError(
   status: number,
   message: string,
@@ -251,28 +258,109 @@ function makeUploadError(
 }
 
 describe("RequestDocumentsCard", () => {
-  it.each([REXAN_OUTCOME.DEVOLUCION, REXAN_OUTCOME.EXCESS])("reserva constancias de pago al flujo de pago en REXAN %s y conserva documentos históricos", async (outcome) => {
-    vi.mocked(api.get).mockResolvedValue([]);
-    render(<RequestDocumentsCard request={makeRequest({
-      request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
-      rexan_outcome: outcome,
-      payment: null,
-      related_request_id: "advance-paid",
-      relatedRequest: { ...makeRequest({ id: "advance-paid", status: REQUEST_STATUS.PAID }), request_code: "ANT-1", concept: "Anticipo pagado", currency: REQUEST_CURRENCY.PEN },
-    })} documents={[makeDocument({
-      document_category: REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF,
-      original_filename: "constancia-historica.pdf",
-      drive_web_url: "https://drive.google.com/file/d/historical/view",
-    })]} />);
-    expect(await screen.findByText("constancia-historica.pdf")).toBeInTheDocument();
-    expect(screen.getByText("Las constancias de pago se gestionan desde el pago correspondiente.")).toBeVisible();
-    await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
-    expect(screen.queryByRole("option", { name: "Constancia de pago" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Constancia de devolución" })).not.toBeInTheDocument();
-    for (const label of ["Factura", "Recibo por honorarios", "Boleta de venta", "Recibo de caja", "Cotización", "Suspensión de cuarta categoría", "Otro documento"])
-      expect(screen.getByRole("option", { name: label })).toBeInTheDocument();
-    expect(api.postForm).not.toHaveBeenCalled();
+  function coherentReview(): RequestReceiptReview {
+    return makeReceiptReview({ source_confirmation: { classification: "COHERENT_INCLUDED", request_id: "req-1", document_id: "doc-1", receipt_id: "receipt-1", report_id: "report-1", row_id: "row-1", expectation: "a".repeat(64), access: "READ", can_save_confirm: false, guarded_reason: "MUTATION_AUTHORIZATION_REQUIRED" } });
+  }
+
+  it("source target opens the exact receipt once and focuses its fiscal field", async () => {
+    const review = coherentReview();
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : []);
+    const consumed = vi.fn();
+    const target = { requestId: "req-1", documentId: "doc-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" as const };
+    const props = { request: makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT }), documents: [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })], receiptSourceTarget: target, onReceiptSourceTargetConsumed: consumed };
+    const view = render(<RequestDocumentsCard {...props} />);
+    await waitFor(() => expect(screen.getByLabelText("Proveedor")).toHaveFocus());
+    expect(consumed).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    view.rerender(<RequestDocumentsCard {...props} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("source target never falls back to a different document", async () => {
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [coherentReview()] : []);
+    const consumed = vi.fn();
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} receiptSourceTarget={{ requestId: "req-1", documentId: "another-doc", receiptId: "receipt-1", intent: "EDIT_FISCAL" }} onReceiptSourceTargetConsumed={consumed} />);
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("source confirmation submits once without PATCH and reloads accepted reads", async () => {
+    const review = coherentReview();
+    const pending = createDeferred<unknown>();
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+    vi.mocked(api.post).mockReturnValue(pending.promise);
+    const report = makeTagReportResource();
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} reportResource={report} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Corregido" } });
+    const submit = screen.getByRole("button", { name: "Guardar y confirmar cambios" });
+    fireEvent.click(submit); fireEvent.click(submit);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/requests/req-1/receipts/receipt-1/save-and-confirm", { expectation: "a".repeat(64), corrections: { issuer_name: "Corregido" } }, expect.objectContaining({ retryUnauthorized: false }));
     expect(api.patch).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ receipt_id: "receipt-1", row_id: "row-1", report_id: "report-1" }));
+    await waitFor(() => expect(report.refetchOrThrow).toHaveBeenCalled());
+    expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts/receipt-1", expect.anything());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("source conflict preserves edits and requires explicit reload without replay", async () => {
+    let review = coherentReview();
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+    vi.mocked(api.post).mockRejectedValue(makeUploadError(409, "La fuente cambió. Recarga el comprobante."));
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Mi borrador" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+    const reload = await screen.findByRole("button", { name: "Recargar comprobante" });
+    expect(screen.getByLabelText("Proveedor")).toHaveValue("Mi borrador");
+    expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeDisabled();
+    review = { ...review, source_confirmation: { ...review.source_confirmation!, expectation: "b".repeat(64) } };
+    fireEvent.click(reload);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeEnabled());
+    expect(screen.getByLabelText("Proveedor")).toHaveValue("Mi borrador");
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+  it.each(["application/pdf", "image/png"])("reviews the current document with one footer and stable authorized %s loader", async (mime) => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:current") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    const loader = vi.fn().mockResolvedValue({ blob: new Blob(["synthetic"], { type: mime }), filename: "current.pdf" });
+    const review = makeReceiptReview();
+    vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review] : []);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })}
+      documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} currentDocumentPreviewLoader={loader} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+    expect(loader).toHaveBeenCalledWith("req-1", "doc-1", expect.any(AbortSignal));
+    if (mime === "application/pdf") await screen.findByTitle("Vista del documento actual");
+    else await screen.findByAltText("Documento actual");
+    expect(within(dialog).getAllByRole("button", { name: "Cancelar" })).toHaveLength(1);
+    expect(within(dialog).getAllByRole("button", { name: "Guardar corrección" })).toHaveLength(1);
+    expect(within(dialog).getByRole("region", { name: "Documento original" }).compareDocumentPosition(within(dialog).getByRole("region", { name: "Datos del comprobante" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).queryByRole("combobox", { name: "Tipo de comprobante" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox", { name: "Tipo de documento del emisor" })).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Proveedor"), { target: { value: "Corregido" } });
+    act(() => useAuthStore.setState({ accessToken: "refreshed-token" }));
+    expect(within(dialog).getByLabelText("Proveedor")).toHaveValue("Corregido");
+    expect(loader).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(loader.mock.calls[0][2].aborted).toBe(true);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:current");
+  });
+
+  it("keeps edits when preview fails and closes private review on actor change", async () => {
+    const loader = vi.fn().mockRejectedValue(new Error("private details"));
+    vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [makeReceiptReview()] : []);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })}
+      documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} currentDocumentPreviewLoader={loader} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Conservado" } });
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private details");
+    expect(screen.getByLabelText("Proveedor")).toHaveValue("Conservado");
+    act(() => useAuthStore.setState({ user: { ...useAuthStore.getState().user!, id: "other" } }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("keeps ordinary source View separate from the authorized candidate action", async () => {
@@ -603,7 +691,7 @@ describe("RequestDocumentsCard", () => {
         screen.getByText("Comprobantes por línea POA"),
       ).toBeInTheDocument();
       expect(
-        screen.getByText("Constancias de devolución por línea POA"),
+        screen.getByRole("region", { name: "Constancias de devolución general" }),
       ).toBeInTheDocument();
       expect(
         screen.queryByTestId("allocation-documents-groups"),
@@ -898,6 +986,67 @@ describe("RequestDocumentsCard", () => {
       accessToken: "token",
       isLoading: false,
     });
+  });
+
+  it("C2b adjunta una constancia GENERAL REQUEST sin allocation, recibo ni operación bancaria", async () => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const proof = refundProof("general-new", { payment_request_id: "req-1", original_filename: "General.png", mime_type: "image/png" });
+    vi.mocked(api.postForm).mockImplementation(async () => { vi.mocked(api.get).mockResolvedValue([proof]); return proof; });
+    const global = makeGlobalProofResource();
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+      allocations: [makeAllocation(), makeAllocation({ id: "alloc-2" }), makeAllocation({ id: "alloc-3" }), makeAllocation({ id: "alloc-4" })] })}
+      reportResource={makeTagReportResource()} globalRefundResource={global} />);
+    const group = screen.getByRole("region", { name: "Constancias de devolución general" });
+    expect(await screen.findAllByLabelText("Elegir constancia de devolución")).toHaveLength(1);
+    await waitFor(() => expect(within(group).getByLabelText("Elegir constancia de devolución")).toBeEnabled());
+    fireEvent.change(within(group).getByLabelText("Elegir constancia de devolución"), { target: { files: [new File(["synthetic"], "General.png", { type: "image/png" })] } });
+    await userEvent.click(within(group).getByRole("button", { name: "Adjuntar constancia" }));
+    await waitFor(() => expect(api.postForm).toHaveBeenCalledTimes(1));
+    const body = vi.mocked(api.postForm).mock.calls[0][1] as FormData;
+    expect(body.get("document_category")).toBe("RETURN_PROOF");
+    expect(body.get("scope_type")).toBe("REQUEST");
+    expect(body.has("request_allocation_id")).toBe(false);
+    expect(body.has("document_purpose")).toBe(false);
+    expect(new Headers(vi.mocked(api.postForm).mock.calls[0][2]?.headers).get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await within(group).findByText("General.png")).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
+    expect(global.refetchAfterWrite).not.toHaveBeenCalled();
+  });
+
+  it("C2b agrupa pruebas REQUEST una vez por ID y conserva ALLOCATION históricas en solo lectura", async () => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const a = refundProof("general-a", { payment_request_id: "req-1", original_filename: "General A.pdf" });
+    const b = refundProof("general-b", { payment_request_id: "req-1", original_filename: "General B.pdf" });
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      documents={[a, a, b, refundProof("foreign", { original_filename: "Foreign.pdf" }),
+        refundProof("extra", { payment_request_id: "req-1", document_purpose: "EXTRA", original_filename: "Extra.pdf" }),
+        refundProof("old", { payment_request_id: "req-1", scope_type: "ALLOCATION", request_allocation_id: "alloc-1", original_filename: "Histórica.pdf" })]}
+      reportResource={makeTagReportResource()} globalRefundResource={makeGlobalProofResource()} />);
+    const group = screen.getByRole("region", { name: "Constancias de devolución general" });
+    expect(within(group).getAllByText("General A.pdf")).toHaveLength(1);
+    expect(within(group).getAllByText("General B.pdf")).toHaveLength(1);
+    expect(group).not.toHaveTextContent("Foreign.pdf"); expect(group).not.toHaveTextContent("Extra.pdf");
+    const history = screen.getByTestId("settlement-return-proof-group");
+    expect(history).toHaveTextContent("Histórica.pdf");
+    expect(screen.getByText("Archivos adjuntados anteriormente por línea POA. No registran por sí solos una devolución general.")).toBeInTheDocument();
+    expect(screen.queryByText(/La conciliación explícita del legado está pendiente/)).not.toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled(); expect(api.post).not.toHaveBeenCalled();
+    expect(within(history).queryByRole("button", { name: /Eliminar|Adjuntar/ })).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText("Elegir constancia de devolución")).toHaveLength(1);
+    await waitFor(() => expect(within(group).getByLabelText("Elegir constancia de devolución")).toBeEnabled());
+  });
+
+  it.each(["503", "unknown", "EXACT", "loading", "readonly"])("C2b no permite carga general con %s", async (reason) => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const global = makeGlobalProofResource(reason === "503" ? { data: null, error: "Configuración de devolución global pendiente" }
+      : reason === "loading" ? { data: null, loading: true }
+      : { data: { ...emptyRefund(), ...(reason === "EXACT" ? { required: "0.00" } : reason === "unknown" ? { source_fingerprint: null } : {}) } });
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      readOnly={reason === "readonly"} reportResource={makeTagReportResource()} globalRefundResource={global} />);
+    expect(screen.queryByLabelText("Elegir constancia de devolución")).not.toBeInTheDocument();
+    expect(api.postForm).not.toHaveBeenCalled();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByLabelText("Elegir constancia de devolución")).not.toBeInTheDocument();
   });
 
   it("amber suggestions appear only after continuing RHE guidance, without changing other cards or validation", async () => {
@@ -1403,11 +1552,11 @@ describe("RequestDocumentsCard", () => {
   });
 
   it("oculta acciones de documentos y revisión OCR cuando el informe generado está bloqueado", async () => {
-    vi.mocked(api.get)
-      .mockResolvedValueOnce([
-        makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT }),
-      ])
-      .mockResolvedValueOnce([makeReceiptReview()]);
+    vi.mocked(api.get).mockImplementation(async (path) => {
+      if (path === "/requests/req-1/documents") return [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })];
+      if (path === "/requests/req-1/receipts") return [makeReceiptReview()];
+      return [];
+    });
 
     render(
       <RequestDocumentsCard
@@ -1439,12 +1588,12 @@ describe("RequestDocumentsCard", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("reabre acciones de comprobantes y evita constancia global cuando la rendición estructurada está observada", async () => {
-    vi.mocked(api.get)
-      .mockResolvedValueOnce([
-        makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT }),
-      ])
-      .mockResolvedValueOnce([makeReceiptReview()]);
+  it("reabre acciones de comprobantes y ofrece constancia REQUEST con fuente coherente cuando la rendición está observada", async () => {
+    vi.mocked(api.get).mockImplementation(async (path) => {
+      if (path === "/requests/req-1/documents") return [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })];
+      if (path === "/requests/req-1/receipts") return [makeReceiptReview()];
+      return [];
+    });
     vi.mocked(api.postForm).mockResolvedValue(
       makeDocument({
         id: "return-proof-1",
@@ -1477,6 +1626,8 @@ describe("RequestDocumentsCard", () => {
           ],
         })}
         structuredReportLocked
+        reportResource={makeTagReportResource()}
+        globalRefundResource={makeGlobalProofResource()}
       />,
     );
 
@@ -1492,7 +1643,7 @@ describe("RequestDocumentsCard", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Revisar datos/i }),
+      await screen.findByRole("button", { name: /Revisar datos/i }),
     ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: /Confirmar datos/i }),
@@ -1500,6 +1651,8 @@ describe("RequestDocumentsCard", () => {
     expect(
       screen.getByRole("button", { name: /^Adjuntar$/i }),
     ).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Elegir constancia de devolución")).toHaveLength(1);
+    expect(screen.getByLabelText("Elegir constancia de devolución")).toBeEnabled();
     expect(
       screen.queryByText(
         /El informe generado bloquea la carga, eliminación y revisión de comprobantes/i,
@@ -2369,7 +2522,7 @@ describe("RequestDocumentsCard", () => {
       await screen.findByText("Confirmado").catch(() => undefined);
       const user = userEvent.setup();
       await user.click(screen.getByRole("combobox", { name: "Categoría" }));
-      expect(screen.getAllByRole("option")).toHaveLength(16);
+      expect(screen.getAllByRole("option")).toHaveLength(15);
       await user.click(screen.getByRole("option", { name: label }));
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       const input = screen.getByLabelText("Archivo");
@@ -2397,11 +2550,13 @@ describe("RequestDocumentsCard", () => {
     expect(screen.queryByRole("status", { name: /adjuntado correctamente/i })).not.toBeInTheDocument();
   });
 
-  it("offers five OR reimbursement choices in one required control and does not duplicate them", async () => {
+  it("offers four specific OR reimbursement choices in one required control and does not duplicate them", async () => {
     vi.mocked(api.get).mockResolvedValue([]);
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[]} />);
     const required = screen.getByTestId("reimbursement-receipt-choices");
-    for (const label of ["Comprobante", "Factura", "Recibo por honorarios", "Boleta", "Recibo de caja"]) {
+    expect(within(required).queryByLabelText("Seleccionar Comprobante")).not.toBeInTheDocument();
+    expect(within(required).getAllByRole("button")).toHaveLength(4);
+    for (const label of ["Factura", "Recibo por honorarios", "Boleta", "Recibo de caja"]) {
       expect(within(required).getByRole("button", { name: new RegExp(`Adjuntar ${label}`) })).toBeEnabled();
     }
     await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
@@ -2423,15 +2578,161 @@ describe("RequestDocumentsCard", () => {
     expect((vi.mocked(api.postForm).mock.calls[0][1] as FormData).get("document_category")).toBe(REQUEST_DOCUMENT_CATEGORY.MOBILITY_SHEET);
   });
 
-  it("uploads a typed reimbursement invoice through the single OR gate", async () => {
+  it.each([
+    [REQUEST_DOCUMENT_CATEGORY.INVOICE, "Factura"],
+    [REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT, "Recibo por honorarios"],
+    [REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT, "Boleta de venta"],
+    [REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT, "Recibo de caja"],
+  ] as const)("uploads typed reimbursement %s through the single OR gate", async (category, label) => {
     vi.mocked(api.get).mockResolvedValue([]);
-    vi.mocked(api.postForm).mockResolvedValue(makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE }));
+    vi.mocked(api.postForm).mockResolvedValue(makeDocument({ document_category: category }));
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[]} />);
-    fireEvent.change(within(screen.getByTestId("reimbursement-receipt-choices")).getByLabelText("Seleccionar Factura"), {
+    fireEvent.change(within(screen.getByTestId("reimbursement-receipt-choices")).getByLabelText(`Seleccionar ${label}`), {
       target: { files: [new File(["invoice"], "factura.pdf", { type: "application/pdf" })] },
     });
     await waitFor(() => expect(api.postForm).toHaveBeenCalledTimes(1));
-    expect((vi.mocked(api.postForm).mock.calls[0][1] as FormData).get("document_category")).toBe(REQUEST_DOCUMENT_CATEGORY.INVOICE);
+    expect((vi.mocked(api.postForm).mock.calls[0][1] as FormData).get("document_category")).toBe(category);
+  });
+
+  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.ADVANCE_SETTLEMENT])("hides generic new choice and queues a visible default in %s", async (requestType) => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    vi.mocked(api.postForm).mockResolvedValue(makeDocument());
+    render(<RequestDocumentsCard request={makeRequest({ request_type: requestType })} documents={[]} />);
+    const select = screen.getByRole("combobox", { name: "Categoría" });
+    expect(select).toHaveTextContent("Sustento de solicitud");
+    await userEvent.click(select);
+    expect(screen.queryByRole("option", { name: /^Comprobante$/ })).not.toBeInTheDocument();
+    for (const label of ["Factura", "Recibo por honorarios", "Boleta de venta", "Recibo de caja"])
+      expect(screen.getByRole("option", { name: label })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    fireEvent.change(screen.getByLabelText("Archivo"), { target: { files: [new File(["synthetic"], "sustento.pdf", { type: "application/pdf" })] } });
+    await userEvent.click(screen.getByRole("button", { name: /^Adjuntar$/ }));
+    await waitFor(() => expect(api.postForm).toHaveBeenCalledTimes(1));
+    expect((vi.mocked(api.postForm).mock.calls[0][1] as FormData).get("document_category")).toBe(REQUEST_DOCUMENT_CATEGORY.REQUEST_SUPPORT);
+  });
+
+  it.each([REXAN_OUTCOME.DEVOLUCION, REXAN_OUTCOME.EXCESS])("reserva constancias de pago al flujo de pago en REXAN %s y conserva documentos históricos", async (outcome) => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    render(<RequestDocumentsCard request={makeRequest({
+      request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+      rexan_outcome: outcome,
+      payment: null,
+      related_request_id: "advance-paid",
+      relatedRequest: { ...makeRequest({ id: "advance-paid", status: REQUEST_STATUS.PAID }), request_code: "ANT-1", concept: "Anticipo pagado", currency: REQUEST_CURRENCY.PEN },
+    })} documents={[makeDocument({
+      document_category: REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF,
+      original_filename: "constancia-historica.pdf",
+      drive_web_url: "https://drive.google.com/file/d/historical/view",
+    })]} />);
+    expect(await screen.findByText("constancia-historica.pdf")).toBeInTheDocument();
+    expect(screen.getByText("Las constancias de pago se gestionan desde el pago correspondiente.")).toBeVisible();
+    await userEvent.click(screen.getByRole("combobox", { name: "Categoría" }));
+    expect(screen.queryByRole("option", { name: "Constancia de pago" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Constancia de devolución" })).not.toBeInTheDocument();
+    for (const label of ["Factura", "Recibo por honorarios", "Boleta de venta", "Recibo de caja", "Cotización", "Suspensión de cuarta categoría", "Otro documento"])
+      expect(screen.getByRole("option", { name: label })).toBeInTheDocument();
+    expect(api.postForm).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("C2b conserva publicación inmediata mientras reconcilia la constancia REQUEST", async () => {
+    const readback = createDeferred<RequestDocument[]>();
+    vi.mocked(api.get).mockImplementation((path) =>
+      String(path).endsWith("/documents") && vi.mocked(api.postForm).mock.calls.length > 0
+        ? readback.promise : Promise.resolve([]));
+    vi.mocked(api.postForm).mockResolvedValue(makeDocument({
+      id: "proof-new", document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
+      scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST, request_allocation_id: null,
+      original_filename: "constancia-sintetica.png", mime_type: "image/png",
+    }));
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      reportResource={makeTagReportResource()} globalRefundResource={makeGlobalProofResource()} />);
+    const group = screen.getByRole("region", { name: "Constancias de devolución general" });
+    await waitFor(() => expect(within(group).getByLabelText("Elegir constancia de devolución")).toBeEnabled());
+    const file = new File(["synthetic"], "constancia-sintetica.png", { type: "image/png" });
+    fireEvent.change(within(group).getByLabelText("Elegir constancia de devolución"), { target: { files: [file] } });
+    await userEvent.click(within(group).getByRole("button", { name: "Adjuntar constancia" }));
+    await waitFor(() => expect(api.postForm).toHaveBeenCalledTimes(1));
+    const [path, body, options] = vi.mocked(api.postForm).mock.calls[0];
+    expect(path).toBe("/requests/req-1/documents");
+    const form = body as FormData;
+    expect(form.get("document_category")).toBe("RETURN_PROOF");
+    expect(form.get("scope_type")).toBe("REQUEST");
+    expect(form.has("request_allocation_id")).toBe(false);
+    expect(form.get("document_purpose")).toBeNull();
+    expect(form.get("file")).toBe(file);
+    expect(new Headers(options?.headers).get("Idempotency-Key")).toBeTruthy();
+    expect(await within(group).findByText("constancia-sintetica.png")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+    await act(async () => readback.resolve([makeDocument({ id: "proof-new", document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
+      scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST, request_allocation_id: null, original_filename: "constancia-sintetica.png" })]));
+  });
+
+  it("cero canónico coherente no exige constancias ni muestra prerrequisito de devolución positiva", async () => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const global = makeGlobalProofResource();
+    if (!global.data || global.data.legacy_blocked) throw new Error("Expected current read");
+    global.data = { ...global.data, required: "0.00", registered: "0.00", pending: "0.00", blockers: [], reconciliation_required: false };
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      reportResource={makeTagReportResource()} globalRefundResource={global} />);
+    const group = screen.getByRole("region", { name: "Constancias de devolución general" });
+    expect(within(group).getByText(/No requiere devolución/)).toBeInTheDocument();
+    expect(within(group).queryByLabelText("Elegir constancia de devolución")).not.toBeInTheDocument();
+    expect(within(group).queryByText(/La devolución requiere validación actual/)).not.toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+  });
+
+  it("ajuste A lista constancias activas del mismo REXAN y línea para gestión protegida", async () => {
+    const proof = makeDocument({ id: "proof-active", document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
+      scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION, request_allocation_id: "alloc-1", original_filename: "activa.pdf" });
+    vi.mocked(api.get).mockResolvedValue([]);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      documents={[proof, { ...proof, id: "foreign", payment_request_id: "another-request", original_filename: "ajena.pdf" },
+        { ...proof, id: "deleted", deleted_at: "2026-01-01", original_filename: "eliminada.pdf" },
+        { ...proof, id: "other-line", request_allocation_id: "alloc-other", original_filename: "otra-linea.pdf" }]} />);
+    const group = screen.getByTestId("settlement-return-proof-group");
+    expect(within(group).getByText("activa.pdf")).toBeInTheDocument();
+    expect(within(group).queryByText("ajena.pdf")).not.toBeInTheDocument();
+    expect(within(group).queryByText("eliminada.pdf")).not.toBeInTheDocument();
+    expect(within(group).queryByText("otra-linea.pdf")).not.toBeInTheDocument();
+    expect(within(group).queryByRole("button", { name: "Eliminar activa.pdf" })).not.toBeInTheDocument();
+    expect(within(group).getByText(/primero quita ese registro en el paso 3/)).toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+  });
+
+  it("ajuste A1 no carga constancias sobre líneas del anticipo de referencia ni en lectura sola", async () => {
+    vi.mocked(api.get).mockResolvedValue([]);
+    const { rerender } = render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [] })} guidanceAllocations={[makeAllocation()]} />);
+    expect(screen.queryByLabelText("Elegir constancia de devolución")).not.toBeInTheDocument();
+    rerender(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })} readOnly />);
+    expect(screen.queryByLabelText("Elegir constancia de devolución")).not.toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+  });
+
+  it("C2b cancela sin DELETE y respeta 409 autoritativo al eliminar una constancia REQUEST", async () => {
+    const proof = makeDocument({ id: "proof-active", document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
+      scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST, request_allocation_id: null, original_filename: "activa.pdf" });
+    let active = [proof];
+    vi.mocked(api.get).mockImplementation((path) => Promise.resolve(String(path).endsWith("/documents") ? active : []));
+    vi.mocked(api.delete).mockRejectedValueOnce(new Error("La constancia está vinculada a una devolución. Quita primero ese registro."))
+      .mockImplementationOnce(async () => { active = []; return undefined; });
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+      reportResource={makeTagReportResource()} globalRefundResource={makeGlobalProofResource()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Eliminar activa.pdf" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+    expect(api.delete).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Eliminar activa.pdf" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Eliminar documento" }));
+    expect(await screen.findByText(/La constancia está vinculada a una devolución/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Constancias de devolución general" })).toHaveTextContent("activa.pdf");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+    // El próximo contrato simula que el usuario ya quitó el registro en paso 3.
+    await userEvent.click(screen.getByRole("button", { name: "Eliminar activa.pdf" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Eliminar documento" }));
+    await waitFor(() => expect(screen.queryByText("activa.pdf")).not.toBeInTheDocument());
+    expect(api.delete).toHaveBeenCalledTimes(2);
+    expect(api.delete).toHaveBeenLastCalledWith("/requests/req-1/documents/proof-active");
   });
 
   it("muestra la regla de comprobantes por línea POA para una rendición de anticipo", async () => {
@@ -2488,14 +2789,12 @@ describe("RequestDocumentsCard", () => {
     ).not.toBeInTheDocument();
     expect(screen.getAllByTestId("settlement-receipt-group")).toHaveLength(2);
     expect(
-      screen.getByText("Constancias de devolución por línea POA"),
+      screen.getByText("Constancias de devolución general"),
     ).toBeInTheDocument();
-    expect(screen.getAllByTestId("settlement-return-proof-group")).toHaveLength(
-      2,
-    );
+    expect(screen.queryAllByTestId("settlement-return-proof-group")).toHaveLength(0);
     expect(screen.getAllByText(/POA-1/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/POA-2/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Comprobante.pdf")).toBeInTheDocument();
+    expect(await screen.findByText("Comprobante.pdf")).toBeInTheDocument();
   });
 
   it("muestra líneas del anticipo como referencia si la rendición aún no trae líneas", async () => {
@@ -2532,11 +2831,9 @@ describe("RequestDocumentsCard", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByTestId("settlement-receipt-group")).toHaveLength(2);
     expect(
-      screen.getByText("Constancias de devolución por línea POA"),
+      screen.getByText("Constancias de devolución general"),
     ).toBeInTheDocument();
-    expect(screen.getAllByTestId("settlement-return-proof-group")).toHaveLength(
-      2,
-    );
+    expect(screen.queryAllByTestId("settlement-return-proof-group")).toHaveLength(0);
     expect(screen.getAllByText(/POA-1/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/POA-2/).length).toBeGreaterThan(0);
     expect(
@@ -2572,12 +2869,12 @@ describe("RequestDocumentsCard", () => {
     );
 
     expect(
-      await screen.findByText("Constancias de devolución por línea POA"),
+      await screen.findByText("Constancias anteriores por línea POA (solo lectura)"),
     ).toBeInTheDocument();
     expect(screen.getByText("Constancia línea 1.pdf")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Estas constancias no están asociadas a una línea POA y no validan una devolución por línea/i,
+        /Constancias históricas sin ámbito confirmado/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Constancia sin línea.pdf")).toBeInTheDocument();
@@ -2592,7 +2889,7 @@ describe("RequestDocumentsCard", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.getByText(
-        /Las constancias de devolución se adjuntan desde Saldos por línea POA/i,
+        /Las constancias de devolución se adjuntan en la sección general/i,
       ),
     ).toBeInTheDocument();
     expect(
@@ -2629,7 +2926,7 @@ describe("RequestDocumentsCard", () => {
     });
     await user.click(categoryTrigger);
     await user.click(
-      await screen.findByRole("option", { name: /^comprobante$/i }),
+      await screen.findByRole("option", { name: /^factura$/i }),
     );
     expect(screen.queryByRole("combobox", { name: /línea poa/i })).not.toBeInTheDocument();
     const file = new File(["contenido"], "factura.pdf", {
@@ -2653,7 +2950,7 @@ describe("RequestDocumentsCard", () => {
     });
     const formData = vi.mocked(api.postForm).mock.calls[0][1] as FormData;
     expect(formData.get("document_category")).toBe(
-      REQUEST_DOCUMENT_CATEGORY.RECEIPT,
+      REQUEST_DOCUMENT_CATEGORY.INVOICE,
     );
     // REQUEST es el valor por defecto; el uploader solo envía ALLOCATION explícito.
     expect(formData.has("scope_type")).toBe(false);
@@ -2688,7 +2985,7 @@ describe("RequestDocumentsCard", () => {
     });
     await user.click(categoryTrigger);
     await user.click(
-      await screen.findByRole("option", { name: /^comprobante$/i }),
+      await screen.findByRole("option", { name: /^factura$/i }),
     );
     const files = Array.from({ length: 7 }, (_, index) => new File(
       [`contenido-${index}`], `factura-${index}.pdf`, { type: "application/pdf" },
@@ -2717,7 +3014,7 @@ describe("RequestDocumentsCard", () => {
     for (const [, body, options] of calls) {
       const data = body as FormData;
       expect(data.has("scope_type")).toBe(false);
-      expect(data.get("document_category")).toBe(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
+      expect(data.get("document_category")).toBe(REQUEST_DOCUMENT_CATEGORY.INVOICE);
       expect(data.has("request_allocation_id")).toBe(false);
       expect(data.has("document_purpose")).toBe(false);
       expect(options?.headers).toEqual(expect.objectContaining({ "Idempotency-Key": expect.any(String) }));
@@ -2753,7 +3050,7 @@ describe("RequestDocumentsCard", () => {
       await screen.findByRole("combobox", { name: /categoría/i }),
     );
     await user.click(
-      await screen.findByRole("option", { name: /^comprobante$/i }),
+      await screen.findByRole("option", { name: /^factura$/i }),
     );
     expect(screen.queryByRole("combobox", { name: /línea poa/i })).not.toBeInTheDocument();
     expect(screen.getAllByText(/POA-LARGA-2026/).length).toBeGreaterThan(0);
@@ -2868,7 +3165,7 @@ describe("RequestDocumentsCard", () => {
     const user = userEvent.setup();
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT })} />);
     await user.click(screen.getByRole("combobox", { name: /categoría/i }));
-    await user.click(screen.getByRole("option", { name: /^comprobante$/i }));
+    await user.click(screen.getByRole("option", { name: /^factura$/i }));
     const input = screen.getByLabelText(/^archivo$/i);
     expect(input.getAttribute("accept")).toMatch(/pdf/);
     expect(input.getAttribute("accept")).toMatch(/png/);
@@ -2890,7 +3187,7 @@ describe("RequestDocumentsCard", () => {
     const user = userEvent.setup();
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })} />);
     await user.click(screen.getByRole("combobox", { name: /categoría/i }));
-    await user.click(screen.getByRole("option", { name: /^comprobante$/i }));
+    await user.click(screen.getByRole("option", { name: /^factura$/i }));
     const file = new File(["receipt"], "retry-rexan.pdf", { type: "application/pdf" });
     fireEvent.change(screen.getByLabelText(/^archivo$/i), { target: { files: [file] } });
     await user.click(screen.getByRole("button", { name: /^adjuntar$/i }));
@@ -3342,9 +3639,93 @@ describe("RequestDocumentsCard", () => {
     });
   });
 
+  it.each(["missing", "refreshing", "error", "other-request", "linked"])("distingue confirmación fiscal de inclusión en REXAN: %s", async (state) => {
+    const review = makeReceiptReview();
+    review.receipt.confirmed_at = "2026-05-01T11:00:00.000Z";
+    review.receipt.confirmed_by_id = "user-1";
+    review.receipt.request_allocation_id = "alloc-1";
+    const document = makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE });
+    const resource = makeTagReportResource();
+    if (state === "refreshing") resource.isRefreshing = true;
+    if (state === "error") resource.error = new Error("No se pudo leer el informe");
+    if (state === "other-request") resource.report = { ...resource.report!, request_id: "other-request" };
+    if (state === "linked") resource.report = { ...resource.report!, rows: [{
+      id: "row-1", report_id: "report-1", request_id: "req-1", request_allocation_id: "alloc-1",
+      request_document_id: "doc-1", request_receipt_id: "receipt-1", row_type: "OCR_RECEIPT",
+      purchase_date: "2026-05-01", provider_name: "Proveedor de prueba", receipt_number: "F001-123",
+      detail: "Gasto de prueba", amount: 27, currency: "PEN", review_status: "SUBMIT_READY",
+      source_snapshot: null, request_ocr_extraction_id: null,
+      created_at: "2026-05-01T11:00:00.000Z", updated_at: "2026-05-01T11:00:00.000Z",
+    }] };
+    vi.mocked(api.get).mockImplementation(async (path) => path.endsWith("/receipts") ? [review] : [document]);
+    const props = { request: makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] }), reportResource: resource };
+    const { rerender } = render(<RequestDocumentsCard {...props} />);
+    const expected = state === "missing" ? "Datos confirmados · falta incluir en el informe"
+      : state === "linked" ? "Datos confirmados" : "Datos confirmados · verificando informe";
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+    expect(screen.queryByText("Comprobante registrado")).not.toBeInTheDocument();
+    // El recurso del padre cambia sin remontar ni simular escrituras financieras.
+    rerender(<RequestDocumentsCard {...props} reportResource={makeTagReportResource()} />);
+    expect(await screen.findByText("Datos confirmados · falta incluir en el informe")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    [REQUEST_TYPE.ADVANCE_SETTLEMENT, REQUEST_TYPE.ADVANCE, REQUEST_TYPE.SUPPLIER_PAYMENT, REQUEST_TYPE.REIMBURSEMENT]
+      .flatMap(requestType => [true, false].flatMap(confirmed =>
+        ["missing", "loading", "refreshing", "error", "other-request", "linked"].map(state => ({ requestType, confirmed, state })))),
+  )("limita instrucciones del informe a REXAN: $requestType confirmado=$confirmed informe=$state", async ({ requestType, confirmed, state }) => {
+    const review = makeReceiptReview();
+    review.receipt.confirmed_at = confirmed ? "2026-05-01T11:00:00.000Z" : null;
+    review.receipt.confirmed_by_id = confirmed ? "user-1" : null;
+    review.receipt.request_allocation_id = "alloc-1";
+    const document = makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE, scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST });
+    const resource = makeTagReportResource();
+    if (state === "loading") resource.isLoading = true;
+    if (state === "refreshing") resource.isRefreshing = true;
+    if (state === "error") resource.error = new Error("No se pudo leer el informe");
+    if (state === "other-request") resource.report = { ...resource.report!, request_id: "other-request" };
+    if (state === "linked") resource.report = { ...resource.report!, rows: [{
+      id: "row-1", report_id: "report-1", request_id: "req-1", request_allocation_id: "alloc-1",
+      request_document_id: "doc-1", request_receipt_id: "receipt-1", row_type: "OCR_RECEIPT",
+      purchase_date: "2026-05-01", provider_name: "Proveedor de prueba", receipt_number: "F001-123",
+      detail: "Gasto de prueba", amount: 27, currency: "PEN", review_status: "SUBMIT_READY",
+      source_snapshot: null, request_ocr_extraction_id: null,
+      created_at: "2026-05-01T11:00:00.000Z", updated_at: "2026-05-01T11:00:00.000Z",
+    }] };
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : [document]);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: requestType, allocations: [makeAllocation()] })}
+      documents={[document]} reportResource={resource} />);
+
+    await screen.findByText(/Proveedor SAC · F001-123 · PEN 150.5/);
+    const isRexan = requestType === REQUEST_TYPE.ADVANCE_SETTLEMENT;
+    if (confirmed) {
+      const expected = !isRexan || state === "linked" ? "Datos confirmados"
+        : state === "missing" ? "Datos confirmados · falta incluir en el informe"
+          : "Datos confirmados · verificando informe";
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    } else {
+      expect(screen.getByText("Pendiente de confirmación")).toBeInTheDocument();
+      expect(screen.getByText(isRexan
+        ? /Confirma los datos para usar este comprobante en el Informe de rendición/
+        : /Confirma los datos de este comprobante/)).toBeInTheDocument();
+    }
+    if (!isRexan) {
+      expect(screen.queryByText(/falta incluir en el informe|verificando informe|Confirma los datos para usar este comprobante en el Informe de rendición/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No incluye el comprobante en el informe|POA asignada.*informe/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: /POA de/ })).not.toBeInTheDocument();
+    } else if (state === "missing") {
+      expect(screen.getByText(/Asigna la POA antes de revisar y confirmar. No incluye el comprobante en el informe/)).toBeInTheDocument();
+    }
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
   it("confirma datos detectados del comprobante y no muestra reintento de lectura", async () => {
+    let currentReview = makeReceiptReview();
     vi.mocked(api.get).mockImplementation(async (path) => {
-      if (path === "/requests/req-1/receipts") return [makeReceiptReview()];
+      if (path === "/requests/req-1/receipts") return [currentReview];
       return [
         makeDocument({
           document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT,
@@ -3352,15 +3733,16 @@ describe("RequestDocumentsCard", () => {
         }),
       ];
     });
-    vi.mocked(api.post).mockResolvedValue(
-      makeReceiptReview({
+    vi.mocked(api.post).mockImplementation(async () => {
+      currentReview = makeReceiptReview({
         receipt: {
           ...makeReceiptReview().receipt,
           confirmed_by_id: "user-1",
           confirmed_at: "2026-05-01T11:00:00.000Z",
         },
-      }),
-    );
+      });
+      return currentReview;
+    });
 
     const user = userEvent.setup();
     render(
@@ -3368,6 +3750,7 @@ describe("RequestDocumentsCard", () => {
         request={makeRequest({
           request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
         })}
+        reportResource={makeTagReportResource()}
       />,
     );
 
@@ -3408,6 +3791,9 @@ describe("RequestDocumentsCard", () => {
       expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts", { signal: expect.any(AbortSignal) });
       expect(api.get).toHaveBeenCalledWith("/requests/req-1/documents", { signal: expect.any(AbortSignal) });
     });
+    expect(await screen.findByText("Datos confirmados · falta incluir en el informe")).toBeInTheDocument();
+    expect(screen.queryByText("Comprobante registrado")).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -3423,6 +3809,12 @@ describe("RequestDocumentsCard", () => {
     vi.mocked(api.post).mockResolvedValue(makeReceiptReview());
     render(<RequestDocumentsCard request={makeRequest({ request_type: requestType })}
       documents={[makeDocument({ document_category: category })]} />);
+    if (receiptType === "UNKNOWN" || (category === REQUEST_DOCUMENT_CATEGORY.INVOICE && receiptType !== REQUEST_RECEIPT_TYPE.INVOICE)) {
+      await screen.findByText(/Proveedor SAC · F001-123 · PEN 150.5/);
+      expect(screen.queryByRole("button", { name: "Confirmar datos" })).not.toBeInTheDocument();
+      expect(api.post).not.toHaveBeenCalled();
+      return;
+    }
     await userEvent.click(await screen.findByRole("button", { name: "Confirmar datos" }));
     const dialog = screen.getByRole("dialog", { name: "Confirmar datos del comprobante" });
     expect(within(dialog).getByRole("button", { name: label })).toBeEnabled();
@@ -3731,7 +4123,7 @@ describe("RequestDocumentsCard", () => {
       type: "application/pdf",
     });
     const checklistInput = await screen.findByLabelText(
-      /seleccionar comprobante$/i,
+      /seleccionar factura$/i,
     );
     expect(checklistInput).toHaveAttribute(
       "accept",
@@ -3752,7 +4144,7 @@ describe("RequestDocumentsCard", () => {
     });
     const formData = vi.mocked(api.postForm).mock.calls[0][1] as FormData;
     expect(formData.get("document_category")).toBe(
-      REQUEST_DOCUMENT_CATEGORY.RECEIPT,
+      REQUEST_DOCUMENT_CATEGORY.INVOICE,
     );
   });
 
@@ -3771,7 +4163,7 @@ describe("RequestDocumentsCard", () => {
       type: "application/pdf",
     });
     fireEvent.change(
-      await screen.findByLabelText(/seleccionar comprobante$/i),
+      await screen.findByLabelText(/seleccionar factura$/i),
       { target: { files: [file] } },
     );
 
@@ -3795,7 +4187,7 @@ describe("RequestDocumentsCard", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("button", {
-           name: /^adjuntar comprobante$/i,
+           name: /^adjuntar factura$/i,
         }),
       ).toBeEnabled(),
     );
@@ -3830,7 +4222,7 @@ describe("RequestDocumentsCard", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("button", {
-         name: /^adjuntar comprobante$/i,
+         name: /^adjuntar factura$/i,
       }),
     ).toBeDisabled();
     expect(
@@ -3875,7 +4267,7 @@ describe("RequestDocumentsCard", () => {
       await screen.findByText("Comprobante real vinculado"),
     ).toBeInTheDocument();
     expect(
-       screen.getByLabelText(/seleccionar comprobante$/i),
+       screen.getByLabelText(/seleccionar factura$/i),
     ).toHaveAttribute("accept", expect.stringContaining(".pdf"));
   });
 

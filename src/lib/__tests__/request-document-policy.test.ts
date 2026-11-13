@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluateNonSupplierRequestEvidence } from "@/lib/request-document-policy";
+import { evaluateNonSupplierRequestEvidence, SPECIFIC_RECEIPT_UPLOAD_CATEGORIES } from "@/lib/request-document-policy";
 import { REQUEST_DOCUMENT_CATEGORY_OPTIONS, getPlannedRequestDocumentCategories } from "@/lib/requests";
 import { REQUEST_DOCUMENT_CATEGORY, REQUEST_TYPE } from "@/types/requests";
 
@@ -26,13 +26,23 @@ const linkedReceipt = {
 };
 
 describe("non-supplier request document policy", () => {
-  it("deja intacto el selector real hasta aprobación y no extiende REXAN ni proveedor", () => {
-    expect(REQUEST_DOCUMENT_CATEGORY_OPTIONS).toHaveLength(15);
+  it("excluye la categoría genérica en nuevas cargas y no extiende REXAN ni proveedor", () => {
+    expect(REQUEST_DOCUMENT_CATEGORY_OPTIONS).toHaveLength(14);
+    expect(REQUEST_DOCUMENT_CATEGORY_OPTIONS.map((option) => option.value)).not.toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
     expect(REQUEST_DOCUMENT_CATEGORY_OPTIONS.map((option) => option.value)).not.toContain(REQUEST_DOCUMENT_CATEGORY.MOBILITY_SHEET);
     expect(REQUEST_DOCUMENT_CATEGORY_OPTIONS.map((option) => option.value)).not.toContain(REQUEST_DOCUMENT_CATEGORY.SWORN_DECLARATION);
-    expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE_SETTLEMENT)).toHaveLength(13);
+    expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE_SETTLEMENT)).toHaveLength(12);
     expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE_SETTLEMENT).map((entry) => entry.category)).not.toContain(REQUEST_DOCUMENT_CATEGORY.MOBILITY_SHEET);
     expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.SUPPLIER_PAYMENT)).toEqual([]);
+  });
+  it.each([REQUEST_TYPE.ADVANCE, REQUEST_TYPE.ADVANCE_SETTLEMENT, REQUEST_TYPE.REIMBURSEMENT])("conserva cuatro categorías específicas y el grupo requerido en %s", (requestType) => {
+    const planned = getPlannedRequestDocumentCategories(requestType, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]);
+    expect(planned.map((entry) => entry.category)).not.toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
+    expect(planned.filter((entry) => SPECIFIC_RECEIPT_UPLOAD_CATEGORIES.some((category) => category === entry.category)).map((entry) => entry.category)).toEqual(SPECIFIC_RECEIPT_UPLOAD_CATEGORIES);
+    if (requestType === REQUEST_TYPE.REIMBURSEMENT) {
+      expect(planned.filter((entry) => entry.placement === "required").map((entry) => entry.category)).toEqual(SPECIFIC_RECEIPT_UPLOAD_CATEGORIES);
+      expect(getPlannedRequestDocumentCategories(requestType).every((entry) => entry.placement === "grouped")).toBe(true);
+    }
   });
   it("keeps reimbursement receipt-link behavior unchanged", () => {
     expect(

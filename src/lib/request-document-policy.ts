@@ -1,6 +1,23 @@
 import { REQUEST_DOCUMENT_CATEGORY, REQUEST_TYPE, type RequestDocumentCategory, type RequestType } from "@/types/requests";
 
-// Solo plan de presentación: el selector y la autorización real no consumen esta función.
+// Alternativas de carga del único requisito fiscal; RECEIPT conserva su identidad histórica.
+export const SPECIFIC_RECEIPT_UPLOAD_CATEGORIES = [
+  REQUEST_DOCUMENT_CATEGORY.INVOICE,
+  REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
+  REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
+  REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
+] as const;
+
+export function getRequiredDocumentUploadCategories(
+  requestType: RequestType,
+  category: RequestDocumentCategory,
+): readonly RequestDocumentCategory[] {
+  return requestType === REQUEST_TYPE.REIMBURSEMENT && category === REQUEST_DOCUMENT_CATEGORY.RECEIPT
+    ? SPECIFIC_RECEIPT_UPLOAD_CATEGORIES
+    : [category];
+}
+
+// Presentación compartida con las alternativas del requisito; no concede autorización.
 export function getPlannedCategoryPlacement(
   requestType: RequestType,
   category: RequestDocumentCategory,
@@ -11,7 +28,8 @@ export function getPlannedCategoryPlacement(
     : requestType === REQUEST_TYPE.REIMBURSEMENT
       ? REQUEST_DOCUMENT_CATEGORY.RECEIPT
       : null;
-  return requiredCategory === category && pendingRequired.includes(category)
+  return requiredCategory !== null && pendingRequired.includes(requiredCategory) &&
+    getRequiredDocumentUploadCategories(requestType, requiredCategory).includes(category)
     ? "required"
     : "grouped";
 }

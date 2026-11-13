@@ -55,6 +55,24 @@ describe("EXTRA context read adapter", () => {
 });
 
 describe("RequestExtraDocumentsModal", () => {
+  it.each(["ADVANCE", "ADVANCE_SETTLEMENT", "REIMBURSEMENT", "SUPPLIER_PAYMENT"] as const)("keeps legacy RECEIPT visible but requires a specific new EXTRA choice in %s", async (requestType) => {
+    const legacy = { ...document("legacy", "EXTRA"), document_category: "RECEIPT" as const };
+    renderModal({ ...request(), request_type: requestType }, [legacy]); open();
+    expect(screen.getByRole("link", { name: "Ver legacy.pdf" })).toBeInTheDocument();
+    const select = screen.getByLabelText("Categoría extra");
+    expect(select).toHaveValue("");
+    expect(screen.getByLabelText("Archivos extra")).toBeDisabled();
+    expect(screen.queryByRole("option", { name: /^Comprobante$/ })).not.toBeInTheDocument();
+    for (const [category, label] of [["INVOICE", "Factura"], ["PROFESSIONAL_FEE_RECEIPT", "Recibo por honorarios"], ["SALES_RECEIPT", "Boleta de venta"], ["CASH_RECEIPT", "Recibo de caja"]]) {
+      expect(screen.getByRole("option", { name: label })).toHaveValue(category);
+    }
+    expect(mocks.upload).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: "CASH_RECEIPT" } });
+    fireEvent.change(screen.getByLabelText("Archivos extra"), { target: { files: [new File(["synthetic"], "caja.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(screen.getByRole("button", { name: "Subir documentos extra" }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+    expect(mocks.upload.mock.calls[0][1]).toMatchObject({ document_category: "CASH_RECEIPT" });
+  });
   it("shows persisted OTHER custom title in saved row and both confirmations", () => {
     const saved = document("extra", "EXTRA");
     saved.metadata_json = { request_other_document_v1: { display_name: "Evidencia personalizada", title_source: "CUSTOM" } };

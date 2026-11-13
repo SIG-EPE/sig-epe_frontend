@@ -1,6 +1,10 @@
 "use client";
+import { currentPaidPrincipal, globalRefundReportSource, hasKnownNoRefund } from "@/lib/global-refund";
+import { isRenditionCollectionReady } from "@/lib/rendition-resource-availability";
+import { eligibleRefundProof } from "@/lib/global-refund-draft";
+import { hasGuidedChecklistCoverage, readPersistedRefundProof, type RenditionGuidedProjection, type RenditionGuidedSnapshot, type RefundDraftGuidance } from "@/lib/rendition-guided-preparation";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type MutableRefObject } from "react";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
@@ -14,12 +18,26 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { canDeclareRenditionZeroExpense, useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRequestRenditionReportActions, useUploadRequestDocument } from "@/hooks/use-requests";
+import { Skeleton } from "@/components/ui/skeleton";
+import { canDeclareRenditionZeroExpense, useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRequestRenditionReportActions } from "@/hooks/use-requests";
 import { useAuthStore } from "@/stores/auth-store";
-import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName, getRequestDocumentDisplayName, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
+import { GeneratedReportWorkbookPreview } from "@/components/requests/generated-report-workbook-preview";
+import type { ReportPresentationContext } from "@/types/workbook-preview";
+import { getSafeDocumentUrl } from "@/lib/safe-url";
+import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName, getRequestDocumentDisplayName, getRequestStatusLabel, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { getRenditionReportReadiness } from "@/lib/rendition-report-readiness";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 import { SettlementBudgetClassification } from "./settlement-preparation/settlement-budget-classification";
+import { RenditionRowFields } from "./rendition-row-fields";
+import { isAcceptedFileManualRow, isFileManualEligible, strictExpenseAmount } from "@/lib/file-manual-expense";
+import { useGlobalRefund } from "@/hooks/use-global-refund";
+import { GlobalRefundSummary } from "./global-refund-summary";
+import { coherentRowSource } from "@/lib/receipt-source-confirmation";
+import { AuthorizedDocumentPreview } from "./authorized-document-preview";
+import { getRequestDocumentPreviewBlob } from "@/lib/requests";
+import type { ReceiptSourceTarget } from "@/types/requests";
+import type { GlobalRefundEditorDraft } from "./global-refund-editor";
 import {
   REQUEST_CURRENCY,
   REQUEST_DOCUMENT_CATEGORY,
@@ -47,37 +65,29 @@ import {
 } from "@/types/requests";
 
 interface StructuredRenditionReportCardProps {
+  onEditReceiptSource?: (target: ReceiptSourceTarget) => void;
   request: RequestReadRequest;
   guidanceAllocations?: RequestAllocation[];
   refreshSignal?: number;
   readOnly?: boolean;
+  presentationContext?: ReportPresentationContext;
   hideBudgetClassification?: boolean;
   reportResource?: ReturnType<typeof useRequestRenditionReport>;
+  globalRefundResource?: ReturnType<typeof useGlobalRefund>;
   documentsResource?: ReturnType<typeof useRequestDocuments>;
   receiptsResource?: ReturnType<typeof useRequestReceiptReviews>;
   onChanged?: () => Promise<void> | void;
-  onReadinessChange?: (ready: boolean, blockers: string[]) => void;
+  onReadinessChange?: (ready: boolean, blockers: string[], snapshot?: RenditionGuidedSnapshot) => void;
   onLockChange?: (locked: boolean) => void;
+  onManageReturnDocuments?: (allocationId: string) => void;
+  onManageGlobalReturnDocuments?: () => void;
+  globalRefundDraftStorage?: MutableRefObject<GlobalRefundEditorDraft | null>;
+  guidedReplacement?: RenditionGuidedProjection;
 }
 
 interface LineReturnFormState {
-  returned_amount: string;
   justification: string;
   return_proof_document_id: string;
-}
-
-const LINE_RETURN_PROOF_UPLOAD_STATUS = {
-  UPLOADING: "uploading",
-  COMPLETED: "completed",
-  FAILED: "failed",
-} as const;
-
-type LineReturnProofUploadStatus = (typeof LINE_RETURN_PROOF_UPLOAD_STATUS)[keyof typeof LINE_RETURN_PROOF_UPLOAD_STATUS];
-
-interface LineReturnProofUploadState {
-  status: LineReturnProofUploadStatus;
-  fileName: string;
-  message: string;
 }
 
 interface RowFormState {
@@ -118,6 +128,19 @@ interface RenditionChecklistItem {
   description: string;
   responsible: RenditionChecklistResponsible;
   status: RenditionChecklistStatus;
+  code?: string;
+  allocationId?: string;
+  rowId?: string;
+  documentId?: string;
+}
+
+function PassiveValidationDetail({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const contentId = useId();
+  return <div className="space-y-2">
+    <Button type="button" variant="ghost" aria-expanded={open} aria-controls={contentId} onClick={() => setOpen(!open)}>Ver detalle de validación</Button>
+    {open && <div id={contentId} className="grid gap-2">{children}</div>}
+  </div>;
 }
 
 const BULK_RECEIPT_ADD_STATUS = {
@@ -255,8 +278,8 @@ function toRowForm(row: RequestRenditionRow): RowFormState {
 }
 
 function toManualPayload(form: RowFormState): CreateManualRenditionRowInput | null {
-  const amount = Number(form.amount);
-  if (!form.request_document_id || !form.request_allocation_id || !form.purchase_date || !form.provider_name.trim() || !form.detail.trim() || !Number.isFinite(amount) || amount <= 0) return null;
+  const amount = strictExpenseAmount(form.amount);
+  if (!form.request_document_id || !form.request_allocation_id || !form.purchase_date || !form.provider_name.trim() || !form.detail.trim() || amount === null) return null;
   return {
     request_document_id: form.request_document_id,
     request_allocation_id: form.request_allocation_id,
@@ -485,10 +508,20 @@ function shouldRequireLineReturnProof(
 
 function isActiveReturnProofDocument(document: RequestDocument): boolean {
   return document.document_category === REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF
+    && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
+    && !document.deleted_at
     && document.upload_status !== REQUEST_DOCUMENT_UPLOAD_STATUS.FAILED;
 }
 
-export function StructuredRenditionReportCard({ request, guidanceAllocations = [], refreshSignal = 0, readOnly = false, hideBudgetClassification = false, reportResource, documentsResource, receiptsResource, onChanged, onReadinessChange, onLockChange }: StructuredRenditionReportCardProps) {
+// Sólo datos materiales: una nueva lectura equivalente no invalida la comprobación.
+function getReportValidationFrame(report: RequestRenditionReport | null): string {
+  return JSON.stringify(report ? [report.id, report.status, report.currency,
+    report.rows.map(({ created_at, updated_at, ...row }) => row), report.totals,
+    report.allocation_coverage, report.zero_expense_allocation_ids,
+    report.zero_expense_declaration_valid, report.settlement_report_document_id] : null);
+}
+
+export function StructuredRenditionReportCard({ request, guidanceAllocations = [], refreshSignal = 0, readOnly = false, presentationContext, hideBudgetClassification = false, reportResource, globalRefundResource, documentsResource, receiptsResource, onChanged, onReadinessChange, onLockChange, onManageReturnDocuments, onManageGlobalReturnDocuments, globalRefundDraftStorage, guidedReplacement, onEditReceiptSource }: StructuredRenditionReportCardProps) {
   const internalReportState = useRequestRenditionReport(request.id, !reportResource);
   const internalDocumentsState = useRequestDocuments(request.id, {
     enabled: !documentsResource,
@@ -500,16 +533,31 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const documentsState = documentsResource ?? internalDocumentsState;
   const receiptState = receiptsResource ?? internalReceiptState;
   const actions = useRequestRenditionReportActions();
-  const uploadDocument = useUploadRequestDocument();
   const [manualForm, setManualForm] = useState<RowFormState>(EMPTY_ROW_FORM);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<RowFormState>(EMPTY_ROW_FORM);
   const [isManualDialogOpen, setIsManualDialogOpen] = useState(false);
   const [blockers, setBlockers] = useState<RequestRenditionValidationBlocker[]>([]);
   const [ready, setReady] = useState(false);
+  const [globalRefundDirty, setGlobalRefundDirty] = useState(false);
+  const [refundGuidance, setRefundGuidance] = useState<RefundDraftGuidance | null>(null);
+  const [generationReadPending, setGenerationReadPending] = useState(false);
+  const generateInFlight = useRef<object | null>(null);
   const actor = useAuthStore((state) => state.user);
+  const authLoading = useAuthStore((state) => state.isLoading);
+  const session = useAuthStore(() => getQueryCacheAuthNamespace());
+  const previewContext = JSON.stringify([request.id, session, actor?.id, actor?.role?.code, request.giof_work?.assignmentVersion]);
+  const [sourcePreview, setSourcePreview] = useState<{ documentId: string; context: string } | null>(null);
+  if (sourcePreview && sourcePreview.context !== previewContext) setSourcePreview(null);
+  const sourceReadsReady = !documentsState.error && !documentsState.isLoading && !documentsState.isRefreshing
+    && !receiptState.error && !receiptState.isLoading && !receiptState.isRefreshing;
+  const rowSource = (row: RequestRenditionRow) => sourceReadsReady
+    ? coherentRowSource(row, receiptState.receipts, request.id, reportState.report?.id) : null;
   const [zeroSelection, setZeroSelection] = useState<string[] | null>(null);
   const [validationFailed, setValidationFailed] = useState(false);
+  const [isValidationHelpOpen, setIsValidationHelpOpen] = useState(false);
+  const [lastCheck, setLastCheck] = useState<{ context: object; frame: string; message: string } | null>(null);
+  const validationInFlight = useRef(false);
   const [rowToDelete, setRowToDelete] = useState<RequestRenditionRow | null>(null);
   const [isGenerateConfirmOpen, setIsGenerateConfirmOpen] = useState(false);
   const [selectedReceiptIds, setSelectedReceiptIds] = useState<Set<string>>(() => new Set());
@@ -519,27 +567,83 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const [mutationReconciliationStatus, setMutationReconciliationStatus] = useState<MutationReconciliationStatus>(MUTATION_RECONCILIATION_STATUS.IDLE);
   const [lineReturnForms, setLineReturnForms] = useState<Record<string, LineReturnFormState>>({});
   const [openLineReturnForms, setOpenLineReturnForms] = useState<Set<string>>(() => new Set());
-  const [lineReturnProofUploads, setLineReturnProofUploads] = useState<Record<string, LineReturnProofUploadState>>({});
+  const [returnToDelete, setReturnToDelete] = useState<string | null>(null);
+  const returnDeleteInFlightRef = useRef(false);
   const lastReadinessNotificationRef = useRef<string | null>(null);
   const lastLockNotificationRef = useRef<boolean | null>(null);
   const blockerSummaryRef = useRef<HTMLDivElement>(null);
   const firstReceiptBlockerRef = useRef<HTMLDivElement>(null);
   const shouldFocusBlockerRef = useRef(false);
 
-  const report = reportState.report;
+  const report = reportState.report?.request_id === request.id ? reportState.report : null;
+  const globalRefundScope = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
+    && (request.status === REQUEST_STATUS.DRAFT || request.status === REQUEST_STATUS.OBSERVED);
+  const internalGlobalRefund = useGlobalRefund(request.id, !globalRefundResource && globalRefundScope && Boolean(report), globalRefundReportSource(report), refreshSignal);
+  const globalRefund = globalRefundResource ?? internalGlobalRefund;
+  const reportKnown = Boolean(report) && !reportState.isLoading && !reportState.isRefreshing && !reportState.error;
+  const documentsKnown = isRenditionCollectionReady(documentsState);
+  const receiptsKnown = isRenditionCollectionReady(receiptState);
+  const financeKnown = reportKnown && !globalRefund.loading && !globalRefund.error && Boolean(globalRefund.data);
+  const preparationReadsKnown = reportKnown && documentsKnown && receiptsKnown;
+  const requiredReadsKnown = preparationReadsKnown && (!globalRefundScope || financeKnown);
+  const readError = reportState.error || documentsState.error || receiptState.error || (globalRefundScope && globalRefund.error);
+  const readsPending = !requiredReadsKnown && !readError;
+  const currentGlobalRefund = useRef({ resource: globalRefund, source: globalRefundReportSource(report), report });
+  currentGlobalRefund.current = { resource: globalRefund, source: globalRefundReportSource(report), report };
+  const returnContextKey = JSON.stringify([session, actor?.id, actor?.role?.code, request.id, report?.id, request.giof_work?.assignmentVersion, readOnly]);
+  const [returnDraftContext, setReturnDraftContext] = useState(returnContextKey);
+  const returnContextRef = useRef({ key: returnContextKey });
+  const returnDraftVersionsRef = useRef(new Map<string, number>());
+  const returnMountedRef = useRef(true);
+  const returnAllocationIdsRef = useRef(new Set<string>());
+  returnAllocationIdsRef.current = new Set(report?.allocation_coverage.map((coverage) => coverage.request_allocation_id));
+  // Cada contexto tiene su propia época, incluso si se vuelve de B a A.
+  if (returnContextRef.current.key !== returnContextKey) {
+    returnContextRef.current = { key: returnContextKey };
+    returnDraftVersionsRef.current.clear();
+    generateInFlight.current = null;
+  }
+  const guidedEpoch = useRef({ source: returnContextRef.current, value: {} });
+  if (guidedEpoch.current.source !== returnContextRef.current) {
+    guidedEpoch.current = { source: returnContextRef.current, value: {} };
+  }
+  if (returnDraftContext !== returnContextKey) {
+    setReturnDraftContext(returnContextKey);
+    setLineReturnForms({});
+    setOpenLineReturnForms(new Set());
+    setReturnToDelete(null);
+  }
+  useEffect(() => {
+    returnMountedRef.current = true;
+    return () => {
+      returnMountedRef.current = false;
+    };
+  }, []);
   const canEditZero = isZeroEditable();
   const canonicalZeroIds = report?.zero_expense_declaration_valid === false ? [] : report?.zero_expense_allocation_ids ?? [];
   const selectedZeroIds = zeroSelection ?? canonicalZeroIds;
   const hasUnvalidatedZeroChanges = zeroSelection !== null;
-  const zeroContextKey = `${request.id}:${actor?.id}:${actor?.role?.code}:${request.giof_work?.assignmentVersion}:${canEditZero}:${readOnly}`;
+  const zeroContextKey = `${session}:${request.id}:${request.status}:${actor?.id}:${actor?.role?.code}:${request.giof_work?.assignmentVersion}:${canEditZero}:${readOnly}`;
   const validationContextRef = useRef(zeroContextKey);
   validationContextRef.current = zeroContextKey;
+  const reportValidationFrame = getReportValidationFrame(report);
+  const reportValidationFrameRef = useRef(reportValidationFrame);
+  reportValidationFrameRef.current = reportValidationFrame;
+  const checkFrame = JSON.stringify([reportValidationFrame, documentsState.documents,
+    receiptState.receipts, globalRefund.data, zeroSelection, globalRefundDirty]);
+  // Generar puede retirar la edición de declaraciones sin cambiar de actor ni
+  // de informe. Ese cambio de permiso no confirma la lectura posterior.
+  useEffect(() => {
+    setGenerationReadPending(false);
+    setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
+    setIsGenerateConfirmOpen(false);
+  }, [returnContextKey]);
   useEffect(() => {
     setZeroSelection(null);
     setReady(false);
     setValidationFailed(false);
     setBlockers([]);
-  }, [report, zeroContextKey]);
+  }, [reportValidationFrame, zeroContextKey]);
 
   function isZeroEditable(): boolean {
     return !readOnly && request.status !== REQUEST_STATUS.PAID
@@ -550,17 +654,21 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const allocationOptions = getAllocationOptions(request, report);
   const hasGuidanceAllocations = guidanceAllocations.length > 0;
   const documents = documentsState.documents;
-  const hasLineReturnProofUploadInProgress = Object.values(lineReturnProofUploads).some((item) => item.status === LINE_RETURN_PROOF_UPLOAD_STATUS.UPLOADING);
   const rows = report?.rows ?? [];
   const evidenceDocuments = documents.filter((document) => document.document_category !== REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT && document.document_category !== REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF);
-  const returnProofDocuments = documents.filter(isActiveReturnProofDocument);
+  const returnProofDocuments = documents.filter((document) => isActiveReturnProofDocument(document)
+    && document.payment_request_id === request.id && document.scope_type === REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION);
   const generatedDocument = report?.settlement_report_document_id ? getDocumentById(documents, report.settlement_report_document_id) : null;
   const missingAllocations = report?.totals.missing_allocations ?? [];
   const allocationLabelsById = new Map(allocationOptions.map((option) => [option.id, option.label]));
-  const receiptsWithoutRows = receiptState.receipts.filter((receiptReview) => !rows.some((row) => row.request_receipt_id === receiptReview.receipt.id));
+  const fiscalReceipts = receiptState.receipts.filter(review => {
+    const document = documents.find(item => item.id === review.receipt.document_id);
+    return !document || !isFileManualEligible(document, review);
+  });
+  const receiptsWithoutRows = fiscalReceipts.filter((receiptReview) => !rows.some((row) => row.request_receipt_id === receiptReview.receipt.id));
   const confirmedReceipts = receiptsWithoutRows.filter((receiptReview) => receiptReview.receipt.confirmed_at);
   const unconfirmedReceipts = receiptsWithoutRows.filter((receiptReview) => !receiptReview.receipt.confirmed_at);
-  const unconfirmedActiveReceipts = receiptState.receipts.filter((receiptReview) => !receiptReview.receipt.confirmed_at && hasActiveReceiptDocument(receiptReview, documents));
+  const unconfirmedActiveReceipts = fiscalReceipts.filter((receiptReview) => !receiptReview.receipt.confirmed_at && hasActiveReceiptDocument(receiptReview, documents));
   const isObservedRequest = request.status === REQUEST_STATUS.OBSERVED;
   const isObservedGeneratedReport = isObservedRequest && (
     report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORTED
@@ -571,26 +679,59 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     || report?.status === REQUEST_RENDITION_REPORT_STATUS.OBSERVED
     || isObservedGeneratedReport
   );
+  function isSourceManagedRow(row: RequestRenditionRow): boolean {
+    if (request.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT || documentsState.error
+      || documentsState.isLoading || documentsState.isRefreshing || receiptState.error
+      || receiptState.isLoading || receiptState.isRefreshing) return false;
+    const document = getDocumentById(documents, row.request_document_id);
+    if (!document || document.payment_request_id !== request.id
+      || ![REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT, REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT].some(category => category === (document.document_category_normalized || document.document_category))) return false;
+    return allocationOptions.some(option => option.id === row.request_allocation_id)
+      && isAcceptedFileManualRow(row, document, request.currency,
+        receiptState.receipts.find(review => review.receipt.document_id === document.id), rows);
+  }
+  const hasRowActions = isReportEditable && rows.some(row => Boolean(rowSource(row)) || !isSourceManagedRow(row));
   const canRegenerateReport = !readOnly && (
     report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORT_FAILED
     || isExportPendingRetryAvailable(report)
     || isObservedGeneratedReport
   );
   const reportGeneratedForReview = isReportGeneratedForReview(report);
-  const lineBalanceCoverages = (report?.allocation_coverage ?? []).filter(hasLineBalanceAmount);
+  const generatedReportReadPending = reportGeneratedForReview && (generationReadPending || !requiredReadsKnown);
+  const canEditLineReturns = isReportEditable && request.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT;
+  // G2 permite la corrección del propietario GIOF sin asignación ni lease operativo.
+  const canWriteGlobalRefund = globalRefundScope && isReportEditable
+    && (request.status === REQUEST_STATUS.DRAFT || request.status === REQUEST_STATUS.OBSERVED) && Boolean(actor)
+    && actor?.id === request.requester_id
+    && ["ADMIN_SISTEMA", "SOLICITANTE_EPE", "GIOF_GESTOR", "GIOF_MANAGER", "AUDITOR_DIRECCION"].includes(actor?.role?.code ?? "")
+    && (request.relatedRequest?.status === REQUEST_STATUS.PAID || Boolean(globalRefund.data));
+  const lineBalanceCoverages = (report?.allocation_coverage ?? []).filter((coverage) => globalRefundScope
+    ? Boolean(coverage.line_return)
+    : hasLineBalanceAmount(coverage) || openLineReturnForms.has(coverage.request_allocation_id));
   const hasLineBalanceCandidates = lineBalanceCoverages.length > 0;
   const shouldShowLineBalances = hasLineBalanceCandidates
-    && (hasRenditionActivity(report, confirmedReceipts.length) || hasGeneratedOrObservedReportStatus(report, isObservedRequest)
+    && (globalRefundScope || hasRenditionActivity(report, confirmedReceipts.length) || hasGeneratedOrObservedReportStatus(report, isObservedRequest)
       || (report?.zero_expense_declaration_valid === true && canonicalZeroIds.length > 0));
   const reportLocked = isReportLocked(report, isObservedRequest);
-  const currentValidationUsable = !hasUnvalidatedZeroChanges && !validationFailed && !reportState.error && !reportState.isRefreshing && report?.zero_expense_declaration_valid !== false;
+  const currentValidationUsable = reportKnown && !hasUnvalidatedZeroChanges && !validationFailed && report?.zero_expense_declaration_valid !== false;
   const reportReadiness = getRenditionReportReadiness(request, report, documents);
-  const currentCoverageUsable = reportReadiness.eligible
+  const needsGlobalRefundRead = globalRefundScope && (reportReadiness.preview?.outcome === REXAN_OUTCOME.DEVOLUCION
+    || lineBalanceCoverages.some(coverage => coverage.line_return)
+    || globalRefund.hasGlobalHistory || Boolean(globalRefund.data?.refund_id) || globalRefund.data?.legacy_blocked === true);
+  const globalRefundCurrent = globalRefund.data && !globalRefund.data.legacy_blocked ? globalRefund.data : null;
+  const currentCoverageUsable = requiredReadsKnown && (globalRefundScope
+    ? reportReadiness.covered && currentPaidPrincipal(globalRefundCurrent, report?.currency) !== null
+      && typeof report?.totals.total_amount === "number" && Number.isFinite(report.totals.total_amount)
+      && !generationReadPending && !globalRefundDirty && !globalRefund.loading && !globalRefund.error && globalRefundCurrent?.can_finalize === true
+      && (!lineBalanceCoverages.some(coverage => coverage.line_return) || Boolean(globalRefundCurrent.refund_id))
+      && globalRefundCurrent.accepted_rows_coherent && globalRefundCurrent.coherence.state === "COHERENT"
+    : reportReadiness.eligible
     && (reportReadiness.preview?.outcome !== REXAN_OUTCOME.DEVOLUCION
-      || (!documentsState.error && !documentsState.isLoading && !documentsState.isRefreshing));
+       || documentsKnown));
   const validationReady = currentValidationUsable && currentCoverageUsable && (ready || isReportStatusReady(report));
-  const generatedReportMatchesCurrentRows = currentValidationUsable && currentCoverageUsable && reportGeneratedForReview;
-  const derivedReady = generatedReportMatchesCurrentRows;
+  const generatedReportMatchesCurrentRows = currentValidationUsable && currentCoverageUsable && reportGeneratedForReview
+    && (!globalRefundScope || globalRefundCurrent?.can_send === true);
+  const derivedReady = generatedReportMatchesCurrentRows && (!globalRefundScope || Boolean(actor) && !authLoading);
   const canGenerateFromLoadedReport = currentValidationUsable && currentCoverageUsable && (validationReady || reportReadiness.eligible || report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORT_FAILED);
   const effectiveBlockers: RequestRenditionValidationBlocker[] = (blockers.length > 0 ? blockers : missingAllocations.map((allocationId): RequestRenditionValidationBlocker => ({
     code: "MISSING_ALLOCATION_COVERAGE",
@@ -615,7 +756,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     ...(unconfirmedActiveReceipts.length > 0 && !hasUnconfirmedReceiptBlocker ? [{ code: "UNCONFIRMED_RECEIPTS_PENDING", message: unconfirmedReceiptsMessage, pending_count: unconfirmedActiveReceipts.length }] : []),
     ...(request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT && !currentCoverageUsable ? [{
       code: "GLOBAL_REPORT_NOT_READY",
-      message: reportReadiness.preview?.outcome === REXAN_OUTCOME.DEVOLUCION
+      message: needsGlobalRefundRead
+        ? "Consulta la devolución global y revisa sus pendientes. Los registros anteriores por línea se conservan en solo lectura y no sustituyen operaciones bancarias globales."
+        : reportReadiness.preview?.outcome === REXAN_OUTCOME.DEVOLUCION
         ? "La devolución global requiere constancias activas vinculadas a esta rendición por el saldo total exacto antes de generar o enviar el informe."
         : "Valida el informe y la lectura del anticipo pagado para determinar el resultado global antes de generar o enviar.",
     }] : []),
@@ -636,16 +779,19 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const hasHardBlockers = effectiveBlockers.length > 0 || administrativeCoverageBlockers.length > 0;
   const hasPendingValidationItems = checklistBlockers.length > 0;
   const canGeneratePendingReport = !readOnly && !reportGeneratedForReview && !reportLocked && canGenerateFromLoadedReport && !hasHardBlockers;
-  const canUseGenerationAction = currentValidationUsable && currentCoverageUsable && !hasPendingValidationItems && (canRegenerateReport || canGeneratePendingReport);
+  const canUseGenerationAction = currentValidationUsable && currentCoverageUsable && !hasPendingValidationItems && (canRegenerateReport || canGeneratePendingReport)
+    && (!globalRefundScope || Boolean(actor) && !authLoading)
+    && (!globalRefundScope || globalRefundCurrent?.can_generate_report === true);
   const canUseValidationAction = isReportEditable;
-  const generationButtonLabel = isExportPendingRetryAvailable(report) ? "Reintentar generación" : canRegenerateReport ? "Regenerar informe actualizado" : "Generar informe";
+  const generationButtonLabel = isExportPendingRetryAvailable(report) ? "Reintentar generación" : canRegenerateReport ? generatedReportMatchesCurrentRows ? "Regenerar informe" : "Regenerar informe actualizado" : "Generar informe";
   const exportPendingInProgress = isExportPendingInProgress(report);
   const exportPendingRetryAvailable = isExportPendingRetryAvailable(report);
   const paidBaseLabel = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? "Base pagada del anticipo" : "Base pagada";
   const readinessMessages = generatedReportMatchesCurrentRows
     ? []
     : reportGeneratedForReview
-      ? ["Informe generado desactualizado: el Excel no coincide con la validación actual. Revisa los pendientes y regenera el informe actualizado antes de enviar."]
+      ? [generatedReportReadPending ? "Verificando la vigencia del informe generado."
+        : "Informe generado desactualizado: el Excel no coincide con la validación actual. Revisa los pendientes y regenera el informe actualizado antes de enviar."]
       : ["Informe pendiente de generación: genera el Excel validado antes de enviar a revisión."];
   const readinessMessagesKey = readinessMessages.join("\n");
   const excessCoverageWarnings = (report?.allocation_coverage ?? []).filter((coverage) => Number(coverage.excess_amount ?? 0) > 0 && coverage.return_validation_status !== LINE_RETURN_VALIDATION_STATUS.MISSING_EXECUTION);
@@ -653,6 +799,10 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     ...(checklistBlockers.length > 0
       ? checklistBlockers.map((blocker, index): RenditionChecklistItem => ({
         id: `${blocker.code}-${blocker.request_allocation_id ?? blocker.row_id ?? index}`,
+        code: blocker.code,
+        allocationId: blocker.request_allocation_id,
+        rowId: blocker.row_id,
+        documentId: rows.find(row => row.id === blocker.row_id)?.request_document_id,
         title: getChecklistTitleForBlocker(blocker),
         description: getChecklistDescriptionForBlocker(blocker),
         responsible: getChecklistResponsibleForBlocker(blocker.code),
@@ -677,10 +827,11 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     reportGeneratedForReview
       ? {
         id: "generated-report",
-        title: generatedReportMatchesCurrentRows ? "Informe generado alineado" : "Informe generado desactualizado",
+        title: generatedReportMatchesCurrentRows ? "Informe generado alineado" : generatedReportReadPending ? "Verificando informe generado" : "Informe generado desactualizado",
         description: generatedReportMatchesCurrentRows
           ? "El Excel generado coincide con la validación actual y está listo para adjuntarse al envío a revisión."
-          : "El Excel generado ya no coincide con los datos o validaciones actuales. Regenera el informe actualizado antes de enviarlo a revisión.",
+          : generatedReportReadPending ? "Esperando la lectura actual del informe y sus sellos antes de habilitar el envío."
+            : "El Excel generado ya no coincide con los datos o validaciones actuales. Regenera el informe actualizado antes de enviarlo a revisión.",
         responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM,
         status: generatedReportMatchesCurrentRows ? RENDITION_CHECKLIST_STATUS.OK : RENDITION_CHECKLIST_STATUS.BLOCKER,
       }
@@ -697,6 +848,31 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const checklistBlockerCount = checklistItems.filter((item) => item.status === RENDITION_CHECKLIST_STATUS.BLOCKER).length;
   const checklistWarningCount = checklistItems.filter((item) => item.status === RENDITION_CHECKLIST_STATUS.WARNING).length;
   const checklistReadyToSend = checklistBlockerCount === 0 && generatedReportMatchesCurrentRows;
+  // Presentación pasiva: la validación financiera no es una nueva acción de envío.
+  const passiveReadiness = readOnly || (request.status !== REQUEST_STATUS.DRAFT && request.status !== REQUEST_STATUS.OBSERVED);
+  const reportStateLabel = request.status === REQUEST_STATUS.SUBMITTED || request.status === REQUEST_STATUS.IN_VALIDATION
+    ? "Solicitud en revisión"
+    : request.status === REQUEST_STATUS.APPROVED ? "Rendición aprobada"
+    : request.status === REQUEST_STATUS.PAID || request.status === REQUEST_STATUS.CLOSED ? "Finalizada"
+    : getRequestStatusLabel(request.status, request);
+  const readinessTitle = passiveReadiness ? "Estado del informe" : "Estado para enviar a revisión";
+  const renderChecklistItem = (item: RenditionChecklistItem) => (
+    <div key={item.id} className={cn("flex gap-3 rounded-md border p-3 text-sm", getChecklistStatusClassName(item.status))}>
+      <div className="mt-0.5">{getChecklistIcon(item.status)}</div>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-medium">{item.title}</p>
+          <Badge variant="outline">{item.responsible}</Badge>
+          <Badge variant={item.status === RENDITION_CHECKLIST_STATUS.BLOCKER ? "destructive" : "secondary"}>{passiveReadiness && item.status === RENDITION_CHECKLIST_STATUS.BLOCKER ? "Requiere revisión" : getChecklistStatusLabel(item.status)}</Badge>
+        </div>
+        <p className="text-muted-foreground">{passiveReadiness && item.id === "generated-report"
+          ? generatedReportMatchesCurrentRows ? "El informe generado coincide con la validación actual."
+            : generatedReportReadPending ? "Verificando la vigencia del informe generado."
+            : "El informe requiere revisión de su generación o vigencia."
+          : request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT && item.id.startsWith("LINE_RETURN_") && !item.id.startsWith("LINE_RETURN_MISSING_EXECUTION") ? returnGuidance : item.description}</p>
+      </div>
+    </div>
+  );
   const finalChecklistCopy = checklistReadyToSend
     ? "Listo para enviar a revisión: el informe generado está alineado con la validación actual."
     : canUseGenerationAction
@@ -716,12 +892,15 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const areAllAddableReceiptsSelected = addableReceiptIds.length > 0 && selectedAddableReceiptIds.length === addableReceiptIds.length;
   const hasUnknownMutationResult = mutationReconciliationStatus === MUTATION_RECONCILIATION_STATUS.FAILED;
   const areMutationActionsBlocked = actions.isLoading || isBulkAddingReceipts || mutationReconciliationStatus !== MUTATION_RECONCILIATION_STATUS.IDLE;
-  const isValidationDisabled = !isReportEditable || areMutationActionsBlocked || reportState.isLoading || reportState.isRefreshing || (hasUnvalidatedZeroChanges && !canEditZero);
+  const sourceOwnedPreparation = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
+    && (Boolean(onManageReturnDocuments) || Boolean(onManageGlobalReturnDocuments) || Boolean(guidedReplacement));
+  const isValidationDisabled = !isReportEditable || !preparationReadsKnown || areMutationActionsBlocked || (hasUnvalidatedZeroChanges && !canEditZero);
   const validationButtonLabel = actions.isLoading ? isBulkAddingReceipts ? "Agregando comprobantes…" : "Procesando informe…"
     : mutationReconciliationStatus === MUTATION_RECONCILIATION_STATUS.RECONCILING || reportState.isRefreshing ? "Sincronizando informe…"
       : hasUnknownMutationResult ? "Sincronización pendiente"
         : isBulkAddingReceipts ? "Agregando comprobantes…"
-          : "Validar comprobantes y declaraciones sin gasto";
+          : "Comprobar pendientes del informe";
+  const validationHelp = "Comprueba la asignación POA, los gastos y sus sustentos, las declaraciones sin gasto y, cuando corresponde, la devolución antes de generar. No envía, no registra transferencias ni incluye comprobantes automáticamente.";
 
   // Display only: the existing server validation/approval remains authoritative.
   const origin = request.relatedRequest;
@@ -729,12 +908,20 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     && origin.request_type === REQUEST_TYPE.ADVANCE && origin.status === REQUEST_STATUS.PAID
     && origin.currency === report?.currency
     ? normalizeMoneyAmount(origin.requested_amount) : null;
-  const advanceAmount = originAmount !== null && originAmount > 0 ? originAmount : null;
+  // El importe solicitado del padre no acredita el principal efectivamente pagado.
+  const canonicalPrincipal = financeKnown ? currentPaidPrincipal(globalRefund.data, report?.currency) : null;
+  const advanceAmount = globalRefundScope ? canonicalPrincipal === null ? null : Number(canonicalPrincipal)
+    : originAmount !== null && originAmount > 0 ? originAmount : null;
   const loadedSpentAmount = typeof report?.totals.total_amount === "number" ? normalizeMoneyAmount(report.totals.total_amount) : null;
   const spentAmount = !reportState.error && !reportState.isRefreshing && loadedSpentAmount !== null && loadedSpentAmount >= 0
     ? loadedSpentAmount : null;
+  const authoritativeOutcome = globalRefundCurrent?.current_outcome;
   const globalPreview = currentValidationUsable && !areMutationActionsBlocked
-    ? reportReadiness.preview : null;
+    ? globalRefundScope ? canonicalPrincipal !== null && authoritativeOutcome && spentAmount !== null && reportReadiness.covered ? {
+      outcome: authoritativeOutcome === "RETURN" ? REXAN_OUTCOME.DEVOLUCION : authoritativeOutcome === "EXACT" ? REXAN_OUTCOME.EXACT : REXAN_OUTCOME.EXCESS,
+      // El importe de exceso no se deduce localmente; sólo se muestran importes del contrato compatible.
+      balanceAmount: authoritativeOutcome === "RETURN" ? Number(globalRefundCurrent.required) : 0,
+    } : null : reportReadiness.preview : null;
   const payment = "payment" in request ? request.payment : undefined;
   const excessPaid = globalPreview?.outcome === REXAN_OUTCOME.EXCESS && request.status === REQUEST_STATUS.PAID
     && payment?.payment_request_id === request.id && Boolean(payment.paid_at)
@@ -743,7 +930,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const globalReturnRegistered = globalPreview?.outcome === REXAN_OUTCOME.DEVOLUCION
     && !documentsState.error && !documentsState.isLoading && !documentsState.isRefreshing
     && reportReadiness.returnRegistered;
-  const returnGuidance = !globalPreview
+  const returnGuidance = globalRefundScope
+    ? "La devolución general se consulta como operaciones bancarias. Las constancias y distribuciones POA no multiplican el dinero; los registros anteriores requieren conciliación explícita."
+    : !globalPreview
     ? "Valida informe para determinar devolución total. Los saldos por línea no determinan automáticamente una devolución ni una constancia requerida."
     : globalPreview.outcome === REXAN_OUTCOME.DEVOLUCION
       ? globalReturnRegistered
@@ -751,12 +940,62 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         : "Adjunta o selecciona la constancia de la devolución total ahora desde Registrar devolución, con los controles de la línea POA correspondiente. La validación del servidor confirma el monto y el sustento; no necesitas esperar una observación."
       : "El resultado global no requiere devolución. La asignación original y los saldos de distribución por POA son referencia; conserva las devoluciones históricas y sus constancias para revisión independiente.";
 
+  // La versión publicada es opaca: el frame de validación puede contener datos del sustento.
+  const guidedSemanticKey = JSON.stringify([checkFrame, checklistItems, globalRefund.loading, globalRefund.error,
+    reportKnown, documentsKnown, receiptsKnown, financeKnown, requiredReadsKnown,
+    canWriteGlobalRefund, canUseGenerationAction, isReportEditable, derivedReady, areMutationActionsBlocked,
+    generationReadPending, globalRefundDirty, reportState.isLoading, reportState.isRefreshing, reportState.error?.message,
+    documentsState.isLoading, documentsState.isRefreshing, documentsState.error?.message,
+    receiptState.isLoading, receiptState.isRefreshing, receiptState.error?.message, refundGuidance?.reason,
+    refundGuidance?.targetId, refundGuidance?.explanation, refundGuidance?.context === guidedEpoch.current.value]);
+  const guidedFrame = useRef({ key: "", context: returnContextRef.current, version: 0 });
+  if (guidedFrame.current.key !== guidedSemanticKey || guidedFrame.current.context !== returnContextRef.current) {
+    guidedFrame.current = { key: guidedSemanticKey, context: returnContextRef.current, version: guidedFrame.current.version + 1 };
+  }
+  const guidedSnapshot: RenditionGuidedSnapshot = {
+    requestId: request.id, context: guidedEpoch.current.value, frame: String(guidedFrame.current.version),
+    proof: readPersistedRefundProof(request.id, documents,
+       documentsKnown,
+       !documentsKnown && !documentsState.error,
+      report?.request_id === request.id && !globalRefund.loading && !globalRefund.error ? globalRefundCurrent : null),
+    items: [
+      ...checklistItems.map(item => ({ ...item, code: item.code ?? item.id })),
+      ...(globalRefundCurrent?.blockers ?? []).map(code => ({ id: `refund-${code}`, code, title: "Pendiente de devolución",
+        description: code, responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM, status: RENDITION_CHECKLIST_STATUS.BLOCKER })),
+      ...(globalRefundCurrent?.coherence.rows ?? []).map(issue => ({ id: `source-${issue.code}-${issue.row_id ?? issue.request_allocation_id}`,
+        code: issue.code, title: "Revisar fuente del gasto", description: `${issue.code}: ${issue.state}`,
+        responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM, status: RENDITION_CHECKLIST_STATUS.BLOCKER,
+        allocationId: issue.request_allocation_id, rowId: issue.row_id ?? undefined,
+        documentId: rows.find(row => row.id === issue.row_id)?.request_document_id })),
+    ],
+    finance: {
+      loading: !financeKnown && !globalRefund.error, error: globalRefund.error, known: financeKnown,
+      coherent: Boolean(canonicalPrincipal !== null && globalRefundCurrent?.source_fingerprint && globalRefundCurrent.accepted_rows_coherent
+        && globalRefundCurrent.coherence.accepted_rows_coherent && globalRefundCurrent.coherence.state === "COHERENT"),
+      legacyBlocked: globalRefund.data?.legacy_blocked === true || Boolean(!globalRefundCurrent?.refund_id && lineBalanceCoverages.some(line => line.line_return)),
+      reconciliationRequired: globalRefund.data?.reconciliation_required === true,
+      noRefundRequired: hasKnownNoRefund(globalRefundCurrent), required: globalRefundCurrent?.required ?? null,
+      pending: globalRefundCurrent?.pending ?? null, currency: globalRefund.data?.currency ?? null,
+      eligibleProofCount: globalRefundCurrent ? new Set(documents.filter(document =>
+        eligibleRefundProof(document, request.id, "", globalRefundCurrent)
+        || globalRefundCurrent.movements.some(movement => eligibleRefundProof(document, request.id, movement.id, globalRefundCurrent)))
+        .map(document => document.id)).size : 0,
+      canFinalize: requiredReadsKnown && !globalRefundDirty && !generationReadPending && globalRefundCurrent?.can_finalize === true,
+      canSend: requiredReadsKnown ? globalRefundCurrent?.can_send ?? null : null,
+    },
+    canEdit: isReportEditable && report?.request_id === request.id,
+    canWriteRefund: canWriteGlobalRefund && requiredReadsKnown && !authLoading,
+    canGenerate: canUseGenerationAction && !areMutationActionsBlocked && report?.request_id === request.id,
+    generated: reportGeneratedForReview && report?.request_id === request.id,
+    generatedAligned: derivedReady && report?.request_id === request.id,
+    draft: refundGuidance?.context === guidedEpoch.current.value ? refundGuidance : null,
+  };
   useEffect(() => {
-    const readinessNotificationKey = `${derivedReady ? "ready" : "pending"}:${readinessMessagesKey}`;
+    const readinessNotificationKey = `${derivedReady ? "ready" : "pending"}:${readinessMessagesKey}:${guidedSnapshot.frame}`;
     if (lastReadinessNotificationRef.current === readinessNotificationKey) return;
     lastReadinessNotificationRef.current = readinessNotificationKey;
-    onReadinessChange?.(derivedReady, readinessMessages);
-  }, [derivedReady, onReadinessChange, readinessMessagesKey]);
+    onReadinessChange?.(derivedReady, readinessMessages, request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? guidedSnapshot : undefined);
+  }, [derivedReady, onReadinessChange, readinessMessagesKey, guidedSnapshot.frame]);
 
   useEffect(() => {
     if (lastLockNotificationRef.current === reportLocked) return;
@@ -787,59 +1026,44 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     });
   }, [addableReceiptIds.join("|")]);
 
-  useEffect(() => {
-    if (!hasLineReturnProofUploadInProgress) return;
-
-    const warningMessage = "Hay una constancia de devolución cargándose. Si sales o actualizas la página, la carga en curso puede cancelarse.";
-    function handleBeforeUnload(event: BeforeUnloadEvent): void {
-      event.preventDefault();
-      event.returnValue = warningMessage;
-    }
-    function handleDocumentClick(event: MouseEvent): void {
-      const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!target) return;
-      const confirmed = window.confirm(`${warningMessage}\n\n¿Deseas salir de todos modos?`);
-      if (!confirmed) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    document.addEventListener("click", handleDocumentClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      document.removeEventListener("click", handleDocumentClick, true);
-    };
-  }, [hasLineReturnProofUploadInProgress]);
+  const guidedChecklistCovered = !readOnly && Boolean(guidedReplacement && hasGuidedChecklistCoverage(guidedSnapshot, guidedReplacement));
 
   function focusFirstBlocker(): void {
+    if (guidedChecklistCovered) {
+      document.getElementById("rendition-guided-checklist")?.click();
+      return;
+    }
     const target = firstReceiptBlockerRef.current ?? blockerSummaryRef.current;
     target?.scrollIntoView({ behavior: "smooth", block: "center" });
     target?.focus({ preventScroll: true });
   }
 
-  function getLineReturnForm(coverage: RequestRenditionReport["allocation_coverage"][number]): LineReturnFormState {
-    const existingForm = lineReturnForms[coverage.request_allocation_id];
+  function getLineReturnForm(coverage: RequestRenditionReport["allocation_coverage"][number], forms = lineReturnForms): LineReturnFormState {
+    const existingForm = forms[coverage.request_allocation_id];
     if (existingForm) return existingForm;
     return {
-      returned_amount: toMoneyInput(coverage.line_return?.returned_amount ?? coverage.expected_return_amount ?? 0),
       justification: coverage.line_return?.justification ?? "",
       return_proof_document_id: coverage.line_return?.return_proof_document_id ?? "",
     };
   }
 
   function updateLineReturnForm(allocationId: string, patch: Partial<LineReturnFormState>): void {
+    returnDraftVersionsRef.current.set(allocationId, (returnDraftVersionsRef.current.get(allocationId) ?? 0) + 1);
     setLineReturnForms((current) => {
       const coverage = report?.allocation_coverage.find((item) => item.request_allocation_id === allocationId);
-      const base = coverage ? getLineReturnForm(coverage) : { returned_amount: "0.00", justification: "", return_proof_document_id: "" };
+      const base = current[allocationId] ?? (coverage ? getLineReturnForm(coverage, current) : { justification: "", return_proof_document_id: "" });
       return { ...current, [allocationId]: { ...base, ...patch } };
     });
   }
 
   function openLineReturnForm(coverage: RequestRenditionReport["allocation_coverage"][number]): void {
-    setLineReturnForms((current) => ({ ...current, [coverage.request_allocation_id]: getLineReturnForm(coverage) }));
+    if (!canEditLineReturns) return;
+    setLineReturnForms((current) => ({ ...current, [coverage.request_allocation_id]: getLineReturnForm(coverage, current) }));
     setOpenLineReturnForms((current) => new Set(current).add(coverage.request_allocation_id));
+  }
+
+  function selectLineReturnProof(allocationId: string, documentId: string): void {
+    updateLineReturnForm(allocationId, { return_proof_document_id: documentId });
   }
 
   function closeLineReturnForm(allocationId: string): void {
@@ -850,65 +1074,18 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     });
   }
 
-  async function handleUploadReturnProof(allocationId: string, files: FileList | null): Promise<void> {
-    const file = files?.item(0);
-    if (!file || !isReportEditable) return;
-    setLineReturnProofUploads((current) => ({
-      ...current,
-      [allocationId]: {
-        status: LINE_RETURN_PROOF_UPLOAD_STATUS.UPLOADING,
-        fileName: file.name,
-        message: "Subiendo constancia de devolución. No cierres ni cambies de página hasta que finalice.",
-      },
-    }));
-    try {
-      const document = await uploadDocument.uploadDocument(request.id, {
-        file,
-        document_category: REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
-        scope_type: REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION,
-        request_allocation_id: allocationId,
-      });
-      documentsState.upsertDocument?.(document);
-      updateLineReturnForm(allocationId, { return_proof_document_id: document.id });
-      setLineReturnProofUploads((current) => ({
-        ...current,
-        [allocationId]: {
-          status: LINE_RETURN_PROOF_UPLOAD_STATUS.COMPLETED,
-          fileName: file.name,
-          message: "Constancia adjuntada y seleccionada para esta línea POA.",
-        },
-      }));
-      toast.success("Constancia de devolución adjuntada a la línea POA");
-      await documentsState.refetch({ background: true });
-    } catch (error) {
-      const message = getApiErrorMessage(error);
-      setLineReturnProofUploads((current) => ({
-        ...current,
-        [allocationId]: {
-          status: LINE_RETURN_PROOF_UPLOAD_STATUS.FAILED,
-          fileName: file.name,
-          message,
-        },
-      }));
-      toast.error(message);
-    }
-  }
-
   async function handleSaveLineReturn(coverage: RequestRenditionReport["allocation_coverage"][number]): Promise<void> {
-    if (!isReportEditable) return;
+    if (!canEditLineReturns || areMutationActionsBlocked) return;
+    const context = returnContextRef.current;
+    const draftVersion = returnDraftVersionsRef.current.get(coverage.request_allocation_id) ?? 0;
     const form = getLineReturnForm(coverage);
-    const expectedReturn = Number(coverage.expected_return_amount ?? 0);
-    const returnedAmount = Number(form.returned_amount);
-    if (!Number.isFinite(returnedAmount) || returnedAmount < 0) {
-      toast.error("Ingresa un monto devuelto válido.");
+    const returnedAmount = normalizeMoneyAmount(coverage.expected_return_amount);
+    if (returnedAmount === null || returnedAmount <= 0 || reportState.error || reportState.isRefreshing) {
+      toast.error("El monto requerido está pendiente de validación.");
       return;
     }
-    if (Math.round(returnedAmount * 100) !== Math.round(expectedReturn * 100)) {
-      toast.error("El monto devuelto debe coincidir exactamente con el saldo esperado de la línea POA.");
-      return;
-    }
-    if (!form.return_proof_document_id) {
-      toast.error("Selecciona o adjunta la constancia de devolución de esta línea POA.");
+    if (!returnProofDocuments.some((document) => document.id === form.return_proof_document_id && document.request_allocation_id === coverage.request_allocation_id)) {
+      toast.error("Selecciona una constancia activa de esta línea POA desde Documentos del paso 2.");
       return;
     }
     if (!form.justification.trim()) {
@@ -921,33 +1098,62 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         justification: form.justification.trim(),
         return_proof_document_id: form.return_proof_document_id,
       });
+      if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
       reportState.replaceReport?.(nextReport);
-      setLineReturnForms((current) => {
-        const next = { ...current };
-        delete next[coverage.request_allocation_id];
-        return next;
-      });
-      closeLineReturnForm(coverage.request_allocation_id);
+      if (draftVersion === (returnDraftVersionsRef.current.get(coverage.request_allocation_id) ?? 0)) {
+        setLineReturnForms((current) => {
+          const next = { ...current };
+          delete next[coverage.request_allocation_id];
+          return next;
+        });
+        closeLineReturnForm(coverage.request_allocation_id);
+      }
       toast.success("Devolución de línea POA guardada");
       await refreshReportOnly();
     } catch (error) {
+      if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
       toast.error(getApiErrorMessage(error));
     }
   }
 
   async function handleDeleteLineReturn(allocationId: string): Promise<void> {
-    if (!isReportEditable) return;
+    if (!canEditLineReturns || areMutationActionsBlocked || returnDeleteInFlightRef.current) return;
+    const context = returnContextRef.current;
+    returnDeleteInFlightRef.current = true;
     try {
-      await actions.deleteLineReturn(request.id, allocationId);
+      try {
+        await actions.deleteLineReturn(request.id, allocationId);
+      } catch (error) {
+        if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
+        toast.error(getApiErrorMessage(error));
+        return;
+      }
+      if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
+      setReturnToDelete(null);
+      if (report) {
+        const clearReturn = (coverage: RequestRenditionReport["allocation_coverage"][number]) => coverage.request_allocation_id === allocationId
+          ? { ...coverage, line_return: null, returned_amount: 0, return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISSING_PROOF } : coverage;
+        reportState.replaceReport?.({ ...report, allocation_coverage: report.allocation_coverage.map(clearReturn), totals: { ...report.totals, by_allocation: report.totals.by_allocation.map(clearReturn) } });
+      }
       setLineReturnForms((current) => {
         const next = { ...current };
         delete next[allocationId];
         return next;
       });
-      toast.success("Devolución retirada de la línea POA");
-      await refreshReportOnly();
-    } catch (error) {
-      toast.error(getApiErrorMessage(error));
+      closeLineReturnForm(allocationId);
+      toast.success("Registro de devolución quitado. Quitar el registro no elimina el archivo.");
+      setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.RECONCILING);
+      try {
+        await refreshReportForReconciliation();
+        if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
+        setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
+      } catch {
+        if (!returnMountedRef.current || context !== returnContextRef.current || session !== getQueryCacheAuthNamespace()) return;
+        setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
+        toast.error("El registro de devolución se quitó. Quitar el registro no elimina el archivo; no pudimos actualizar el informe. Reintenta la lectura.");
+      }
+    } finally {
+      returnDeleteInFlightRef.current = false;
     }
   }
 
@@ -963,8 +1169,14 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     setReady(false);
   }
 
-  async function refreshReportForReconciliation(): Promise<void> {
+  function isOperationContextCurrent(context: object): boolean {
+    return returnMountedRef.current && returnContextRef.current === context && session === getQueryCacheAuthNamespace();
+  }
+
+  async function refreshReportForReconciliation(context: object = returnContextRef.current): Promise<void> {
+    if (!isOperationContextCurrent(context)) return;
     await reportState.refetchOrThrow({ background: true });
+    if (!isOperationContextCurrent(context)) return;
     setBlockers([]);
     setReady(false);
   }
@@ -973,38 +1185,55 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     return error instanceof Error && error.name === "RenditionActionTimeoutError";
   }
 
-  async function reconcileUncertainMutation(successMessage: string): Promise<void> {
+  async function reconcileUncertainMutation(successMessage: string, context: object): Promise<void> {
+    if (!isOperationContextCurrent(context)) return;
     setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.RECONCILING);
     try {
-      await refreshReportForReconciliation();
+      await refreshReportForReconciliation(context);
+      if (!isOperationContextCurrent(context)) return;
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
       toast.error(successMessage);
     } catch {
+      if (!isOperationContextCurrent(context)) return;
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
       toast.error("El resultado de la operación sigue siendo desconocido porque no se pudo sincronizar el informe. Reintenta la sincronización antes de realizar otra acción.");
     }
   }
 
-  async function reconcileKnownMutation(reconcile: () => Promise<void>, successMessage: string): Promise<void> {
+  async function reconcileKnownMutation(reconcile: () => Promise<void>, successMessage: string, failureMessage = "La operación terminó, pero no se pudo sincronizar el estado actual. Reintenta la sincronización antes de realizar otra acción."): Promise<void> {
+    const context = returnContextRef.current;
+    const isCurrent = () => returnMountedRef.current && returnContextRef.current === context && session === getQueryCacheAuthNamespace();
     setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.RECONCILING);
     try {
       await reconcile();
+      if (!isCurrent()) return;
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
       toast.success(successMessage);
     } catch {
+      if (!isCurrent()) return;
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
-      toast.error("La operación terminó, pero no se pudo sincronizar el estado actual. Reintenta la sincronización antes de realizar otra acción.");
+      toast.error(failureMessage);
     }
   }
 
   async function handleRetryMutationSynchronization(): Promise<void> {
     if (!hasUnknownMutationResult) return;
+    const context = returnContextRef.current;
+    const isCurrent = () => returnMountedRef.current && returnContextRef.current === context && session === getQueryCacheAuthNamespace();
     setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.RECONCILING);
     try {
-      await refreshReportForReconciliation();
+      await refreshReportForReconciliation(context);
+      if (!isCurrent()) return;
+      if (generationReadPending) {
+        const fresh = needsGlobalRefundRead ? await readGlobalRefundAfterWrite(context) : true;
+        if (!isCurrent()) return;
+        if (!fresh || !currentGlobalRefund.current.report?.settlement_report_document_id) throw new Error("Lectura de generación pendiente");
+        setGenerationReadPending(false);
+      }
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
       toast.success("Informe sincronizado correctamente");
     } catch {
+      if (!isCurrent()) return;
       setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
       toast.error("No se pudo sincronizar el informe. Las acciones permanecen bloqueadas para evitar duplicados.");
     }
@@ -1036,7 +1265,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       await reconcileKnownMutation(refreshReportForReconciliation, "Comprobante agregado al informe");
     } catch (error) {
       if (isUncertainMutationError(error)) {
-        await reconcileUncertainMutation("La espera terminó y el resultado es incierto. Sincronizamos el informe; revisa si el comprobante aparece antes de reintentar.");
+        await reconcileUncertainMutation("La espera terminó y el resultado es incierto. Sincronizamos el informe; revisa si el comprobante aparece antes de reintentar.", returnContextRef.current);
       } else {
         await refreshReportOnly().catch(() => undefined);
         toast.error(getApiErrorMessage(error));
@@ -1112,7 +1341,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             uncertainResult = true;
             setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.ERROR, message: "Resultado desconocido; sincroniza el informe antes de continuar." } }));
             setBulkReceiptProgress({ completed, total: selectedReceipts.length, failed });
-            await reconcileUncertainMutation("La espera terminó y el resultado de un comprobante es incierto. Sincronizamos el informe; revísalo antes de continuar.");
+            await reconcileUncertainMutation("La espera terminó y el resultado de un comprobante es incierto. Sincronizamos el informe; revísalo antes de continuar.", returnContextRef.current);
             break;
           }
           setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.ERROR, message: getApiErrorMessage(error) } }));
@@ -1138,7 +1367,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   async function handleCreateManualRow(): Promise<void> {
-    if (!isReportEditable) return;
+    if (!isReportEditable || sourceOwnedPreparation || areMutationActionsBlocked) return;
     const payload = toManualPayload(manualForm);
     if (!payload) {
       toast.error("Completa documento, línea POA, fecha, proveedor, detalle y monto.");
@@ -1157,7 +1386,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   async function handleUpdateRow(): Promise<void> {
-    if (!editingRowId || !isReportEditable) return;
+    if (!editingRowId || !isReportEditable || areMutationActionsBlocked) return;
     const payload = toUpdatePayload(editForm);
     if (!payload) {
       toast.error("Completa los datos obligatorios de la fila.");
@@ -1175,7 +1404,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   async function handleDeleteRow(): Promise<void> {
-    if (!rowToDelete || !isReportEditable) return;
+    if (!rowToDelete || !isReportEditable || areMutationActionsBlocked) return;
     try {
       await actions.deleteRow(request.id, rowToDelete.id);
       reportState.removeReportRow?.(rowToDelete.id);
@@ -1188,15 +1417,25 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   async function handleValidate(): Promise<void> {
-    if (isValidationDisabled) return;
+    if (isValidationDisabled || validationInFlight.current) return;
+    validationInFlight.current = true;
     const contextKey = zeroContextKey;
+    const context = returnContextRef.current;
+    const isCurrent = () => returnMountedRef.current && returnContextRef.current === context && validationContextRef.current === contextKey;
+    const frame = checkFrame;
+    const checkedReportFrame = reportValidationFrame;
+    setLastCheck(null);
     setReady(false);
     setValidationFailed(true);
     try {
       const validation = hasUnvalidatedZeroChanges
         ? await actions.validateReport(request.id, { zero_expense_allocation_ids: selectedZeroIds }, request)
         : await actions.validateReport(request.id);
-      if (validationContextRef.current !== contextKey) return;
+      if (!isCurrent()) return;
+      const pendingCount = new Set(validation.blockers.map(blocker => JSON.stringify([blocker.code, blocker.row_id, blocker.request_allocation_id, blocker.message]))).size;
+      setLastCheck({ context, frame, message: pendingCount > 0
+        ? `Comprobación completada: ${pendingCount} ${pendingCount === 1 ? "pendiente" : "pendientes"}.`
+        : "Comprobación completada: sin pendientes en esta comprobación." });
       setBlockers(validation.blockers);
       if (!validation.ready) {
         shouldFocusBlockerRef.current = true;
@@ -1205,41 +1444,105 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         shouldFocusBlockerRef.current = true;
         toast.warning(unconfirmedReceiptsMessage);
       } else {
-        toast.success("Informe validado correctamente");
+        toast.success("Validación del informe sin pendientes. No se ha enviado la rendición ni autenticado una transferencia bancaria.");
       }
       await reportState.refetchOrThrow({ background: true });
-      if (validationContextRef.current !== contextKey) return;
+      if (!isCurrent()) return;
+      if (!hasUnvalidatedZeroChanges && reportValidationFrameRef.current !== checkedReportFrame) return;
       setZeroSelection(null);
       setBlockers(validation.blockers);
       setReady(validation.ready);
       setValidationFailed(!validation.ready);
     } catch (error) {
-      if (validationContextRef.current !== contextKey) return;
+      if (!isCurrent()) return;
+      setLastCheck({ context, frame, message: `No se pudo completar la comprobación: ${getApiErrorMessage(error)}` });
       toast.error(getApiErrorMessage(error));
-    }
+    } finally { validationInFlight.current = false; }
+  }
+
+  async function readGlobalRefundAfterWrite(context: object) {
+    if (!isOperationContextCurrent(context)) return null;
+    const previous = currentGlobalRefund.current;
+    const fresh = await previous.resource.refetchAfterWrite();
+    if (!isOperationContextCurrent(context)) return null;
+    if (fresh) return fresh;
+    // Publicar el informe puede retirar la lectura anterior. Nos unimos a la
+    // lectura de la fuente nueva, sin repetir el comando ni relajar sus guards.
+    const current = currentGlobalRefund.current;
+    if (current.source === previous.source) return null;
+    const reconciled = await current.resource.refetch();
+    return isOperationContextCurrent(context) ? reconciled : null;
   }
 
   async function handleGenerate(): Promise<void> {
-    if (!canUseGenerationAction || areMutationActionsBlocked) return;
+    if (!canUseGenerationAction || areMutationActionsBlocked || generateInFlight.current) return;
+    // La época original no depende del frame que cambia al publicar nuestro Excel.
+    const context = returnContextRef.current;
+    const operation = {};
+    generateInFlight.current = operation;
+    const isCurrent = () => isOperationContextCurrent(context) && generateInFlight.current === operation;
+    if (needsGlobalRefundRead) setGenerationReadPending(true);
     try {
       const generated = await actions.generateReport(request.id);
+      if (!isCurrent()) return;
       if (generated.report) reportState.replaceReport?.(generated.report);
       if (generated.document) documentsState.upsertDocument?.(generated.document);
       setReady(true);
       setBlockers([]);
       await reconcileKnownMutation(
         async () => {
+          // La publicación del informe cambia la fuente de G2 y cancela su GET
+          // anterior. Primero termina esa publicación; después lee sus sellos.
           await Promise.all([reportState.refetchOrThrow({ background: true }), documentsState.refetch({ background: true }), onChanged?.()]);
+          if (!isCurrent()) return;
+          const fresh = needsGlobalRefundRead ? await readGlobalRefundAfterWrite(context) : true;
+          if (!isCurrent()) return;
+          if (!fresh) {
+            throw new Error("Informe generado; lectura de devolución pendiente. Actualiza antes de continuar.");
+          }
+          setGenerationReadPending(false);
         },
         "Informe generado correctamente",
       );
     } catch (error) {
+      if (!isCurrent()) return;
       if (isUncertainMutationError(error)) {
-        await reconcileUncertainMutation("La espera terminó y el resultado es incierto. Sincronizamos el informe; confirma su estado antes de volver a generar.");
+        setGenerationReadPending(true);
+        setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.RECONCILING);
+        try {
+          await refreshReportForReconciliation(context);
+          if (!isCurrent()) return;
+          await documentsState.refetch({ background: true });
+          if (!isCurrent()) return;
+          const fresh = needsGlobalRefundRead ? await readGlobalRefundAfterWrite(context) : true;
+          if (!isCurrent()) return;
+          if (fresh && currentGlobalRefund.current.report?.settlement_report_document_id) {
+            setGenerationReadPending(false);
+            setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.IDLE);
+          } else setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
+          toast.error("La espera terminó y el resultado es incierto. Sincronizamos el informe; confirma su estado antes de volver a generar.");
+        } catch {
+          if (!isCurrent()) return;
+          setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
+          toast.error("El resultado de la operación sigue siendo desconocido porque no se pudo sincronizar el informe. Reintenta la sincronización antes de realizar otra acción.");
+        }
       } else {
-        await refreshReportOnly().catch(() => undefined);
+        try {
+          await refreshReportForReconciliation(context);
+          if (!isCurrent()) return;
+          const fresh = needsGlobalRefundRead ? await readGlobalRefundAfterWrite(context) : true;
+          if (!isCurrent()) return;
+          if (!fresh) throw new Error("Lectura de devolución pendiente");
+          setGenerationReadPending(false);
+        } catch {
+          if (!isCurrent()) return;
+          setMutationReconciliationStatus(MUTATION_RECONCILIATION_STATUS.FAILED);
+        }
+        if (!isCurrent()) return;
         toast.error(getApiErrorMessage(error));
       }
+    } finally {
+      if (generateInFlight.current === operation) generateInFlight.current = null;
     }
   }
 
@@ -1249,7 +1552,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   async function confirmGenerate(): Promise<void> {
+    const context = returnContextRef.current;
     await handleGenerate();
+    if (!isOperationContextCurrent(context)) return;
     setIsGenerateConfirmOpen(false);
   }
 
@@ -1280,39 +1585,11 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   function renderRowForm(form: RowFormState, setForm: (next: RowFormState) => void, isEdit = false): ReactNode {
-    return (
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="space-y-2">
-          <label className="text-sm font-medium" htmlFor={isEdit ? "edit-row-date" : "manual-row-date"}>Fecha *</label>
-          <Input id={isEdit ? "edit-row-date" : "manual-row-date"} type="date" value={form.purchase_date} aria-describedby={isEdit ? "edit-row-date-help" : "manual-row-date-help"} disabled={!isReportEditable || actions.isLoading} onChange={(event) => setForm({ ...form, purchase_date: event.target.value })} />
-          <p id={isEdit ? "edit-row-date-help" : "manual-row-date-help"} className="text-xs text-muted-foreground">Fecha del comprobante (día/mes/año). No requiere hora.</p>
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium" htmlFor={isEdit ? "edit-row-provider" : "manual-row-provider"}>Proveedor *</label>
-          <Input id={isEdit ? "edit-row-provider" : "manual-row-provider"} value={form.provider_name} disabled={!isReportEditable || actions.isLoading} onChange={(event) => setForm({ ...form, provider_name: event.target.value })} />
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium" htmlFor={isEdit ? "edit-row-receipt" : "manual-row-receipt"}>Nro. comprobante</label>
-          <Input id={isEdit ? "edit-row-receipt" : "manual-row-receipt"} value={form.receipt_number} disabled={!isReportEditable || actions.isLoading} onChange={(event) => setForm({ ...form, receipt_number: event.target.value })} />
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium" htmlFor={isEdit ? "edit-row-amount" : "manual-row-amount"}>Monto *</label>
-          <Input id={isEdit ? "edit-row-amount" : "manual-row-amount"} type="number" min="0.01" step="0.01" value={form.amount} disabled={!isReportEditable || actions.isLoading} onChange={(event) => setForm({ ...form, amount: event.target.value })} />
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium">Línea POA *</label>
-          {renderAllocationSelect(form.request_allocation_id, (value) => setForm({ ...form, request_allocation_id: value }))}
-        </div>
-        <div className="space-y-2">
-          <label className="text-sm font-medium">Sustento *</label>
-          {renderDocumentSelect(form.request_document_id, (value) => setForm({ ...form, request_document_id: value }))}
-        </div>
-        <div className="space-y-2 md:col-span-2">
-          <label className="text-sm font-medium" htmlFor={isEdit ? "edit-row-detail" : "manual-row-detail"}>Detalle *</label>
-          <Textarea id={isEdit ? "edit-row-detail" : "manual-row-detail"} rows={2} value={form.detail} disabled={!isReportEditable || actions.isLoading} onChange={(event) => setForm({ ...form, detail: event.target.value })} />
-        </div>
-      </div>
-    );
+    const lockedFile = isEdit && rows.find(row => row.id === editingRowId)?.source_snapshot?.provenance === "FILE_MANUAL_V1";
+    return <RenditionRowFields form={form} onChange={setForm} disabled={!isReportEditable || actions.isLoading}
+      prefix={isEdit ? "edit-row" : "manual-row"}
+      allocationField={renderAllocationSelect(form.request_allocation_id, value => setForm({ ...form, request_allocation_id: value }))}
+      documentField={lockedFile ? <p>{documents.find(item => item.id === form.request_document_id) ? getRequestDocumentBusinessDisplayName(documents.find(item => item.id === form.request_document_id)!) : "Sustento no disponible"}</p> : renderDocumentSelect(form.request_document_id, value => setForm({ ...form, request_document_id: value }))} />;
   }
 
   return (
@@ -1322,7 +1599,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         <CardDescription>Revisa comprobantes, completa filas y genera el informe final desde la información validada.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        {reportState.isLoading && !report ? <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">Cargando informe...</p> : null}
+        {!reportKnown && !reportState.error ? <span role="status" className="sr-only">Revisando datos del informe</span> : null}
         {reportState.isRefreshing ? <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground" role="status">Actualizando informe en segundo plano…</p> : null}
         {reportState.error && !hasUnknownMutationResult ? (
           <Alert variant="destructive"><AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1333,26 +1610,33 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           </AlertDescription></Alert>
         ) : null}
 
-        <section aria-label="Resumen del informe" aria-busy={reportState.isLoading || reportState.isRefreshing} className="grid gap-3 md:grid-cols-4">
+        {documentsState.error || receiptState.error ? <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
+          <p>No se pudo completar la lectura de los sustentos. No se confirma que falten archivos.</p>
+          {documentsState.error ? <Button type="button" variant="outline" disabled={documentsState.isLoading || documentsState.isRefreshing} onClick={() => void documentsState.refetch()}>Reintentar lectura de documentos</Button> : null}
+          {receiptState.error ? <Button type="button" variant="outline" disabled={receiptState.isLoading || receiptState.isRefreshing} onClick={() => void receiptState.refetch()}>Reintentar lectura de comprobantes</Button> : null}
+        </div> : null}
+        <section aria-label="Resumen del informe" aria-busy={!reportKnown && !reportState.error} className="grid gap-3 md:grid-cols-4">
+          {!reportKnown && !reportState.error ? ["Gasto sustentado", "Filas registradas", "Líneas POA pendientes", "Estado"].map(label => <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><Skeleton className="mt-2 h-7 w-28" /></div>) : <>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Gasto sustentado</p><p className="text-lg font-semibold">{!report ? reportState.isLoading ? "Cargando…" : "No disponible" : spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report.currency || request.currency)}</p></div>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Filas registradas</p><p className="text-lg font-semibold">{report ? rows.length : reportState.isLoading ? "Cargando…" : "No disponible"}</p></div>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Líneas POA pendientes</p><p className="text-lg font-semibold">{report ? missingAllocations.length : reportState.isLoading ? "Cargando…" : "No disponible"}</p></div>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Estado</p><p className="text-lg font-semibold">{!report ? reportState.isLoading ? "Cargando…" : "No disponible" : hasUnvalidatedZeroChanges || validationFailed ? "Pendiente de validación" : getReportStatusLabel(report)}</p></div>
+          </>}
         </section>
 
         {request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? (
-          <section className="space-y-2 rounded-md border p-4 text-sm" data-testid="rendition-global-summary">
-            <p>{advanceAmount === null ? "Anticipo: pendiente de lectura" : `Anticipo entregado: ${formatRequestCurrency(advanceAmount, report?.currency ?? null)}`}</p>
+          <section aria-label="Comparación del anticipo" aria-busy={globalRefundScope && !financeKnown && !readError} className="space-y-2 rounded-md border p-4 text-sm" data-testid="rendition-global-summary">
+            {advanceAmount === null && globalRefundScope && !readError ? <div aria-label="Anticipo: pendiente de lectura"><Skeleton className="h-5 w-56" /></div> : <p>{advanceAmount === null ? "Anticipo: pendiente de lectura" : `Anticipo entregado: ${formatRequestCurrency(advanceAmount, report?.currency ?? null)}`}</p>}
             <p>Gasto sustentado: {spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report?.currency ?? null)}</p>
             {hasUnvalidatedZeroChanges ? <p>Cambios pendientes de validación</p> : null}
-            {!globalPreview ? <p>Resultado global: Pendiente de evaluación</p> : (
+            {!globalPreview ? !readError && globalRefundScope ? <div aria-label="Resultado global por verificar"><Skeleton className="h-5 w-64" /></div> : <p>Resultado global: Pendiente de evaluación</p> : (
               <>
                 <p className="font-semibold">Resultado global: {globalPreview.outcome === REXAN_OUTCOME.EXCESS ? "Exceso" : globalPreview.outcome === REXAN_OUTCOME.EXACT ? "Coincide con el anticipo" : "Devolución"}</p>
-                <p>{globalPreview.outcome === REXAN_OUTCOME.EXCESS
+                {!globalRefundScope && !needsGlobalRefundRead ? <p>{globalPreview.outcome === REXAN_OUTCOME.EXCESS
                   ? `${excessPaid ? "Exceso pagado" : "Exceso por pagar"}: ${formatRequestCurrency(globalPreview.balanceAmount, report?.currency ?? null)}`
                   : globalPreview.outcome === REXAN_OUTCOME.EXACT
                     ? `Saldo: ${formatRequestCurrency(0, report?.currency ?? null)} · No requiere pago adicional ni devolución.`
-                    : `${globalReturnRegistered ? "Devolución registrada" : "Devolución requerida"}: ${formatRequestCurrency(globalPreview.balanceAmount, report?.currency ?? null)}`}</p>
+                    : `${globalReturnRegistered ? "Devolución registrada" : "Devolución requerida"}: ${formatRequestCurrency(globalPreview.balanceAmount, report?.currency ?? null)}`}</p> : null}
                 <p className="text-xs text-muted-foreground">Comparación del anticipo original con el informe vigente. La validación y aprobación del servidor determinan el cierre.</p>
                 {globalPreview.outcome !== REXAN_OUTCOME.DEVOLUCION && lineBalanceCoverages.some((coverage) => Number(coverage.expected_return_amount) > 0) ? (
                   <p className="text-xs text-amber-700">Los saldos de distribución original por POA no constituyen una devolución global. Los registros históricos por línea conservan su discrepancia y requieren revisión independiente.</p>
@@ -1362,10 +1646,11 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             <p className="text-xs text-muted-foreground">{returnGuidance}</p>
           </section>
         ) : null}
+        {reportState.error && report ? <p className="text-xs text-muted-foreground">Última lectura del informe</p> : null}
 
         <section className="space-y-3">
-          <h3 className="text-sm font-semibold">Total por línea POA</h3>
-          {canUseValidationAction ? <Button type="button" variant="outline" className="h-auto max-w-full whitespace-normal text-left" onClick={() => void handleValidate()} disabled={isValidationDisabled}>{validationButtonLabel}</Button> : null}
+          <h3 className="text-sm font-semibold">Preparación del informe · Total por línea POA</h3>
+          <p className="text-xs text-muted-foreground">Resumen de los datos actuales para preparar el informe. No acredita que se haya generado un documento nuevo.</p>
           {report?.zero_expense_declaration_warning ? <Alert variant="destructive"><AlertDescription>{report.zero_expense_declaration_warning}</AlertDescription></Alert> : null}
           <div className="grid gap-3 md:grid-cols-2">
             {allocationOptions.map((allocationOption) => {
@@ -1386,9 +1671,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                 <div key={allocationOption.id} className="rounded-md border p-3 text-sm">
                   <div className="flex items-start justify-between gap-2">
                     <div><p className="font-medium">{allocationOption.label}</p><p className="text-xs text-muted-foreground">Planificado: {formatRequestCurrency(Number(allocation?.amount ?? coverage?.planned_amount ?? 0), allocation?.currency || report?.currency || request.currency)}</p></div>
-                    <Badge className="whitespace-normal" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : isZeroPending ? "Sin gasto seleccionado · pendiente de validar" : "Pendiente"}</Badge>
+                    {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="whitespace-normal" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : isZeroPending ? "Sin gasto seleccionado · pendiente de validar" : "Pendiente"}</Badge>}
                   </div>
-                  <p className="mt-2 text-muted-foreground">Rendido: {formatRequestCurrency(coverage?.row_total_amount ?? 0, allocation?.currency || report?.currency || request.currency)} · {coverage?.row_count ?? 0} fila(s)</p>
+                  {!preparationReadsKnown ? readError ? <p className="text-muted-foreground">Lectura no disponible</p> : <Skeleton className="mt-2 h-5 w-48" /> : <p className="mt-2 text-muted-foreground">Rendido: {formatRequestCurrency(coverage?.row_total_amount ?? 0, allocation?.currency || report?.currency || request.currency)} · {coverage?.row_count ?? 0} fila(s)</p>}
                   {canEditZero && allocation?.payment_request_id === request.id ? (
                     <div className="mt-2 space-y-1">
                       <label className="flex items-center gap-2" htmlFor={`zero-${allocationOption.id}`}>
@@ -1421,6 +1706,27 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           </div>
         </section>
 
+        {globalRefundScope ? (
+          <GlobalRefundSummary data={financeKnown ? globalRefund.data : null} error={globalRefund.error} loading={!financeKnown && !globalRefund.error && !reportState.error} onRefresh={globalRefund.refetch} canRefresh={Boolean(report)}
+            editorPending={(!preparationReadsKnown || !actor || authLoading) && !readError} editorError={Boolean(readError)}
+            editor={{ context: returnContextKey, requestId: request.id, data: globalRefund.data,
+              canWrite: canWriteGlobalRefund && !authLoading,
+              unavailable: !requiredReadsKnown || authLoading || !actor,
+              documentsKnown,
+               sourceUnitLabels: Object.fromEntries([...guidanceAllocations, ...(request.allocations ?? [])].flatMap(allocation => {
+                 const unit = ("org_unit" in allocation ? allocation.org_unit : null) ?? allocation.planning_line?.org_unit ?? ("budgetPlanningLine" in allocation ? allocation.budgetPlanningLine?.org_unit : null);
+                 return unit ? [[unit.id, [unit.code, unit.name].filter(Boolean).join(" · ")]] : [];
+               })),
+               documents, legacyCoverage: report?.allocation_coverage, onRefresh: globalRefund.refetch, onReadAfterSave: async () => {
+                 const context = returnContextRef.current;
+                 const [fresh] = await Promise.all([readGlobalRefundAfterWrite(context), reportState.refetchOrThrow({ background: true })]);
+                 if (!isOperationContextCurrent(context)) return null;
+                return fresh;
+              }, onManageDocuments: onManageGlobalReturnDocuments,
+              draftStorage: globalRefundDraftStorage, onDirtyChange: setGlobalRefundDirty,
+              guidanceContext: guidedEpoch.current.value, onGuidanceChange: setRefundGuidance }} />
+        ) : null}
+
         {hasLineBalanceCandidates && !shouldShowLineBalances ? (
           <div className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
             Agrega y revisa comprobantes para calcular saldos por línea POA.
@@ -1430,7 +1736,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         {shouldShowLineBalances ? (
           <section className="space-y-3 rounded-md border p-4">
             <div>
-              <h3 className="text-sm font-semibold">Saldos por línea POA</h3>
+              <h3 className="text-sm font-semibold">{request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? "Registros anteriores por línea POA (solo lectura)" : "Saldos por línea POA"}</h3>
               <p className="text-xs text-muted-foreground">{request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? returnGuidance : "Los saldos por línea se revisan según la validación del servidor."}</p>
             </div>
             <div className="grid gap-3">
@@ -1449,15 +1755,14 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                   : getLineReturnBlockerMessage(validationStatus, requiresReturnProof);
                 const meaningMessage = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? null : getLineReturnMeaningMessage(expectedReturn, excessAmount, currency, requiresReturnProof);
                 const form = getLineReturnForm(coverage);
-                const lineReturnProofs = returnProofDocuments.filter((document) => document.request_allocation_id === coverage.request_allocation_id || document.id === coverage.line_return?.return_proof_document_id);
-                const selectedProof = form.return_proof_document_id ? getDocumentById(documents, form.return_proof_document_id) : null;
-                const amountMatches = Math.round(Number(form.returned_amount || 0) * 100) === Math.round(expectedReturn * 100);
-                const isLineReturnFormOpen = openLineReturnForms.has(coverage.request_allocation_id);
+                const lineReturnProofs = returnProofDocuments.filter((document) => document.request_allocation_id === coverage.request_allocation_id);
+                const selectedProof = lineReturnProofs.find((document) => document.id === form.return_proof_document_id);
+                const requiredAmount = normalizeMoneyAmount(coverage.expected_return_amount);
+                const requiredAmountKnown = requiredAmount !== null && requiredAmount > 0 && !reportState.error && !reportState.isRefreshing;
+                const isLineReturnFormOpen = canEditLineReturns && openLineReturnForms.has(coverage.request_allocation_id);
                 const savedProof = coverage.line_return?.return_proof_document_id ? getDocumentById(documents, coverage.line_return.return_proof_document_id) : null;
-                const savedProofName = savedProof ? getRequestDocumentDisplayName(savedProof) : coverage.line_return?.return_proof_filename || coverage.line_return?.return_proof_document_id || null;
-                const returnProofSelectId = `return-proof-${coverage.request_allocation_id}`;
-                const returnProofUploadId = `return-proof-upload-${coverage.request_allocation_id}`;
-                const returnProofUploadState = lineReturnProofUploads[coverage.request_allocation_id];
+                const savedProofName = savedProof ? getRequestDocumentBusinessDisplayName(savedProof) : coverage.line_return?.return_proof_filename || null;
+                const returnProofSelectId = `return-proof-select-${coverage.request_allocation_id}`;
                 return (
                   <div key={coverage.request_allocation_id} className="space-y-4 rounded-md border bg-muted/20 p-3 text-sm" data-testid={`line-return-${coverage.request_allocation_id}`}>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -1494,50 +1799,43 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                         ) : null}
                       </div>
                     ) : null}
-                    {expectedReturn > 0 && requiresReturnProof ? (
+                    {request.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT && ((expectedReturn > 0 && requiresReturnProof) || isLineReturnFormOpen) ? (
                       <div className="space-y-3">
                         {!isLineReturnFormOpen && !coverage.line_return ? (
                           <div className="flex flex-col gap-3 rounded-md border border-dashed bg-background p-3 sm:flex-row sm:items-center sm:justify-between">
-                            <p className="text-sm text-muted-foreground">{request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? "Estos controles vinculan el monto, la justificación y la constancia a esta línea POA según la validación del servidor. El saldo de distribución no determina por sí solo el total a devolver." : "Registra la devolución de esta línea POA con su monto, justificación y constancia propia. No uses documentos generales para este sustento."}</p>
+                            <p className="text-sm text-muted-foreground">Registra la devolución de esta línea POA con su monto, justificación y constancia propia. No uses documentos generales para este sustento.</p>
                             {isReportEditable ? <Button type="button" onClick={() => openLineReturnForm(coverage)}>Registrar devolución</Button> : null}
                           </div>
                         ) : null}
                         {coverage.line_return && isReportEditable && !isLineReturnFormOpen ? (
                           <div className="flex flex-col gap-2 sm:flex-row">
                             <Button type="button" variant="outline" onClick={() => openLineReturnForm(coverage)}>Editar devolución</Button>
-                            <Button type="button" variant="outline" onClick={() => void handleDeleteLineReturn(coverage.request_allocation_id)} disabled={actions.isLoading || uploadDocument.isLoading}>Quitar devolución</Button>
+                            <Button type="button" variant="outline" onClick={() => setReturnToDelete(coverage.request_allocation_id)} disabled={actions.isLoading}>Quitar registro de devolución</Button>
                           </div>
                         ) : null}
                         {isLineReturnFormOpen ? (
                           <div className="grid gap-3 rounded-md border bg-background p-3 md:grid-cols-2">
                             <div className="space-y-2">
-                              <label className="text-sm font-medium" htmlFor={`return-amount-${coverage.request_allocation_id}`}>Monto devuelto *</label>
-                              <Input id={`return-amount-${coverage.request_allocation_id}`} type="number" min="0" step="0.01" value={form.returned_amount} disabled={!isReportEditable || actions.isLoading} onChange={(event) => updateLineReturnForm(coverage.request_allocation_id, { returned_amount: event.target.value })} />
-                              {!amountMatches ? <p className="text-xs text-destructive">Debe coincidir exactamente con {formatRequestCurrency(expectedReturn, currency)}.</p> : <p className="text-xs text-muted-foreground">Se completa con el saldo esperado; solo corrige si el sistema recalculó la línea.</p>}
+                              <label className="text-sm font-medium" htmlFor={`return-amount-${coverage.request_allocation_id}`}>Monto requerido a devolver</label>
+                              <Input id={`return-amount-${coverage.request_allocation_id}`} readOnly value={requiredAmountKnown ? toMoneyInput(requiredAmount) : "Pendiente de validación"} />
+                              <p className="text-xs text-muted-foreground">Según el saldo esperado vigente de esta línea. La validación final corresponde al servidor.</p>
                             </div>
                             <div className="space-y-2">
-                              <label className="text-sm font-medium" htmlFor={lineReturnProofs.length > 0 ? returnProofSelectId : returnProofUploadId}>Constancia de devolución *</label>
-                              {lineReturnProofs.length > 0 ? (
-                                <Select value={form.return_proof_document_id || undefined} onValueChange={(value) => updateLineReturnForm(coverage.request_allocation_id, { return_proof_document_id: value })} disabled={!isReportEditable || actions.isLoading || uploadDocument.isLoading}>
+                              <label className="text-sm font-medium" htmlFor={returnProofSelectId}>Constancia de devolución *</label>
+                                <Select value={selectedProof?.id ?? ""} onValueChange={(value) => selectLineReturnProof(coverage.request_allocation_id, value)} disabled={!isReportEditable || actions.isLoading || lineReturnProofs.length === 0}>
                                   <SelectTrigger id={returnProofSelectId}><SelectValue placeholder="Selecciona constancia de esta línea" /></SelectTrigger>
                                   <SelectContent>
                                     {lineReturnProofs.map((document) => (
-                                      <SelectItem key={document.id} value={document.id}>{getRequestDocumentDisplayName(document)}</SelectItem>
+                                      <SelectItem key={document.id} value={document.id}>{getRequestDocumentBusinessDisplayName(document)}</SelectItem>
                                     ))}
                                   </SelectContent>
                                 </Select>
-                              ) : (
-                                <p className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">Aún no hay constancia activa para esta línea POA. Adjunta el archivo aquí para vincularlo automáticamente.</p>
-                              )}
-                              {selectedProof ? <p className="text-xs text-muted-foreground">Seleccionada: {getRequestDocumentDisplayName(selectedProof)}</p> : <p className="text-xs text-muted-foreground">Solo se muestran constancias activas de esta misma línea POA.</p>}
-                              {isReportEditable ? <Input id={returnProofUploadId} aria-label={`Adjuntar constancia de devolución para ${allocationLabel}`} type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" disabled={actions.isLoading || uploadDocument.isLoading} onChange={(event) => { void handleUploadReturnProof(coverage.request_allocation_id, event.target.files); event.target.value = ""; }} /> : null}
-                              {returnProofUploadState ? (
-                                <Alert variant={returnProofUploadState.status === LINE_RETURN_PROOF_UPLOAD_STATUS.FAILED ? "destructive" : undefined} className={returnProofUploadState.status === LINE_RETURN_PROOF_UPLOAD_STATUS.UPLOADING ? "border-amber-500/50 bg-amber-50 text-amber-950 dark:bg-amber-950/20 dark:text-amber-100" : undefined}>
-                                  <AlertDescription className={returnProofUploadState.status === LINE_RETURN_PROOF_UPLOAD_STATUS.UPLOADING ? "text-amber-950 dark:text-amber-100" : undefined}>
-                                    <span className="font-medium">{returnProofUploadState.fileName}</span>: {returnProofUploadState.message}
-                                  </AlertDescription>
-                                </Alert>
+                              {lineReturnProofs.length === 0 ? (
+                                <p className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">Aún no hay constancia activa para esta línea POA. Adjunta el archivo en Documentos del paso 2 y luego selecciónalo aquí.</p>
                               ) : null}
+                              {selectedProof ? <p className="text-xs text-muted-foreground">Seleccionada: {getRequestDocumentBusinessDisplayName(selectedProof)}</p> : <p className="text-xs text-muted-foreground">Solo se muestran constancias activas de esta misma línea POA.</p>}
+                              {form.return_proof_document_id && !selectedProof ? <p className="text-xs text-destructive">La constancia seleccionada ya no está disponible. Selecciona otra constancia activa.</p> : null}
+                              {onManageReturnDocuments ? <Button type="button" variant="outline" onClick={() => onManageReturnDocuments(coverage.request_allocation_id)}>Ir a documentos</Button> : <p className="text-xs text-muted-foreground">Gestiona los archivos en Documentos del paso 2 al editar esta solicitud.</p>}
                             </div>
                             <div className="space-y-2 md:col-span-2">
                               <label className="text-sm font-medium" htmlFor={`return-justification-${coverage.request_allocation_id}`}>Justificación *</label>
@@ -1545,9 +1843,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                             </div>
                             {isReportEditable ? (
                               <div className="flex flex-col gap-2 md:col-span-2 sm:flex-row">
-                                <Button type="button" onClick={() => void handleSaveLineReturn(coverage)} disabled={actions.isLoading || uploadDocument.isLoading}>Guardar devolución de línea</Button>
-                                <Button type="button" variant="outline" onClick={() => closeLineReturnForm(coverage.request_allocation_id)} disabled={actions.isLoading || uploadDocument.isLoading}>Cancelar</Button>
-                                {coverage.line_return ? <Button type="button" variant="outline" onClick={() => void handleDeleteLineReturn(coverage.request_allocation_id)} disabled={actions.isLoading || uploadDocument.isLoading}>Quitar devolución</Button> : null}
+                                <Button type="button" onClick={() => void handleSaveLineReturn(coverage)} disabled={actions.isLoading || !requiredAmountKnown || (Boolean(form.return_proof_document_id) && !selectedProof)}>Guardar devolución de línea</Button>
+                                <Button type="button" variant="outline" onClick={() => closeLineReturnForm(coverage.request_allocation_id)} disabled={actions.isLoading}>Cancelar</Button>
+                                {coverage.line_return ? <Button type="button" variant="outline" onClick={() => setReturnToDelete(coverage.request_allocation_id)} disabled={actions.isLoading}>Quitar registro de devolución</Button> : null}
                               </div>
                             ) : null}
                           </div>
@@ -1569,34 +1867,29 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           <SettlementBudgetClassification report={report} allocationLabels={Object.fromEntries(allocationLabelsById)} />
         ) : null}
 
-        <section ref={blockerSummaryRef} tabIndex={-1} className="space-y-3 rounded-md border p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" data-testid="rendition-readiness-checklist">
+        {!requiredReadsKnown ? <section aria-label={readinessTitle} aria-busy={readsPending} className="space-y-3 rounded-md border p-4">
+          <h3 className="text-sm font-semibold">{readinessTitle}</h3>
+          {passiveReadiness && <p className="text-sm">{reportStateLabel}</p>}
+          {readError ? <p className="text-sm text-muted-foreground">Lectura incompleta. Reintenta el recurso no disponible antes de determinar pendientes.</p> : <><span className="sr-only">Revisando datos</span><Skeleton className="h-8 w-full" /><Skeleton className="h-16 w-full" /></>}
+        </section> : !guidedChecklistCovered ? <section ref={blockerSummaryRef} tabIndex={-1} className="space-y-3 rounded-md border p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" data-testid="rendition-readiness-checklist">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h3 className="text-sm font-semibold">Estado para enviar a revisión</h3>
-              <p className="text-xs text-muted-foreground">Checklist único de bloqueos, advertencias de revisión y estado del Excel generado.</p>
+              <h3 className="text-sm font-semibold">{readinessTitle}</h3>
+              {!passiveReadiness && <p className="text-xs text-muted-foreground">Checklist único de bloqueos, advertencias de revisión y estado del Excel generado.</p>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Badge variant={checklistBlockerCount > 0 ? "destructive" : "secondary"}>{checklistBlockerCount} bloqueo(s)</Badge>
+              {(!passiveReadiness || checklistBlockerCount > 0) && <Badge variant={checklistBlockerCount > 0 ? "destructive" : "secondary"}>{checklistBlockerCount} bloqueo(s)</Badge>}
               {checklistWarningCount > 0 ? <Badge variant="outline">{checklistWarningCount} revisión GIOF</Badge> : null}
             </div>
           </div>
           <div className="grid gap-2">
-            {checklistItems.map((item) => (
-              <div key={item.id} className={cn("flex gap-3 rounded-md border p-3 text-sm", getChecklistStatusClassName(item.status))}>
-                <div className="mt-0.5">{getChecklistIcon(item.status)}</div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium">{item.title}</p>
-                    <Badge variant="outline">{item.responsible}</Badge>
-                    <Badge variant={item.status === RENDITION_CHECKLIST_STATUS.BLOCKER ? "destructive" : "secondary"}>{getChecklistStatusLabel(item.status)}</Badge>
-                  </div>
-                  <p className="text-muted-foreground">{request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT && item.id.startsWith("LINE_RETURN_") && !item.id.startsWith("LINE_RETURN_MISSING_EXECUTION") ? returnGuidance : item.description}</p>
-                </div>
-              </div>
-            ))}
+            {passiveReadiness && <p className="rounded-md bg-muted px-3 py-2 text-sm font-medium">{reportStateLabel}{generatedReportMatchesCurrentRows ? " · Informe generado" : ""}{checklistBlockerCount > 0 || checklistWarningCount > 0 ? " · Requiere revisión" : ""}</p>}
+            {checklistItems.filter(item => !passiveReadiness || item.status !== RENDITION_CHECKLIST_STATUS.OK).map(renderChecklistItem)}
           </div>
-          <p className={cn("rounded-md px-3 py-2 text-sm font-medium", checklistReadyToSend ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-200" : "bg-muted text-foreground")}>{finalChecklistCopy}</p>
-        </section>
+          {passiveReadiness ? checklistItems.some(item => item.status === RENDITION_CHECKLIST_STATUS.OK) && <PassiveValidationDetail key={`${returnContextKey}:${request.status}`}>
+            {checklistItems.filter(item => item.status === RENDITION_CHECKLIST_STATUS.OK).map(renderChecklistItem)}
+          </PassiveValidationDetail> : <p className={cn("rounded-md px-3 py-2 text-sm font-medium", checklistReadyToSend ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-200" : "bg-muted text-foreground")}>{finalChecklistCopy}</p>}
+        </section> : null}
 
         {isObservedRequest ? (
           <Alert>
@@ -1670,7 +1963,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             <h3 className="text-sm font-semibold">Comprobantes revisados por agregar</h3>
             <Alert>
                 <AlertDescription>
-                Cada comprobante confirmado se agrega únicamente a su línea POA asignada. Si no tiene línea POA válida, revísalo o vuelve a adjuntarlo en la línea correcta.
+                Confirmar datos no agrega la fila; usa Agregar al informe. Cada comprobante confirmado se agrega únicamente a su línea POA asignada. Si no tiene línea POA válida, revísalo o vuelve a adjuntarlo en la línea correcta.
               </AlertDescription>
             </Alert>
             {allocationOptions.length === 0 ? (
@@ -1733,7 +2026,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                   <div className="min-w-0">
                     {selectedAllocationId ? renderAllocationSelect(selectedAllocationId, () => undefined, undefined, true) : <p className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">Línea POA no asignada</p>}
                   </div>
-                  <Button type="button" onClick={() => void handleAddReceiptRow(receiptReview)} disabled={areMutationActionsBlocked || allocationOptions.length === 0 || !canAddReceipt}>Agregar al informe</Button>
+                  <Button id={`rendition-include-${receiptReview.receipt.id}`} type="button" onClick={() => void handleAddReceiptRow(receiptReview)} disabled={areMutationActionsBlocked || allocationOptions.length === 0 || !canAddReceipt}>Agregar al informe</Button>
                 </div>
               );
             })}
@@ -1746,13 +2039,13 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             <p className="rounded-md border p-4 text-sm text-muted-foreground">Aún no hay comprobantes agregados al informe.</p>
           ) : (
             <Table>
-              <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Proveedor</TableHead><TableHead>Comprobante</TableHead><TableHead>Detalle</TableHead><TableHead>Línea POA</TableHead><TableHead>Sustento</TableHead><TableHead>Monto</TableHead><TableHead>Origen</TableHead>{isReportEditable ? <TableHead>Acciones</TableHead> : null}</TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Proveedor</TableHead><TableHead>Comprobante</TableHead><TableHead>Detalle</TableHead><TableHead>Línea POA</TableHead><TableHead>Sustento</TableHead><TableHead>Monto</TableHead><TableHead>Origen</TableHead>{hasRowActions ? <TableHead>Acciones</TableHead> : null}</TableRow></TableHeader>
               <TableBody>
                 {rows.map((row) => {
                   const allocationOption = allocationOptions.find((option) => option.id === row.request_allocation_id) ?? null;
                   const document = getDocumentById(documents, row.request_document_id);
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} id={`rendition-row-${row.id}`} tabIndex={-1}>
                       <TableCell>{formatRequestDate(row.purchase_date)}</TableCell>
                       <TableCell>{row.provider_name}</TableCell>
                       <TableCell>{row.receipt_number ?? "—"}</TableCell>
@@ -1761,12 +2054,20 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                       <TableCell>{document ? getRequestDocumentBusinessDisplayName(document) : row.request_document_id}</TableCell>
                       <TableCell>{formatRequestCurrency(row.amount, row.currency)}</TableCell>
                       <TableCell><Badge variant="outline">{getRowSourceLabel(row)}</Badge></TableCell>
-                      {isReportEditable ? (
+                      {hasRowActions ? (
                         <TableCell>
-                          <div className="flex flex-col gap-2">
-                            <Button type="button" variant="outline" size="sm" disabled={actions.isLoading} onClick={() => { setEditingRowId(row.id); setEditForm(toRowForm(row)); }}>Editar</Button>
-                            <Button type="button" variant="outline" size="sm" disabled={actions.isLoading} onClick={() => setRowToDelete(row)}>Quitar</Button>
-                          </div>
+                          {rowSource(row) ? <div className="flex flex-col gap-2">
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked || !onEditReceiptSource} onClick={() => {
+                              const source = rowSource(row);
+                              if (source?.document_id) onEditReceiptSource?.({ requestId: request.id, documentId: source.document_id, receiptId: source.receipt_id, intent: "EDIT_FISCAL" });
+                            }}>Editar en paso 2</Button>
+                            {document && !document.deleted_at && document.payment_request_id === request.id && document.upload_status === "PERMANENT" && /^(application\/pdf|image\/(png|jpeg))$/.test(document.mime_type ?? "") ? <Button type="button" variant="outline" size="sm" onClick={() => setSourcePreview({ documentId: document.id, context: previewContext })}>Ver sustento</Button> : null}
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => setRowToDelete(row)}>Excluir del informe</Button>
+                          </div> : !isSourceManagedRow(row) ? <div className="flex flex-col gap-2">
+                            {row.row_type === REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT ? <p className="text-xs text-muted-foreground">Revisión excepcional de esta fila. No confirma ni sincroniza el comprobante del paso 2.</p> : null}
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setEditingRowId(row.id); setEditForm(toRowForm(row)); }}>Editar</Button>
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => setRowToDelete(row)}>Quitar</Button>
+                          </div> : null}
                         </TableCell>
                       ) : null}
                     </TableRow>
@@ -1777,15 +2078,15 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           )}
         </section>
 
-        {isReportEditable ? (
+        {sourceOwnedPreparation ? <p className="text-sm text-muted-foreground">{rows.every(row => isSourceManagedRow(row) || Boolean(rowSource(row))) ? "Los gastos se registran y editan desde sus archivos en el paso 2." : "Los gastos con fuente coherente se editan en el paso 2. Las filas sin evidencia suficiente conservan su revisión excepcional aquí."}</p> : isReportEditable ? (
           <section className="flex flex-col gap-3 rounded-md border p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="text-sm font-semibold">Comprobantes adicionales</h3>
-              <p className="text-xs text-muted-foreground">Agrega un comprobante adicional ya adjunto como sustento y asociado a una línea POA.</p>
+              <h3 className="text-sm font-semibold">Gastos manuales</h3>
+              <p className="text-xs text-muted-foreground">Subir un archivo o asignar POA no registra el gasto. Al guardar el gasto manual, se incluye en el informe.</p>
               {!hasEvidenceDocuments && allocationOptions.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">Primero adjunta el documento de sustento; luego podrás seleccionarlo dentro del modal.</p> : null}
               {manualDisabledReason ? <p className="mt-1 text-xs text-muted-foreground">{manualDisabledReason}</p> : null}
             </div>
-            <Button type="button" onClick={() => setIsManualDialogOpen(true)} disabled={actions.isLoading || allocationOptions.length === 0}>Agregar comprobante adicional</Button>
+            <Button type="button" onClick={() => setIsManualDialogOpen(true)} disabled={areMutationActionsBlocked || allocationOptions.length === 0}>Registrar un gasto manual</Button>
           </section>
         ) : null}
 
@@ -1793,51 +2094,85 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-sm font-semibold">Validación y generación</h3>
-              <p className="text-xs text-muted-foreground">Valida los comprobantes o declaraciones sin gasto de las líneas POA y luego genera el informe final.</p>
-              {hasPendingValidationItems ? <p className="mt-1 text-xs text-muted-foreground">Revisa los pendientes del checklist antes de continuar. La página se mantiene en esta sección para que puedas corregirlos sin recargar.</p> : null}
+              {hasPendingValidationItems && requiredReadsKnown ? <p className="mt-1 text-xs text-muted-foreground">Revisa los pendientes del checklist antes de continuar. La página se mantiene en esta sección para que puedas corregirlos sin recargar.</p> : null}
             </div>
             {canUseValidationAction || canUseGenerationAction || hasPendingValidationItems || isExportPendingWithoutDocument(report) ? (
               <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
-                {canUseValidationAction ? <Button type="button" variant="outline" aria-label="Validar informe" aria-description={validationButtonLabel} className="h-auto max-w-full whitespace-normal" onClick={() => void handleValidate()} disabled={isValidationDisabled}>{validationButtonLabel}</Button> : null}
+                {canUseValidationAction ? <Button type="button" variant="outline" aria-label="Comprobar pendientes del informe" aria-description={validationButtonLabel} className="h-auto max-w-full whitespace-normal" onClick={() => void handleValidate()} disabled={isValidationDisabled}>{validationButtonLabel}</Button> : null}
+                <Button type="button" variant="ghost" size="sm" aria-label="¿Qué comprueba el informe?" onClick={() => setIsValidationHelpOpen(true)}>?</Button>
                 {isExportPendingWithoutDocument(report) ? <Button type="button" variant="outline" onClick={() => void handleRefreshExportStatus()} disabled={actions.isLoading || reportState.isRefreshing}>Actualizar estado</Button> : null}
-                {hasPendingValidationItems ? <Button type="button" variant="outline" onClick={focusFirstBlocker}>Ir al primer pendiente</Button> : null}
-                {!exportPendingInProgress ? <Button type="button" onClick={openGenerateConfirmation} disabled={areMutationActionsBlocked || !canUseGenerationAction}>{generationButtonLabel}</Button> : null}
+                {hasPendingValidationItems && requiredReadsKnown && !guidedChecklistCovered ? <Button type="button" variant="outline" onClick={focusFirstBlocker}>Ir al primer pendiente</Button> : null}
+                {!exportPendingInProgress ? <Button id="rendition-generate" type="button" onClick={openGenerateConfirmation} disabled={areMutationActionsBlocked || !canUseGenerationAction}>{generationButtonLabel}</Button> : null}
               </div>
             ) : null}
           </div>
+          {lastCheck?.context === returnContextRef.current ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{lastCheck.frame === checkFrame ? lastCheck.message : "Los datos cambiaron; vuelve a comprobar."}</p> : null}
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {reportGeneratedForReview ? <CheckCircle2 className="size-4 text-emerald-600" /> : <XCircle className="size-4 text-muted-foreground" />}
-            <span>{generatedDocument ? `Documento generado: ${getRequestDocumentDisplayName(generatedDocument)}` : "Documento generado pendiente"}</span>
+            {generatedReportMatchesCurrentRows ? <CheckCircle2 className="size-4 text-emerald-600" /> : <XCircle className="size-4 text-muted-foreground" />}
+            {(!reportKnown || !documentsKnown) && !documentsState.error && !reportState.error ? <Skeleton aria-label="Último informe generado por verificar" className="h-5 w-64" /> : <span>{generatedDocument ? `${generatedReportMatchesCurrentRows ? "Documento generado" : "Último informe generado"}: ${getRequestDocumentDisplayName(generatedDocument)}` : report?.settlement_report_document_id ? "Metadatos del informe no disponibles" : "Documento generado pendiente"}</span>}
             {exportPendingInProgress ? <span className="text-muted-foreground">Generación en progreso; usa Actualizar estado para revisar avances.</span> : null}
             {exportPendingRetryAvailable ? <span className="text-amber-600">Generación atascada; reintenta para recuperar el informe.</span> : null}
             {report?.drive_sync_error ? <span className="text-destructive">{report.drive_sync_error}</span> : null}
-            {reportGeneratedForReview && !generatedReportMatchesCurrentRows ? <span className="text-amber-600">Informe generado desactualizado: regenera el informe actualizado antes de enviar.</span> : null}
+            {generatedReportReadPending ? <span className="text-muted-foreground">Verificando la vigencia del informe generado.</span>
+              : reportGeneratedForReview && !generatedReportMatchesCurrentRows && requiredReadsKnown ? <span className="text-amber-600">Informe generado desactualizado: regenera el informe actualizado antes de enviar.</span> : null}
             {report?.exported_at ? <span className="text-muted-foreground">Generado: {formatRequestDate(report.exported_at)}</span> : null}
+            {reportKnown && documentsKnown && generatedDocument && generatedDocument.payment_request_id === request.id
+              && generatedDocument.document_category === REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT
+              && !generatedDocument.deleted_at && generatedDocument.storage_provider === "DRIVE"
+              && generatedDocument.upload_status === "PERMANENT" && !authLoading && typeof actor?.id === "string" && actor.id.length > 0 ? (
+              <>
+                {presentationContext === "requester" && actor.id === request.requester_id ?
+                <GeneratedReportWorkbookPreview key={JSON.stringify([session, actor.id, actor.role?.code, request.requester_id, request.id])} requestId={request.id} documentId={generatedDocument.id} business
+                  expectedSourceRevision={generatedDocument.sha256_hash}
+                  artifactVersion={JSON.stringify([report?.exported_at, reportValidationFrame, generatedDocument.metadata_json, refreshSignal, actions.isLoading, generationReadPending])}
+                  filename={getRequestDocumentDisplayName(generatedDocument)} generatedDate={report?.exported_at ? formatRequestDate(report.exported_at) : undefined} /> : null}
+                {presentationContext === "giof" ? getSafeDocumentUrl(generatedDocument.drive_web_url)
+                  ? <Button asChild type="button" variant="outline" size="sm"><a href={getSafeDocumentUrl(generatedDocument.drive_web_url)!} target="_blank" rel="noopener noreferrer">Ver informe</a></Button>
+                  : <span className="text-muted-foreground">El enlace del informe no está disponible.</span> : null}
+              </>
+            ) : null}
             <FileSpreadsheet className="size-4 text-muted-foreground" />
           </div>
         </section>
 
+        <Dialog open={isValidationHelpOpen} onOpenChange={setIsValidationHelpOpen}>
+          <DialogContent><DialogHeader><DialogTitle>¿Qué comprueba el informe?</DialogTitle><DialogDescription>{validationHelp}</DialogDescription></DialogHeader>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setIsValidationHelpOpen(false)}>Cerrar ayuda</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
         <Dialog open={Boolean(editingRowId)} onOpenChange={(open) => { if (!open) setEditingRowId(null); }}>
           <DialogContent className="max-w-3xl">
             <DialogHeader><DialogTitle>Editar fila del informe</DialogTitle><DialogDescription>Actualiza los datos revisados del comprobante.</DialogDescription></DialogHeader>
             {renderRowForm(editForm, setEditForm, true)}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setEditingRowId(null)}>Cancelar</Button><Button type="button" onClick={() => void handleUpdateRow()} disabled={actions.isLoading || !isReportEditable}>Guardar cambios</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setEditingRowId(null)}>Cancelar</Button><Button type="button" onClick={() => void handleUpdateRow()} disabled={areMutationActionsBlocked || !isReportEditable}>Guardar cambios</Button></DialogFooter>
           </DialogContent>
         </Dialog>
 
-        <Dialog open={isManualDialogOpen} onOpenChange={(open) => { setIsManualDialogOpen(open); if (!open) setManualForm(EMPTY_ROW_FORM); }}>
+        {!sourceOwnedPreparation ? <Dialog open={isManualDialogOpen} onOpenChange={(open) => { setIsManualDialogOpen(open); if (!open) setManualForm(EMPTY_ROW_FORM); }}>
           <DialogContent className="max-w-3xl">
-            <DialogHeader><DialogTitle>Agregar comprobante adicional</DialogTitle><DialogDescription>Completa los datos del comprobante, selecciona una línea POA y el documento de sustento adjunto.</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle>Registrar un gasto manual</DialogTitle><DialogDescription>Completa los datos del gasto, selecciona una línea POA y el documento de sustento ya adjunto.</DialogDescription></DialogHeader>
             {!hasEvidenceDocuments ? <Alert><AlertDescription>Adjunta primero el documento de sustento del comprobante para poder seleccionarlo aquí.</AlertDescription></Alert> : null}
             {renderRowForm(manualForm, setManualForm)}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setIsManualDialogOpen(false)}>Cancelar</Button><Button type="button" onClick={() => void handleCreateManualRow()} disabled={actions.isLoading || !isReportEditable || evidenceDocuments.length === 0 || allocationOptions.length === 0}>Guardar comprobante</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setIsManualDialogOpen(false)}>Cancelar</Button><Button type="button" onClick={() => void handleCreateManualRow()} disabled={areMutationActionsBlocked || !isReportEditable || evidenceDocuments.length === 0 || allocationOptions.length === 0}>Guardar comprobante</Button></DialogFooter>
+          </DialogContent>
+        </Dialog> : null}
+
+        <Dialog open={Boolean(returnToDelete)} onOpenChange={(open) => { if (!open && !returnDeleteInFlightRef.current) setReturnToDelete(null); }}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Quitar registro de devolución</DialogTitle><DialogDescription>Se quitará el registro de devolución y su vínculo; el archivo seguirá en Documentos del paso 2.</DialogDescription></DialogHeader>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setReturnToDelete(null)} disabled={actions.isLoading}>Cancelar</Button><Button type="button" variant="destructive" onClick={() => returnToDelete && void handleDeleteLineReturn(returnToDelete)} disabled={actions.isLoading || !isReportEditable}>Confirmar quitar registro</Button></DialogFooter>
           </DialogContent>
         </Dialog>
-
+        <Dialog open={Boolean(sourcePreview && sourcePreview.context === previewContext)} onOpenChange={open => { if (!open) setSourcePreview(null); }}>
+          <DialogContent className="max-w-4xl">
+            <DialogHeader><DialogTitle>Ver sustento</DialogTitle><DialogDescription>Documento original, sin edición.</DialogDescription></DialogHeader>
+            {sourcePreview?.context === previewContext && <AuthorizedDocumentPreview resourceKey={JSON.stringify([previewContext, sourcePreview.documentId])} load={signal => getRequestDocumentPreviewBlob(request.id, sourcePreview.documentId, signal)} />}
+          </DialogContent>
+        </Dialog>
         <Dialog open={Boolean(rowToDelete)} onOpenChange={(open) => { if (!open) setRowToDelete(null); }}>
           <DialogContent>
             <DialogHeader><DialogTitle>Quitar fila del informe</DialogTitle><DialogDescription>La fila se retirará del informe, pero el documento de sustento permanecerá adjunto.</DialogDescription></DialogHeader>
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setRowToDelete(null)}>Cancelar</Button><Button type="button" variant="destructive" onClick={() => void handleDeleteRow()} disabled={actions.isLoading || !isReportEditable}>Quitar fila</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setRowToDelete(null)}>Cancelar</Button><Button type="button" variant="destructive" onClick={() => void handleDeleteRow()} disabled={areMutationActionsBlocked || !isReportEditable}>Quitar fila</Button></DialogFooter>
           </DialogContent>
         </Dialog>
         <Dialog open={isGenerateConfirmOpen} onOpenChange={setIsGenerateConfirmOpen}>

@@ -1,6 +1,9 @@
 import { useEffect } from "react";
+import type { RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
+import { emptyRefund } from "@/test-utils/global-refund";
+import type { GlobalRefundRead } from "@/types/global-refund";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useForm } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +44,7 @@ import {
   type RequestBudgetPreview,
   type RequestDocument,
   type RequestRenditionReport,
+  type RequestReceiptReview,
 } from "@/types/requests";
 import {
   makeSettlementAllocation,
@@ -53,9 +57,15 @@ const mocks = vi.hoisted(() => ({
   refetchDocuments: vi.fn(),
   refetchReport: vi.fn(),
   requestDocuments: [] as RequestDocument[],
+  receiptReviews: [] as RequestReceiptReview[],
   renditionReport: null as RequestRenditionReport | null,
   renditionReportError: null as Error | null,
   structuredReportReady: true,
+  guidedSnapshot: undefined as RenditionGuidedSnapshot | undefined,
+  guidedResourcesFetched: false,
+  globalRefund: null as GlobalRefundRead | null,
+  guidedCallback: undefined as ((ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void) | undefined,
+  sourceEdit: undefined as ((target: import("@/types/requests").ReceiptSourceTarget) => void) | undefined,
   submitRequest: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -109,6 +119,11 @@ vi.mock("@/stores/auth-store", () => ({
     selector({ user: null }),
 }));
 
+vi.mock("@/hooks/use-global-refund", () => ({
+  useGlobalRefund: () => ({ data: mocks.globalRefund, loading: false, error: null,
+    hasGlobalHistory: false, context: "guided-parent-offline", refetch: vi.fn(), refetchAfterWrite: vi.fn() }),
+}));
+
 vi.mock("@/hooks/use-requests", () => ({
   useBudgetPreview: () => ({
     canPreview: Boolean(mocks.budgetPreview),
@@ -127,12 +142,14 @@ vi.mock("@/hooks/use-requests", () => ({
   }),
   useRequestDocuments: () => ({
     documents: mocks.requestDocuments,
+    hasFetched: mocks.guidedResourcesFetched,
     error: null,
     isLoading: false,
     refetch: mocks.refetchDocuments,
   }),
   useRequestReceiptReviews: () => ({
-    receipts: [],
+    receipts: mocks.receiptReviews,
+    hasFetched: mocks.guidedResourcesFetched,
     error: null,
     isLoading: false,
     isRefreshing: false,
@@ -244,6 +261,8 @@ vi.mock("@/components/requests/budget-preview-card", () => ({
 vi.mock("@/components/requests/request-documents-card", () => ({
   RequestDocumentsCard: (props: {
     request?: PaymentRequest;
+    receiptSourceTarget?: import("@/types/requests").ReceiptSourceTarget | null;
+    onReceiptSourceTargetConsumed?: () => void;
     documents?: RequestDocument[];
     structuredReportLocked?: boolean;
     readOnly?: boolean;
@@ -260,6 +279,7 @@ vi.mock("@/components/requests/request-documents-card", () => ({
   }) => (
     <div
       data-testid="request-documents-card"
+      data-receipt-source-target={JSON.stringify(props.receiptSourceTarget ?? null)}
       data-documents-count={props.documents?.length ?? 0}
       data-structured-report-locked={
         props.structuredReportLocked ? "true" : "false"
@@ -277,6 +297,8 @@ vi.mock("@/components/requests/request-documents-card", () => ({
       }
       data-request-type={props.request?.request_type}
     >
+      <div id="settlement-documents-alloc-1" tabIndex={-1}>Documentos de la línea POA</div>
+      {props.receiptSourceTarget && <button type="button" onClick={props.onReceiptSourceTargetConsumed}>Consumir destino OCR</button>}
       {props.onDocumentsChanged ? (
         <button type="button" onClick={() => void props.onDocumentsChanged?.()}>
           Simular cambio de documentos
@@ -298,11 +320,16 @@ vi.mock("@/components/requests/request-documents-card", () => ({
 
 vi.mock("@/components/requests/structured-rendition-report-card", () => ({
   StructuredRenditionReportCard: (props: {
+    request?: { id: string };
+    onEditReceiptSource?: (target: import("@/types/requests").ReceiptSourceTarget) => void;
     refreshSignal?: number;
+    presentationContext?: string;
     hideBudgetClassification?: boolean;
-    onReadinessChange?: (ready: boolean, messages: string[]) => void;
+    onReadinessChange?: (ready: boolean, messages: string[], snapshot?: RenditionGuidedSnapshot) => void;
     onLockChange?: (locked: boolean) => void;
   }) => {
+    mocks.guidedCallback = props.onReadinessChange;
+    mocks.sourceEdit = props.onEditReceiptSource;
     useEffect(() => {
       props.onReadinessChange?.(
         mocks.structuredReportReady,
@@ -310,13 +337,17 @@ vi.mock("@/components/requests/structured-rendition-report-card", () => ({
           ? []
           : [
               "Informe pendiente de generación: genera el Excel validado antes de enviar a revisión.",
-            ],
+             ],
+        mocks.guidedSnapshot,
       );
       props.onLockChange?.(mocks.structuredReportReady);
-    }, []);
+    }, [props.request?.id]);
     return (
       <div
+        id="structured-rendition-report-card"
+        tabIndex={-1}
         data-testid="structured-rendition-report-card"
+        data-presentation-context={props.presentationContext}
         data-hide-budget-classification={
           props.hideBudgetClassification ? "true" : "false"
         }
@@ -548,6 +579,10 @@ beforeEach(() => {
   mocks.renditionReport = null;
   mocks.renditionReportError = null;
   mocks.structuredReportReady = true;
+  mocks.guidedSnapshot = undefined;
+  mocks.guidedResourcesFetched = false;
+  mocks.globalRefund = null;
+  mocks.guidedCallback = undefined;
   mocks.submitRequest.mockReset();
   mocks.toastError.mockReset();
   mocks.toastSuccess.mockReset();
@@ -2516,10 +2551,7 @@ describe("RequestForm payload helpers", () => {
       request_type: REQUEST_TYPE.ADVANCE,
       status: REQUEST_STATUS.OBSERVED,
     });
-    const submittedRequest = makePaymentRequest({
-      request_type: REQUEST_TYPE.ADVANCE,
-      status: REQUEST_STATUS.SUBMITTED,
-    });
+    const submittedRequest = { id: "receipt-request-1", status: REQUEST_STATUS.SUBMITTED, response: "receipt" };
     mocks.updateRequest.mockResolvedValue(observedRequest);
     mocks.submitRequest.mockResolvedValue(submittedRequest);
 
@@ -2541,7 +2573,7 @@ describe("RequestForm payload helpers", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       "Corrección enviada a revisión",
     );
-    expect(mocks.push).toHaveBeenCalledWith("/requests/request-1");
+    expect(mocks.push).toHaveBeenCalledWith("/requests/receipt-request-1");
   });
 
   it("bloquea continuar a revisión sin el PxQ obligatorio a nivel de solicitud", async () => {
@@ -2797,6 +2829,54 @@ describe("RequestForm payload helpers", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("guided parent carries the card snapshot through the existing VM without losing semantic state", () => {
+    const request = makePaymentRequest();
+    mocks.guidedResourcesFetched = true;
+    mocks.renditionReport = makeRenditionReport();
+    mocks.globalRefund = { ...emptyRefund(), required: "42.00", pending: "42.00" };
+    mocks.guidedSnapshot = { requestId: request.id, context: {}, frame: "1", items: [],
+      proof: { loading: false, persistedEligibleCount: 0 },
+      canEdit: true, canWriteRefund: true, canGenerate: false, generated: false, generatedAligned: false,
+      finance: { loading: false, error: null, known: true, coherent: true, legacyBlocked: false,
+        reconciliationRequired: false, noRefundRequired: false, required: "42.00", pending: "42.00",
+        currency: "PEN", eligibleProofCount: 0, canFinalize: false, canSend: null } };
+    render(<RequestForm initialRequest={request} mode="edit" settlementContext={makeSettlementContext()} />);
+    expect(screen.getByText("Adjuntar constancia de devolución")).toBeInTheDocument();
+    expect(screen.getByText("Envío: Se comprobará al enviar")).toBeInTheDocument();
+    mocks.guidedSnapshot = undefined;
+  });
+
+  it("guided parent rejects late request A callbacks after A→B→A and ignores duplicate or older semantic frames", () => {
+    const request = makePaymentRequest();
+    mocks.guidedResourcesFetched = true;
+    mocks.renditionReport = makeRenditionReport();
+    mocks.globalRefund = { ...emptyRefund(), required: "42.00", pending: "42.00" };
+    const snapshot: RenditionGuidedSnapshot = { requestId: request.id, context: {}, frame: "2", items: [],
+      proof: { loading: false, persistedEligibleCount: 1 },
+      canEdit: true, canWriteRefund: true, canGenerate: false, generated: false, generatedAligned: false,
+      finance: { loading: false, error: null, known: true, coherent: true, legacyBlocked: false,
+        reconciliationRequired: false, noRefundRequired: false, required: "42.00", pending: "42.00",
+        currency: "PEN", eligibleProofCount: 1, canFinalize: false, canSend: null } };
+    const view = render(<RequestForm initialRequest={request} mode="edit" />);
+    const oldCallback = mocks.guidedCallback!;
+    act(() => oldCallback(false, [], snapshot));
+    expect(screen.getByText(/^Distribuir devolución:.*42/)).toBeVisible();
+    expect(screen.getByRole("listitem", { name: "Adjuntar constancia de devolución: Completado" })).toBeVisible();
+    for (let i = 0; i < 5; i++) act(() => mocks.guidedCallback!(false, [], { ...snapshot }));
+    act(() => mocks.guidedCallback!(false, [], { ...snapshot, frame: "1", proof: { loading: false, persistedEligibleCount: 0 }, finance: { ...snapshot.finance, eligibleProofCount: 0 } }));
+    expect(screen.getByText(/^Distribuir devolución:.*42/)).toBeVisible();
+    expect(screen.getByRole("listitem", { name: "Adjuntar constancia de devolución: Completado" })).toBeVisible();
+    view.rerender(<RequestForm initialRequest={{ ...request, id: "request-B" }} mode="edit" />);
+    act(() => oldCallback(false, [], snapshot));
+    expect(screen.queryByRole("listitem", { name: "Adjuntar constancia de devolución: Completado" })).not.toBeInTheDocument();
+    view.rerender(<RequestForm initialRequest={request} mode="edit" />);
+    act(() => oldCallback(false, [], snapshot));
+    expect(screen.queryByRole("listitem", { name: "Adjuntar constancia de devolución: Completado" })).not.toBeInTheDocument();
+    act(() => mocks.guidedCallback!(false, [], { ...snapshot, context: {} }));
+    expect(screen.getByText(/^Distribuir devolución:.*42/)).toBeVisible();
+    expect(screen.getByRole("listitem", { name: "Adjuntar constancia de devolución: Completado" })).toBeVisible();
+  });
+
   it("habilita el shell REXAN de tres pasos solo para una solicitud elegible", () => {
     render(
       <RequestForm
@@ -2874,6 +2954,40 @@ describe("RequestForm payload helpers", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("detalle es informativo sin navegación ni acciones por línea: informe=%s", async (toReport) => {
+    const user = userEvent.setup();
+    const request = makePaymentRequest();
+    const contextData = makeSettlementContext({ original_advance: {
+      ...makeSettlementContext().original_advance, allocations: [makeSettlementAllocation()],
+    } });
+    if (toReport) {
+      mocks.requestDocuments = [makeDocument({ id: "document-1", request_allocation_id: "alloc-1", document_category: "RECEIPT", upload_status: "PERMANENT" })];
+      mocks.receiptReviews = [{ receipt: {
+        id: "receipt-1", request_id: request.id, document_id: "document-1", request_allocation_id: "alloc-1",
+        receipt_type: "INVOICE", issuer_document_type: null, issuer_document_number: null, issuer_name: "Proveedor",
+        series: "F001", number: "1", issue_date: "2026-07-31", amount: 100, currency: "PEN",
+        duplicate_status: "CLEAR", ocr_status: "COMPLETED", corrected_fields: null, confirmed_by_id: "user-1", confirmed_at: "2026-07-31T00:00:00Z",
+      }, latest_extraction: null, duplicate_candidates: [] }];
+    }
+    const source = toReport ? REQUEST_EDIT_STEP.DOCUMENTS : REQUEST_EDIT_STEP.REVIEW;
+    const targetId = toReport ? "structured-rendition-report-card" : "settlement-documents-alloc-1";
+    const props = { initialRequest: request, mode: "edit" as const, settlementContext: contextData };
+    render(<RequestForm {...props} activeStep={source} />);
+    const trigger = screen.getByRole("button", { name: "Ver detalle" });
+    await user.click(trigger);
+    const detail = within(screen.getByRole("region", { name: "Detalle de líneas POA" }));
+    expect(detail.getAllByRole("listitem")).toHaveLength(1);
+    expect(detail.queryByRole("button")).not.toBeInTheDocument();
+    expect(detail.queryByRole("link")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cerrar" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(document.getElementById(targetId)).not.toHaveFocus();
+    expect(document.getElementById(targetId)?.closest("[hidden]")).not.toBeNull();
+    mocks.receiptReviews = [];
+  });
+
   it("mantiene montadas las vistas REXAN e integra pendientes, líneas y Extras", async () => {
     const user = userEvent.setup();
     const request = makePaymentRequest();
@@ -2912,17 +3026,15 @@ describe("RequestForm payload helpers", () => {
       screen.getByTestId("settlement-preparation-view-register-receipts"),
     ).not.toHaveAttribute("hidden");
     expect(screen.getByTestId("settlement-pending-panel")).toBeInTheDocument();
-    expect(
-      screen.getByTestId("settlement-line-task-alloc-1"),
-    ).toBeInTheDocument();
+    expect(screen.queryByTestId("settlement-line-task-alloc-1")).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: "Ver detalle" }),
     );
     expect(screen.getByRole("dialog", { name: "Tu avance" })).toBeVisible();
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Adjunta un comprobante" }));
-    expect(screen.getByTestId("settlement-line-task-alloc-1")).toHaveFocus();
+    expect(within(screen.getByRole("region", { name: "Detalle de líneas POA" })).queryByRole("button")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cerrar" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Detalle presupuestal/ }));
     expect(screen.getByText("OP-001")).toBeVisible();
@@ -2961,9 +3073,11 @@ describe("RequestForm payload helpers", () => {
 
     const extras = screen.getByRole("button", { name: /Detalle presupuestal/ });
     expect(screen.getByTestId("settlement-pending-panel")).toBeInTheDocument();
-    expect(
-      screen.getByTestId("settlement-line-task-alloc-1"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "líneas POA con sustento asignado" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Ver detalle" }));
+    expect(within(screen.getByRole("region", { name: "Detalle de líneas POA" })).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Cerrar" }));
     expect(extras).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("Clasificación presupuestal")).not.toBeVisible();
 
@@ -3006,7 +3120,8 @@ describe("RequestForm payload helpers", () => {
       ),
     ).toBeVisible();
     expect(screen.getByTestId("settlement-pending-panel")).toBeInTheDocument();
-    expect(screen.getByTestId("settlement-line-task-alloc-1")).toBeVisible();
+    expect(screen.getByRole("status", { name: "líneas POA con sustento asignado" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toBeVisible();
   });
 
   it("conserva la clasificación dentro del informe legacy y no monta Extras", () => {
@@ -3263,13 +3378,31 @@ describe("RequestForm payload helpers", () => {
     );
   });
 
-  it("muestra informe, generación y envío juntos en el paso 3 V2 y conserva correcciones observadas", () => {
+  it("source navigation forwards exact one-use target to step2 and discards old request ABA callbacks", async () => {
+    const request = makePaymentRequest({ status: REQUEST_STATUS.OBSERVED });
+    const props = { initialRequest: request, mode: "edit" as const, settlementContext: makeSettlementContext() };
+    const view = render(<RequestForm {...props} activeStep={REQUEST_EDIT_STEP.REVIEW} />);
+    const oldEdit = mocks.sourceEdit!;
+    const target = { requestId: request.id, documentId: "exact-document", receiptId: "exact-receipt", intent: "EDIT_FISCAL" as const };
+    act(() => oldEdit(target));
+    expect(mocks.push).toHaveBeenCalledWith(`/requests/${request.id}/edit?step=documents`);
+    view.rerender(<RequestForm {...props} activeStep={REQUEST_EDIT_STEP.DOCUMENTS} />);
+    expect(screen.getByTestId("request-documents-card")).toHaveAttribute("data-receipt-source-target", JSON.stringify(target));
+    fireEvent.click(screen.getByRole("button", { name: "Consumir destino OCR" }));
+    view.rerender(<RequestForm {...props} initialRequest={{ ...request, id: "request-B" }} activeStep={REQUEST_EDIT_STEP.DOCUMENTS} />);
+    view.rerender(<RequestForm {...props} activeStep={REQUEST_EDIT_STEP.DOCUMENTS} />);
+    act(() => oldEdit(target));
+    expect(screen.getByTestId("request-documents-card")).toHaveAttribute("data-receipt-source-target", "null");
+  });
+
+  it.each(["requester", "giof"] as const)("muestra informe y propaga contexto %s en paso 3 V2", presentationContext => {
     const observedRequest = makePaymentRequest({
       status: REQUEST_STATUS.OBSERVED,
     });
 
     render(
       <RequestForm
+        presentationContext={presentationContext}
         activeStep={REQUEST_EDIT_STEP.REVIEW}
         initialRequest={observedRequest}
         mode="edit"
@@ -3278,6 +3411,7 @@ describe("RequestForm payload helpers", () => {
     );
 
     const reportCard = screen.getByTestId("structured-rendition-report-card");
+    expect(reportCard).toHaveAttribute("data-presentation-context", presentationContext);
     const submitButton = screen.getByRole("button", {
       name: "Enviar corrección",
     });

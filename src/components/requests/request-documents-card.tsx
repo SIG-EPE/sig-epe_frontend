@@ -59,7 +59,7 @@ import {
   useDeleteRequestDocument,
   useRequestDocuments,
   useRequestReceiptReviews,
-  type useRequestRenditionReport,
+  useRequestRenditionReport,
   useRetryRequestReceiptOcr,
   useResolveRequestReceiptDuplicate,
   useSupplierDocumentEvidence,
@@ -75,7 +75,8 @@ import {
   REQUEST_DOCUMENT_UPLOAD_FILE_STATE,
 } from "@/lib/request-document-upload-queue";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
-import { supplierContractRecommendation } from "@/lib/request-supplier-policy";
+import { getRequiredDocumentUploadCategories } from "@/lib/request-document-policy";
+import { supplierContractRecommendation, isValidPartyDocumentNumber } from "@/lib/request-supplier-policy";
 import { getRequestDocumentInformation, REQUEST_DOCUMENT_INFORMATION, SUPPLIER_DOCUMENT_SUGGESTIONS } from "@/lib/request-document-information";
 import { cn } from "@/lib/utils";
 import {
@@ -84,9 +85,10 @@ import {
   formatRequestDocumentSize,
   getApiErrorMessage,
   getRequestDocumentCategoryLabel,
+  getRequestDocumentPreviewBlob,
   getRequestDocumentAccept,
   getRequestDocumentAcceptedFormatsLabel,
-  getRequestDocumentDisplayName,
+  getRequestDocumentBusinessDisplayName,
   getOtherDocumentBusinessMetadata,
   getRequestDocumentMimeLabel,
   getRequestDocumentPermissionMessage,
@@ -98,6 +100,10 @@ import {
   REQUEST_DOCUMENT_PRESENTATION_GROUP_LABELS,
   formatRequestCurrency,
   REQUEST_DOCUMENT_CATEGORY_OPTIONS,
+  BENEFICIARY_DOCUMENT_TYPE_OPTIONS,
+  getBeneficiaryDocumentHelp,
+  getBeneficiaryDocumentInputMode,
+  getBeneficiaryDocumentMaxLength,
   REQUEST_DOCUMENT_UPLOAD_SUCCESS_MESSAGE,
   validateRequestDocumentFile,
   validateOtherDocumentDisplayName,
@@ -114,6 +120,8 @@ import {
   REQUEST_RECEIPT_DUPLICATE_REVIEW_ACTION,
   type RequestReceiptDuplicateReviewAction,
   REQUEST_RECEIPT_OCR_STATUS,
+  REQUEST_RECEIPT_TYPE,
+  type RequestReceiptType,
   REQUEST_RENDITION_REPORT_STATUS,
   REQUEST_STATUS,
   REQUEST_TYPE,
@@ -134,9 +142,26 @@ import {
 import { SettlementUploadFileRow } from "./settlement-preparation/settlement-upload-file-row";
 
 import { RequestDocumentProvenanceBadge } from "./request-document-provenance-badge";
+import { ReturnProofUpload } from "./return-proof-upload";
+import { useGlobalRefund } from "@/hooks/use-global-refund";
+import { globalRefundReportSource, hasKnownNoRefund } from "@/lib/global-refund";
+import { fileManualBlockReason, isFileManualCategory, isFileManualEligible } from "@/lib/file-manual-expense";
+import { FileManualExpenseDialog } from "./file-manual-expense-dialog";
+import { getDetailManualRow, partitionDetailReports } from "@/lib/submitted-detail-documents";
+import { isRenditionCollectionReady } from "@/lib/rendition-resource-availability";
+import { RequestPoaSelect } from "./request-poa-select";
+import { AuthorizedDocumentPreview } from "./authorized-document-preview";
+import type { ApiDownloadResult } from "@/lib/api-client";
+
+import { coherentReceiptSource } from "@/lib/receipt-source-confirmation";
 
 interface RequestDocumentsCardProps {
+  receiptSourceTarget?: import("@/types/requests").ReceiptSourceTarget | null;
+  onReceiptSourceTargetConsumed?: () => void;
   request: RequestReadRequest;
+  presentationContext?: "requester" | "giof";
+  // Permite inyectar el transporte autorizado en pruebas del visor.
+  currentDocumentPreviewLoader?: (requestId: string, documentId: string, signal: AbortSignal) => Promise<ApiDownloadResult>;
   guidanceAllocations?: RequestAllocation[];
   backendMissingMessages?: string[];
   readOnly?: boolean;
@@ -147,6 +172,7 @@ interface RequestDocumentsCardProps {
   documentsResource?: ReturnType<typeof useRequestDocuments>;
   receiptsResource?: ReturnType<typeof useRequestReceiptReviews>;
   reportResource?: ReturnType<typeof useRequestRenditionReport>;
+  globalRefundResource?: ReturnType<typeof useGlobalRefund>;
   supplierEvidenceResource?: ReturnType<typeof useSupplierDocumentEvidence>;
   onDocumentsChanged?: () => Promise<void> | void;
   hideOptionalUploader?: boolean;
@@ -155,6 +181,7 @@ interface RequestDocumentsCardProps {
 }
 
 interface ReceiptReviewFormState {
+  issuer_document_type: string;
   issuer_document_number: string;
   issuer_name: string;
   series: string;
@@ -659,14 +686,6 @@ function getRequestDocumentWebUrl(document: RequestDocument): string | null {
   return getSafeDocumentUrl(document.drive_web_url);
 }
 
-function getDocumentBusinessName(
-  document: RequestDocument,
-): string {
-  if (document.document_category === REQUEST_DOCUMENT_CATEGORY.OTHER)
-    return getOtherDocumentBusinessMetadata(document).displayName;
-  return getRequestDocumentDisplayName(document);
-}
-
 function getSupplierDocumentStatusText(
   document: SupplierProjectedDocument,
 ): string {
@@ -713,13 +732,30 @@ const RECEIPT_DOCUMENT_CATEGORIES = new Set<string>([
   REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
 ]);
 
-const REIMBURSEMENT_RECEIPT_CHOICES = [
-  REQUEST_DOCUMENT_CATEGORY.RECEIPT,
-  REQUEST_DOCUMENT_CATEGORY.INVOICE,
-  REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
-  REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
-  REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
-] as const;
+function isFiscalReceiptDocument(document: RequestDocument): boolean {
+  return RECEIPT_DOCUMENT_CATEGORIES.has(document.document_category);
+}
+
+function fixedReceiptTypeForUpload(document?: RequestDocument): RequestReceiptType | undefined {
+  switch (document?.document_category) {
+    case REQUEST_DOCUMENT_CATEGORY.INVOICE: return REQUEST_RECEIPT_TYPE.INVOICE;
+    case REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT: return REQUEST_RECEIPT_TYPE.FEE_RECEIPT;
+    case REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT: return REQUEST_RECEIPT_TYPE.SALES_RECEIPT;
+    case REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT: return REQUEST_RECEIPT_TYPE.OTHER;
+    default: return undefined;
+  }
+}
+
+function isKnownIssuerDocumentType(value?: string | null): boolean {
+  return BENEFICIARY_DOCUMENT_TYPE_OPTIONS.some((option) => option.value === value);
+}
+
+function hasFiscalDuplicateReview(review: RequestReceiptReview): boolean {
+  return review.duplicate_classification_reason === REQUEST_RECEIPT_CLASSIFICATION_REASON.FISCAL_MATCH ||
+    review.duplicate_candidates.length > 0 ||
+    review.receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.NOT_DUPLICATE_REVIEWED ||
+    review.receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.DUPLICATE_CONFIRMED;
+}
 
 interface SupplierDocumentCategoryCard {
   category: RequestDocumentCategory;
@@ -907,13 +943,13 @@ function isReceiptOcrPending(receiptReview: RequestReceiptReview): boolean {
   );
 }
 
-function getReceiptStatusLabel(receiptReview?: RequestReceiptReview): string {
+function getReceiptStatusLabel(receiptReview?: RequestReceiptReview, confirmedLabel = "Comprobante registrado"): string {
   if (!receiptReview) return "Procesando comprobante";
   if (receiptReview.receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.DUPLICATE_CONFIRMED)
     return "Duplicado confirmado · no financiero";
   if (receiptReview.receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.NOT_DUPLICATE_REVIEWED)
     return receiptReview.duplicate_resolution?.fresh === true
-      ? receiptReview.receipt.confirmed_at ? "Comprobante registrado" : "No es duplicado · pendiente de nueva confirmación"
+      ? receiptReview.receipt.confirmed_at ? confirmedLabel : "No es duplicado · pendiente de nueva confirmación"
       : "Decisión de duplicado no vigente";
   const status = receiptReview.receipt.ocr_status;
   if (isReceiptOcrPending(receiptReview))
@@ -928,7 +964,7 @@ function getReceiptStatusLabel(receiptReview?: RequestReceiptReview): string {
     return "Datos incompletos · requiere revisión";
   if (receiptReview.receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.POSSIBLE_DUPLICATE)
     return "Requiere revisión";
-  if (receiptReview.receipt.confirmed_at) return "Comprobante registrado";
+  if (receiptReview.receipt.confirmed_at) return confirmedLabel;
   if (
     status === REQUEST_RECEIPT_OCR_STATUS.REQUIRES_REVIEW ||
     status === REQUEST_RECEIPT_OCR_STATUS.FAILED
@@ -970,8 +1006,10 @@ function getReceiptStatusVariant(
   return "outline";
 }
 
-function canConfirmReceiptReview(receiptReview: RequestReceiptReview): boolean {
+function canConfirmReceiptReview(receiptReview: RequestReceiptReview, document?: RequestDocument): boolean {
   const receipt = receiptReview.receipt;
+  const fixedType = fixedReceiptTypeForUpload(document);
+  if (fixedType !== undefined && fixedType !== receipt.receipt_type) return false;
   if (receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.DUPLICATE_CONFIRMED ||
       receipt.duplicate_status === REQUEST_RECEIPT_DUPLICATE_STATUS.POSSIBLE_DUPLICATE ||
       (receiptReview.duplicate_candidates.length > 0 && receipt.duplicate_status !== REQUEST_RECEIPT_DUPLICATE_STATUS.NOT_DUPLICATE_REVIEWED) ||
@@ -980,7 +1018,9 @@ function canConfirmReceiptReview(receiptReview: RequestReceiptReview): boolean {
         receiptReview.duplicate_resolution.fresh !== true))) return false;
   return Boolean(
     !receipt.confirmed_at &&
-    receipt.issuer_document_number &&
+    isKnownIssuerDocumentType(receipt.issuer_document_type) &&
+    Object.values(REQUEST_RECEIPT_TYPE).some((type) => type === receipt.receipt_type) && receipt.receipt_type !== REQUEST_RECEIPT_TYPE.OTHER &&
+    isValidPartyDocumentNumber(receipt.issuer_document_type, receipt.issuer_document_number) &&
     receipt.series &&
     receipt.number &&
     receipt.issue_date &&
@@ -998,6 +1038,7 @@ function getReceiptReviewFormState(
   receiptReview: RequestReceiptReview,
 ): ReceiptReviewFormState {
   return {
+    issuer_document_type: receiptReview.receipt.issuer_document_type ?? "",
     issuer_document_number: receiptReview.receipt.issuer_document_number ?? "",
     issuer_name: receiptReview.receipt.issuer_name ?? "",
     series: receiptReview.receipt.series ?? "",
@@ -1017,15 +1058,19 @@ function getReceiptReviewFormState(
 
 function getReceiptReviewPayload(
   formState: ReceiptReviewFormState,
+  receiptReview: RequestReceiptReview,
 ): UpdateRequestReceiptReviewInput {
   const amount = Number(formState.amount);
   return {
-    issuer_document_number: formState.issuer_document_number.trim(),
+    ...(formState.issuer_document_type !== (receiptReview.receipt.issuer_document_type ?? "") &&
+      isKnownIssuerDocumentType(formState.issuer_document_type)
+      ? { issuer_document_type: formState.issuer_document_type } : {}),
+    issuer_document_number: formState.issuer_document_number.trim().toUpperCase(),
     issuer_name: formState.issuer_name.trim(),
     series: formState.series.trim().toUpperCase(),
     number: formState.number.trim(),
     issue_date: formState.issue_date,
-    amount: Number.isFinite(amount) ? amount : undefined,
+    amount: formState.amount.trim() !== "" && Number.isFinite(amount) ? amount : undefined,
     currency:
       formState.currency === REQUEST_CURRENCY.USD
         ? REQUEST_CURRENCY.USD
@@ -1067,6 +1112,8 @@ function getReceiptConfirmationLabel(
 
 export function RequestDocumentsCard({
   request,
+  presentationContext,
+  currentDocumentPreviewLoader = getRequestDocumentPreviewBlob,
   guidanceAllocations = [],
   backendMissingMessages = [],
   readOnly = false,
@@ -1076,14 +1123,38 @@ export function RequestDocumentsCard({
   documentsError,
   documentsResource,
   receiptsResource,
-  reportResource,
+  reportResource: providedReportResource,
+  globalRefundResource,
   supplierEvidenceResource,
   onDocumentsChanged,
   hideOptionalUploader = false,
   uploadQueue: injectedUploadQueue,
   hideUploadQueueMonitor = false,
+  receiptSourceTarget,
+  onReceiptSourceTargetConsumed,
 }: RequestDocumentsCardProps) {
   const user = useAuthStore((state) => state.user);
+  const authLoading = useAuthStore((state) => state.isLoading);
+  const manualSession = useAuthStore(() => getQueryCacheAuthNamespace());
+  const [manualDocumentId, setManualDocumentId] = useState<string | null>(null);
+  const [manualPoaDrafts, setManualPoaDrafts] = useState<Record<string, string>>({});
+  const [selectedManualIds, setSelectedManualIds] = useState<Set<string>>(new Set());
+  const [manualBatchMessage, setManualBatchMessage] = useState<string | null>(null);
+  const manualContext = JSON.stringify([manualSession, request.id, request.status, user?.id, user?.role?.code, request.giof_work?.assignmentVersion]);
+  const [manualDraftContext, setManualDraftContext] = useState(manualContext);
+  if (manualDraftContext !== manualContext) { setManualDraftContext(manualContext); setManualDocumentId(null); setManualPoaDrafts({}); setSelectedManualIds(new Set()); setManualBatchMessage(null); }
+  const internalReportResource = useRequestRenditionReport(request.id,
+    request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT && !providedReportResource);
+  const reportResource = providedReportResource ?? (request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? internalReportResource : undefined);
+  function getManualAllocations(document: RequestDocument) {
+    return (request.allocations ?? []).filter(item => item.id && (!item.payment_request_id || item.payment_request_id === request.id)
+      && item.currency === request.currency && (!document.request_allocation_id || item.id === document.request_allocation_id));
+  }
+  function getManualAllocationId(document: RequestDocument) {
+    const allocations = getManualAllocations(document);
+    return manualPoaDrafts[document.id] ?? (reportResource?.report?.request_id === request.id ? reportResource.report.rows?.find(item => item.request_document_id === document.id && item.request_id === request.id)?.request_allocation_id : undefined)
+      ?? document.request_allocation_id ?? (allocations.length === 1 ? allocations[0].id! : "");
+  }
   const roleCode = user?.role?.code;
   const effectiveStructuredReportLocked =
     structuredReportLocked && request.status !== REQUEST_STATUS.OBSERVED;
@@ -1095,6 +1166,7 @@ export function RequestDocumentsCard({
   );
   const canManageActions =
     canManage && !readOnly && !effectiveStructuredReportLocked;
+  const showDraftDocumentHint = canManage && (request.status === REQUEST_STATUS.DRAFT || request.status === REQUEST_STATUS.OBSERVED);
   const canManageReturnProofWhileLocked =
     canManage &&
     !readOnly &&
@@ -1116,7 +1188,7 @@ export function RequestDocumentsCard({
   const error = documentsError ?? effectiveDocumentsResource.error;
   const refetch = async (): Promise<void> => {
     await Promise.all([
-      onDocumentsChanged ? onDocumentsChanged() : effectiveDocumentsResource.refetch({ background: true }),
+      onDocumentsChanged ? onDocumentsChanged() : effectiveDocumentsResource.refetch({ background: true, throwOnError: true }),
       request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
         ? reportResource?.refetchOrThrow({ background: true }) : undefined,
     ]);
@@ -1142,7 +1214,7 @@ export function RequestDocumentsCard({
     supplierEvidenceResource ?? internalSupplierEvidence;
   const { uploadDocument, isLoading: uploading } = useUploadRequestDocument();
   const { deleteDocument, isLoading: deleting } = useDeleteRequestDocument();
-  const { updateReceiptReview, isLoading: updatingReceipt } =
+  const { updateReceiptReview, saveAndConfirmReceipt, isLoading: updatingReceipt } =
     useUpdateRequestReceiptReview();
   const { confirmReceiptReview, isLoading: confirmingReceipt } =
     useConfirmRequestReceiptReview();
@@ -1170,6 +1242,17 @@ export function RequestDocumentsCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [receiptToReview, setReceiptToReview] =
     useState<RequestReceiptReview | null>(null);
+  const reviewContextRef = useRef<string | null>(null);
+  const reviewGeneration = useRef(0);
+  const sourceOperation = useRef<AbortController | null>(null);
+  const [savingSource, setSavingSource] = useState(false);
+  const [sourceReloadRequired, setSourceReloadRequired] = useState(false);
+  const sourceIncluded = Boolean(receiptToReview && coherentReceiptSource(receiptToReview, request.id));
+  const reviewedDocument = documents.find((document) =>
+    document.id === receiptToReview?.receipt.document_id &&
+    !document.deleted_at && document.upload_status === REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT &&
+    document.payment_request_id === request.id &&
+    receiptToReview?.receipt.request_id === request.id);
   const [resolvingDuplicate, setResolvingDuplicate] = useState(false);
   const [poaDrafts, setPoaDrafts] = useState<Record<string, string>>({});
   const [poaErrors, setPoaErrors] = useState<Record<string, string>>({});
@@ -1187,6 +1270,7 @@ export function RequestDocumentsCard({
   const tagMountedRef = useRef(true);
   const [receiptToConfirm, setReceiptToConfirm] =
     useState<RequestReceiptReview | null>(null);
+  const [issuerIdentityTouched, setIssuerIdentityTouched] = useState(false);
   const [receiptForm, setReceiptForm] = useState<ReceiptReviewFormState | null>(
     null,
   );
@@ -1228,6 +1312,24 @@ export function RequestDocumentsCard({
     allocationGroups.length > 0 ? allocationGroups : guidanceAllocations;
   const isAdvanceSettlement =
     request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT;
+  const internalGlobalRefund = useGlobalRefund(request.id,
+    !globalRefundResource && isAdvanceSettlement && Boolean(reportResource?.report)
+      && [REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED].includes(request.status as "DRAFT" | "OBSERVED"),
+    globalRefundReportSource(reportResource?.report));
+  const globalProofResource = globalRefundResource ?? internalGlobalRefund;
+  const globalProofData = globalProofResource.data;
+  const noGlobalProofRequired = !globalProofResource.loading && !globalProofResource.error
+    && !reportResource?.error && !reportResource?.isLoading && !reportResource?.isRefreshing
+    && reportResource?.report?.request_id === request.id && globalProofData?.currency === request.currency
+    && hasKnownNoRefund(globalProofData);
+  const canPrepareGlobalProof = canManageActions
+    && Boolean(reportResource?.report?.request_id === request.id) && !reportResource?.error
+    && !reportResource?.isLoading && !reportResource?.isRefreshing
+    && [REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED].includes(request.status as "DRAFT" | "OBSERVED")
+    && !globalProofResource.loading && !globalProofResource.error && globalProofData && !globalProofData.legacy_blocked
+    && globalProofData.source_fingerprint !== null && globalProofData.accepted_rows_coherent
+    && globalProofData.coherence.accepted_rows_coherent && globalProofData.coherence.state === "COHERENT"
+    && BigInt(globalProofData.required.replace(".", "")) > BigInt(0);
   const isAdvance = request.request_type === REQUEST_TYPE.ADVANCE;
   const useSimpleAdvanceUploader =
     isAdvance && request.status === REQUEST_STATUS.DRAFT && canManageActions;
@@ -1239,7 +1341,7 @@ export function RequestDocumentsCard({
     ? (documents.find((document) => document.id === documentToDelete) ?? null)
     : null;
   const documentToDeleteName = documentToDeleteRecord
-    ? getDocumentBusinessName(documentToDeleteRecord)
+    ? getRequestDocumentBusinessDisplayName(documentToDeleteRecord)
     : null;
   const hasAllocationGroups = allocationGroups.length > 0;
   const hasDisplayAllocationGroups = displayAllocationGroups.length > 0;
@@ -1262,9 +1364,11 @@ export function RequestDocumentsCard({
   for (const document of documents)
     settlementReceiptDocumentsById.set(document.id, document);
   const settlementReceiptDocuments = isAdvanceSettlement
-    ? Array.from(settlementReceiptDocumentsById.values()).filter(
+    ? (readOnly ? documents : Array.from(settlementReceiptDocumentsById.values())).filter(
         (document) =>
-          document.document_category === REQUEST_DOCUMENT_CATEGORY.RECEIPT &&
+          (isFiscalReceiptDocument(document) || isFileManualEligible(document, receipts.find(item => item.receipt?.document_id === document.id))) &&
+          document.payment_request_id === request.id && !document.deleted_at &&
+          document.upload_status === REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT &&
           document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA,
       )
     : [];
@@ -1276,9 +1380,36 @@ export function RequestDocumentsCard({
       .filter((review) => review.receipt?.document_id)
       .map((review) => [review.receipt.document_id, review.receipt]),
   );
+  const detailReportKnown = Boolean(reportResource?.report?.request_id === request.id && Array.isArray(reportResource.report.rows)
+    && !reportResource.error && !reportResource.isLoading && !reportResource.isRefreshing);
+  const detailReceiptsKnown = isRenditionCollectionReady(effectiveReceiptsResource);
+  const detailDocumentsKnown = controlledDocuments !== undefined
+    ? !isLoading && !isRefreshingDocuments && !error : isRenditionCollectionReady(effectiveDocumentsResource);
+  function getReadOnlyManualRow(document: RequestDocument) {
+    if (document.document_category === REQUEST_DOCUMENT_CATEGORY.OTHER && !detailReceiptsKnown) return undefined;
+    return detailReportKnown ? getDetailManualRow(request.id, request.currency, document, reportResource?.report,
+      receipts.find(review => review.receipt?.request_id === request.id && review.receipt.document_id === document.id)) : undefined;
+  }
+  function isDetailAssignmentUnknown(document: RequestDocument): boolean {
+    if (!readOnly || !isFileManualCategory(document)) return false;
+    // Una fila manual aceptada de RHE/caja no exige una extracción OCR inexistente.
+    if (getReadOnlyManualRow(document) && document.document_category !== REQUEST_DOCUMENT_CATEGORY.OTHER) return false;
+    return !detailReportKnown || !detailReceiptsKnown;
+  }
+  const detailAssignmentsPending = (readOnly && !detailDocumentsKnown) || settlementReceiptDocuments.some(isDetailAssignmentUnknown);
   function getSettlementReceiptAllocationId(
     document: RequestDocument,
   ): string | null {
+    if (readOnly && isFileManualCategory(document)) {
+      const manualRow = getReadOnlyManualRow(document);
+      if (manualRow) return manualRow.request_allocation_id;
+      if (isFileManualEligible(document, receipts.find(item => item.receipt?.document_id === document.id))) return null;
+    }
+    const row = reportResource?.report?.rows?.find(item => item.request_document_id === document.id
+      && (!readOnly || detailReportKnown && item.request_id === request.id && item.report_id === reportResource.report?.id
+        && item.row_type !== "MANUAL_EXTRA"));
+    if (row) return row.request_allocation_id || null;
+    if (isFileManualEligible(document, receipts.find(item => item.receipt?.document_id === document.id))) return null;
     const receipt = receiptByDocumentId.get(document.id);
     // null también es autoritativo: no debe reaparecer una asignación antigua.
     if (receipt) return receipt.request_allocation_id ?? null;
@@ -1292,15 +1423,27 @@ export function RequestDocumentsCard({
   const requestLevelGeneralDocuments = requestLevelDocuments.filter(
     (document) =>
       document.document_category !== REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF &&
+      (!readOnly || !isAdvanceSettlement || document.document_category !== REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT) &&
       !settlementReceiptDocumentIds.has(document.id),
   );
+  const detailReports = partitionDetailReports(request.id, documents, detailReportKnown ? reportResource?.report : null);
   const legacyUnscopedReturnProofs = requestLevelDocuments.filter(
     (document) =>
       document.document_category === REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF,
   );
+  const globalReturnProofs = [...new Map(documents.filter(document =>
+    document.payment_request_id === request.id && !document.deleted_at && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
+      && document.document_category === REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF
+      && document.scope_type === REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST && document.request_allocation_id == null
+  ).map(document => [document.id, document])).values()];
+  const linkedGlobalProofIds = new Set(globalProofData?.movements.flatMap(movement => movement.document_ids) ?? []);
   const allocationReturnProofs = documents.filter(
     (document) =>
       document.document_category === REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF &&
+      document.payment_request_id === request.id &&
+      !document.deleted_at &&
+      document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA &&
+      document.scope_type === REQUEST_DOCUMENT_SCOPE_TYPE.ALLOCATION &&
       document.request_allocation_id,
   );
   const restrictGenericReturnProof =
@@ -1481,7 +1624,7 @@ export function RequestDocumentsCard({
     setPoaSuccesses({});
     // Volver a abrir no revierte un PATCH aceptado: releer antes de editar.
     let active = true;
-    if (isAdvanceSettlement && reportResource) {
+    if (isAdvanceSettlement && reportResource && !readOnly) {
       setReconcilingTags(true);
       void Promise.all([
         refetchReceipts({ background: true }),
@@ -1516,11 +1659,12 @@ export function RequestDocumentsCard({
     review?: RequestReceiptReview,
   ): string | null {
     const auth = useAuthStore.getState();
+    if (isFileManualEligible(document, review)) return "La POA de este archivo se guarda con el gasto manual.";
     if (!isAdvanceSettlement || !canManageActions || !auth.accessToken || auth.isLoading)
       return "No tienes permiso para cambiar la POA.";
     if (document.payment_request_id !== request.id || document.deleted_at ||
       document.upload_status !== REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT ||
-      document.document_category !== REQUEST_DOCUMENT_CATEGORY.RECEIPT ||
+      !isFiscalReceiptDocument(document) ||
       document.document_purpose === REQUEST_DOCUMENT_PURPOSE.EXTRA)
       return "El documento no está disponible para asignar una POA.";
     if (document.scope_type !== REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST ||
@@ -1537,7 +1681,7 @@ export function RequestDocumentsCard({
       (review.latest_extraction && !terminalStatuses.includes(review.latest_extraction.status)))
       return "Lectura del comprobante en curso; espera antes de asignar la POA.";
     const report = reportResource?.report;
-    if (!report || report.request_id !== request.id || reportResource?.isLoading ||
+    if (!providedReportResource || !report || report.request_id !== request.id || reportResource?.isLoading ||
       reportResource?.isRefreshing || reportResource?.error || isLoading ||
       isRefreshingDocuments || error || reconcilingTags || poaErrors.refresh)
       return "Espera a que se actualice el informe para asignar la POA.";
@@ -1690,6 +1834,49 @@ export function RequestDocumentsCard({
       ? settlementReceiptDocumentsById.get(review.receipt.document_id) : undefined;
     return document && !getPoaTagBlockReason(document, review);
   });
+  function canStageManualPoa(document: RequestDocument): boolean {
+    const auth = useAuthStore.getState();
+    const report = reportResource?.report;
+    const review = receipts.find(item => item.receipt?.document_id === document.id);
+    const rows = report?.rows?.filter(item => item.request_document_id === document.id) ?? [];
+    return isAdvanceSettlement && canManageActions && Boolean(auth.accessToken) && !auth.isLoading
+      && document.payment_request_id === request.id && isFileManualEligible(document, review)
+      && report?.request_id === request.id && report.currency === request.currency && Array.isArray(report.rows)
+      && (report.status === "DRAFT" || report.status === "OBSERVED" || request.status === REQUEST_STATUS.OBSERVED)
+      && !reportResource?.error && !reportResource?.isLoading && !reportResource?.isRefreshing
+      && !isLoading && !isRefreshingDocuments && !error && !receiptsLoading && !receiptsRefreshing && !receiptsError
+      && !receiptMutationBusy && !receiptToReview && !receiptToConfirm && !manualDocumentId && !poaErrors.refresh
+      && rows.length <= 1 && (!rows[0] || (rows[0].row_type === "MANUAL_EXTRA" && rows[0].request_id === request.id
+        && !rows[0].request_receipt_id && !rows[0].request_ocr_extraction_id))
+      && getManualAllocations(document).length > 0;
+  }
+  const selectedEligibleManuals = documents.filter(document => selectedManualIds.has(document.id) && canStageManualPoa(document));
+  useEffect(() => {
+    const report = reportResource?.report;
+    if (report?.request_id !== request.id || reportResource?.isLoading || reportResource?.isRefreshing || reportResource?.error) return;
+    setManualPoaDrafts(current => {
+      const resolved = Object.keys(current).filter(id => report.rows.some(row => row.request_document_id === id
+        && row.request_id === request.id && row.request_allocation_id === current[id]));
+      if (!resolved.length) return current;
+      const next = { ...current };
+      for (const id of resolved) delete next[id];
+      return next;
+    });
+  }, [reportResource?.report, reportResource?.isLoading, reportResource?.isRefreshing, reportResource?.error, request.id]);
+  const selectedEligibleCount = selectedEligibleReceipts.length + selectedEligibleManuals.length;
+  async function handleGlobalPoa(): Promise<void> {
+    if (receiptMutationBusy || manualDocumentId || receiptToReview || receiptToConfirm) return;
+    const allocation = allocationGroups.find(item => item.id === batchPoaId && item.currency === request.currency
+      && (!item.payment_request_id || item.payment_request_id === request.id));
+    if (!allocation) return;
+    const eligible = selectedEligibleManuals.filter(document => getManualAllocations(document).some(item => item.id === batchPoaId));
+    if (eligible.length) {
+      setManualPoaDrafts(current => ({ ...current, ...Object.fromEntries(eligible.map(document => [document.id, batchPoaId])) }));
+      setSelectedManualIds(current => new Set([...current].filter(id => !eligible.some(document => document.id === id))));
+      setManualBatchMessage(`POA preparada para ${eligible.length} archivos. Se guardará al registrar cada gasto.`);
+    }
+    await handleTagReceipts(Object.fromEntries(selectedEligibleReceipts.map(review => [review.receipt.id, batchPoaId])));
+  }
   const failedTagTargets = Object.fromEntries(selectedEligibleReceipts
     .filter((review) => pendingTagTargets[review.receipt.id])
     .map((review) => [review.receipt.id, pendingTagTargets[review.receipt.id]]));
@@ -2054,21 +2241,82 @@ export function RequestDocumentsCard({
     }
   }
 
+  function receiptReviewContext(): string {
+    const auth = useAuthStore.getState();
+    return JSON.stringify([request.id, request.status, request.giof_work?.assignmentVersion, auth.user?.id, auth.user?.role?.code,
+      Boolean(auth.accessToken), getQueryCacheAuthNamespace()]);
+  }
+
+  useLayoutEffect(() => {
+    const invalidate = () => {
+      if (reviewContextRef.current && reviewContextRef.current !== receiptReviewContext()) {
+        sourceOperation.current?.abort();
+        reviewGeneration.current += 1;
+        sourceOperation.current = null;
+        setSavingSource(false);
+        reviewContextRef.current = null;
+        setReceiptToReview(null);
+        setReceiptForm(null);
+        setResolvingDuplicate(false);
+      }
+    };
+    invalidate();
+    return useAuthStore.subscribe(invalidate);
+  }, [request.id, request.status, request.giof_work?.assignmentVersion]);
+
+  useEffect(() => () => { sourceOperation.current?.abort(); reviewContextRef.current = null; }, []);
+  const consumedSourceTarget = useRef<unknown>(null);
+  const sourceTargetFrame = useRef({ target: receiptSourceTarget, context: manualContext });
+  if (sourceTargetFrame.current.target !== receiptSourceTarget) sourceTargetFrame.current = { target: receiptSourceTarget, context: manualContext };
+  useEffect(() => {
+    if (!receiptSourceTarget || consumedSourceTarget.current === receiptSourceTarget) return;
+    if (receiptSourceTarget.requestId !== request.id || readOnly || sourceTargetFrame.current.context !== manualContext) {
+      consumedSourceTarget.current = receiptSourceTarget;
+      onReceiptSourceTargetConsumed?.();
+      return;
+    }
+    if (receiptsLoading || receiptsRefreshing || isLoading || receiptsError || error || reconcilingTags) return;
+    const matches = receipts.filter(review => review.receipt.request_id === request.id
+      && review.receipt.id === receiptSourceTarget.receiptId && review.receipt.document_id === receiptSourceTarget.documentId);
+    const document = documents.find(item => item.id === receiptSourceTarget.documentId && item.payment_request_id === request.id && !item.deleted_at);
+    consumedSourceTarget.current = receiptSourceTarget;
+    onReceiptSourceTargetConsumed?.();
+    if (matches.length !== 1 || !document || !canManageActions) return;
+    openReceiptReview(matches[0]);
+  }, [receiptSourceTarget, request.id, manualContext, receipts, documents, receiptsLoading, receiptsRefreshing, isLoading, receiptsError, error, reconcilingTags, canManageActions, readOnly]);
+
+  useEffect(() => {
+    if (receiptToReview && reviewContextRef.current === receiptReviewContext()) {
+      const field = document.getElementById("receipt-provider");
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView?.({ block: "center" });
+    }
+  }, [receiptToReview?.receipt.id]);
+
   function openReceiptReview(receiptReview: RequestReceiptReview): void {
     if (effectiveStructuredReportLocked || tagOperationRef.current || reconcilingTags) return;
+    reviewContextRef.current = receiptReviewContext();
+    reviewGeneration.current += 1;
     setReceiptToReview(receiptReview);
     setReceiptForm(getReceiptReviewFormState(receiptReview));
+    setIssuerIdentityTouched(false);
     setOperationError(null);
+    setSourceReloadRequired(false);
   }
 
   function closeReceiptReview(): void {
+    reviewGeneration.current += 1;
+    sourceOperation.current?.abort();
+    sourceOperation.current = null;
+    setSavingSource(false);
+    reviewContextRef.current = null;
     setReceiptToReview(null);
     setReceiptForm(null);
     setResolvingDuplicate(false);
   }
 
   function openReceiptConfirm(receiptReview: RequestReceiptReview): void {
-    if (effectiveStructuredReportLocked || tagOperationRef.current || reconcilingTags || !canConfirmReceiptReview(receiptReview)) return;
+    if (effectiveStructuredReportLocked || tagOperationRef.current || reconcilingTags || !canConfirmReceiptReview(receiptReview, documents.find((document) => document.id === receiptReview.receipt.document_id))) return;
     setReceiptToConfirm(receiptReview);
     setOperationError(null);
   }
@@ -2088,34 +2336,91 @@ export function RequestDocumentsCard({
     field: keyof ReceiptReviewFormState,
     value: string,
   ): void {
+    if (field === "issuer_document_type" || field === "issuer_document_number") setIssuerIdentityTouched(true);
     setReceiptForm((current) =>
       current ? { ...current, [field]: value } : current,
     );
   }
 
   async function handleSaveReceiptReview(): Promise<void> {
-    if (!receiptToReview || !receiptForm || !canManageActions || resolvingDuplicate || effectiveStructuredReportLocked || tagOperationRef.current)
+    if (!receiptToReview || !receiptForm || !canManageActions || resolvingDuplicate || effectiveStructuredReportLocked || tagOperationRef.current || reviewContextRef.current !== receiptReviewContext())
       return;
+    const context = reviewContextRef.current;
+    const generation = reviewGeneration.current;
+    if (sourceOperation.current || sourceReloadRequired) return;
+    let sourceCommitted = false;
+    if (!isValidPartyDocumentNumber(receiptForm.issuer_document_type, receiptForm.issuer_document_number.trim().toUpperCase())) {
+      setIssuerIdentityTouched(true);
+      return;
+    }
     try {
       setOperationError(null);
+      const source = coherentReceiptSource(receiptToReview, request.id);
+      if (source) {
+        if (!source.expectation || !/^[a-f0-9]{64}$/.test(source.expectation)) {
+          setSourceReloadRequired(true);
+          setOperationError("Recarga el comprobante para revisar su estado actual.");
+          return;
+        }
+        const controller = new AbortController();
+        sourceOperation.current = controller;
+        setSavingSource(true);
+        const payload = getReceiptReviewPayload(receiptForm, receiptToReview);
+        const baseline = getReceiptReviewPayload(getReceiptReviewFormState(receiptToReview), receiptToReview);
+        const corrections = Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+          key !== "request_allocation_id" && value !== undefined && value !== baseline[key as keyof typeof baseline]));
+        const accepted = await saveAndConfirmReceipt(request.id, receiptToReview.receipt.id, { expectation: source.expectation, corrections }, controller.signal);
+        sourceCommitted = true;
+        if (accepted.receipt_id !== source.receipt_id || accepted.row_id !== source.row_id || accepted.report_id !== source.report_id) throw new Error("La respuesta no corresponde a la fuente revisada.");
+        if (controller.signal.aborted || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
+        // El POST confirma; las lecturas siguientes no repiten la mutación ni simulan importes.
+        setSourceReloadRequired(true);
+        await reloadSourceReceipt(controller);
+        if (controller.signal.aborted || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
+        toast.success("Cambios guardados y confirmados");
+        closeReceiptReview();
+        return;
+      }
       const updatedReceipt = await updateReceiptReview(
         request.id,
         receiptToReview.receipt.id,
-        getReceiptReviewPayload(receiptForm),
+        getReceiptReviewPayload(receiptForm, receiptToReview),
       );
+      if (generation !== reviewGeneration.current || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
       upsertReceipt?.(updatedReceipt);
       toast.success("Datos del comprobante actualizados");
       closeReceiptReview();
       await refetchReceipts({ background: true });
     } catch (reviewError) {
-      const message = getApiErrorMessage(reviewError);
+      if (generation !== reviewGeneration.current || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
+      const message = sourceCommitted ? "El servidor confirmó los cambios; falta recargar el comprobante y el informe. No vuelvas a enviar la corrección." : getApiErrorMessage(reviewError);
       setOperationError(message);
+      if (sourceIncluded) setSourceReloadRequired(true);
       toast.error(message);
+    } finally {
+      if (generation === reviewGeneration.current && context === reviewContextRef.current && context === receiptReviewContext()) {
+        sourceOperation.current = null;
+        setSavingSource(false);
+      }
     }
   }
 
+  async function reloadSourceReceipt(controller = new AbortController()): Promise<void> {
+    if (!receiptToReview) return;
+    const context = reviewContextRef.current;
+    const fresh = await api.get<RequestReceiptReview>(`/requests/${request.id}/receipts/${receiptToReview.receipt.id}`, { signal: controller.signal });
+    const [, , refund] = await Promise.all([refetchReceipts({ background: true, throwOnError: true }), reportResource?.refetchOrThrow({ background: true }), globalRefundResource?.refetchAfterWrite()]);
+    if (controller.signal.aborted || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
+    if (globalRefundResource && !refund) throw new Error("No se pudo actualizar la validación de devolución. Recarga el comprobante.");
+    if (fresh.receipt.id !== receiptToReview.receipt.id || fresh.receipt.request_id !== request.id || fresh.receipt.document_id !== receiptToReview.receipt.document_id) throw new Error("El comprobante ya no corresponde a este archivo.");
+    setReceiptToReview(fresh);
+    upsertReceipt?.(fresh);
+    setSourceReloadRequired(false);
+    setOperationError(null);
+  }
+
   async function handleConfirmReceiptReview(): Promise<void> {
-    if (!receiptToConfirm || effectiveStructuredReportLocked || tagOperationRef.current || !canConfirmReceiptReview(receiptToConfirm)) return;
+    if (!receiptToConfirm || effectiveStructuredReportLocked || tagOperationRef.current || !canConfirmReceiptReview(receiptToConfirm, documents.find((document) => document.id === receiptToConfirm.receipt.document_id))) return;
     try {
       setOperationError(null);
       const confirmedReceipt = await confirmReceiptReview(
@@ -2168,7 +2473,7 @@ export function RequestDocumentsCard({
 
   function renderDocumentRows(
     rows: RequestDocument[],
-    options: { readOnly?: boolean; hideOcr?: boolean } = {},
+    options: { readOnly?: boolean; hideOcr?: boolean; reportVersion?: "latest" | "historical" } = {},
   ): ReactNode {
     if (rows.length === 0)
       return (
@@ -2184,8 +2489,29 @@ export function RequestDocumentsCard({
           const receiptReview = receipts.find(
             (item) => item.receipt?.document_id === document.id,
           );
+          const manualCandidate = isAdvanceSettlement && isFileManualCategory(document);
+          const manualEligible = manualCandidate && isFileManualEligible(document, receiptReview);
+          const detailManualRow = readOnly ? getReadOnlyManualRow(document) : undefined;
+          const manualRows = readOnly ? (detailManualRow ? [detailManualRow] : [])
+            : reportResource?.report?.rows?.filter(item => item.request_document_id === document.id) ?? [];
+          const manualRow = manualRows.length === 1 ? manualRows[0] : undefined;
+          const manualAllocationId = getManualAllocationId(document);
+          const manualAllocations = getManualAllocations(document);
+          const manualAllocationValid = manualAllocations.some(item => item.id === manualAllocationId);
+          const manualReportReady = detailReportKnown && (readOnly && manualRow && document.document_category !== REQUEST_DOCUMENT_CATEGORY.OTHER
+            || !receiptsLoading && !receiptsRefreshing && !receiptsError && (!readOnly || detailReceiptsKnown));
+          // Confirmar datos fiscales no crea la fila del informe. No anunciar ausencia
+          // mientras el recurso compartido todavía se está leyendo o tiene error.
+          const hasFiscalReportRow = reportResource?.report?.rows?.some(row =>
+            row.request_id === request.id && row.report_id === reportResource.report?.id &&
+            (row.request_receipt_id === receiptReview?.receipt.id || row.request_document_id === document.id));
+          const confirmedReceiptLabel = isAdvanceSettlement
+            ? !manualReportReady ? "Datos confirmados · verificando informe"
+              : hasFiscalReportRow ? "Datos confirmados" : "Datos confirmados · falta incluir en el informe"
+            : "Datos confirmados";
           const shouldShowReceiptReview =
-            RECEIPT_DOCUMENT_CATEGORIES.has(document.document_category) &&
+            !manualEligible &&
+            isFiscalReceiptDocument(document) &&
             (!isSupplierPayment ||
               document.document_category ===
                 REQUEST_DOCUMENT_CATEGORY.INVOICE ||
@@ -2195,9 +2521,9 @@ export function RequestDocumentsCard({
             (receiptsLoading || receiptReview);
           const otherMetadata = document.document_category === REQUEST_DOCUMENT_CATEGORY.OTHER
             ? getOtherDocumentBusinessMetadata(document) : null;
-          const documentDisplayName = getDocumentBusinessName(document);
-          const showPoaTag = isAdvanceSettlement && !options.readOnly &&
-            document.document_category === REQUEST_DOCUMENT_CATEGORY.RECEIPT &&
+          const documentDisplayName = getRequestDocumentBusinessDisplayName(document);
+          const showPoaTag = isAdvanceSettlement && !manualEligible && !options.readOnly &&
+            isFiscalReceiptDocument(document) &&
             document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA;
           const poaTagBlockReason = showPoaTag
             ? getPoaTagBlockReason(document, receiptReview) : null;
@@ -2211,7 +2537,9 @@ export function RequestDocumentsCard({
           return (
             <div
               key={document.id}
-              className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+              id={`request-document-${document.id}`}
+              tabIndex={-1}
+              className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-start sm:justify-between"
             >
               <div className="flex min-w-0 flex-1 gap-3 overflow-hidden">
                 <FileText className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
@@ -2219,6 +2547,11 @@ export function RequestDocumentsCard({
                   <p className="truncate text-sm font-medium">
                     {documentDisplayName}
                   </p>
+                  {options.reportVersion && <p className="text-xs text-muted-foreground">
+                    {options.reportVersion === "latest" ? "Último informe generado" : "Histórico"} · Generado: {formatRequestDateTime(
+                      options.reportVersion === "latest" ? reportResource?.report?.exported_at ?? document.created_at
+                        : typeof document.metadata_json?.generated_at === "string" ? document.metadata_json.generated_at : document.created_at)}
+                  </p>}
                   {otherMetadata && otherMetadata.titleSource !== "LEGACY" ? (
                     <p className="break-words text-xs text-muted-foreground">
                       {otherMetadata.titleSource === "CUSTOM" ? "Nombre personalizado" : "Nombre del archivo original"} · Archivo original: {otherMetadata.originalFilename}
@@ -2263,6 +2596,36 @@ export function RequestDocumentsCard({
                       {getSupplierDocumentStatusText(supplierProjectedDocument)}
                     </p>
                   ) : null}
+                  {manualCandidate && !manualEligible && fileManualBlockReason(receiptReview) && <p className="text-xs text-muted-foreground">{fileManualBlockReason(receiptReview)}</p>}
+                  {manualEligible && manualRow && <div className="text-sm">
+                    <p>{manualRow.purchase_date?.slice(0, 10)} · {manualRow.detail} · {formatRequestCurrency(Number(manualRow.amount), manualRow.currency)}</p>
+                    <p>POA: {displayAllocationGroups.some(item => item.id === manualRow.request_allocation_id) ? getPlanningLineDisplay(displayAllocationGroups.find(item => item.id === manualRow.request_allocation_id)!) : manualRow.request_allocation_id}</p>
+                  </div>}
+                  {manualEligible && !options.readOnly && canManageActions && <div className="space-y-2 rounded-md border p-2">
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" aria-label={`Seleccionar ${documentDisplayName} para asignar POA`}
+                        checked={selectedManualIds.has(document.id) && canStageManualPoa(document)} disabled={!canStageManualPoa(document)}
+                        onChange={event => {
+                          if (!canStageManualPoa(document)) return;
+                          const checked = event.target.checked;
+                          setSelectedManualIds(current => { const next = new Set(current); if (checked) next.add(document.id); else next.delete(document.id); return next; });
+                        }} />
+                      Seleccionar para asignar POA
+                    </label>
+                    <RequestPoaSelect allocations={manualAllocations} value={manualAllocationId} disabled={!canStageManualPoa(document)}
+                      label={`POA de ${documentDisplayName}`} describedBy={`manual-poa-help-${document.id}`}
+                      onValueChange={value => setManualPoaDrafts(current => ({ ...current, [document.id]: value }))} />
+                    <p id={`manual-poa-help-${document.id}`} className="text-xs text-muted-foreground">
+                      {!manualAllocationValid ? "Selecciona una línea POA para registrar el gasto." : manualAllocationId !== manualRow?.request_allocation_id ? "Asignación pendiente. Se asignará al guardar el gasto." : "POA guardada en el gasto."}
+                    </p>
+                  </div>}
+                  {manualEligible && !manualReportReady && <div className="text-xs"><p role="status">{readOnly
+                    ? reportResource?.error || receiptsError ? "No se pudo verificar el informe y las lecturas del archivo." : "Cargando informe para verificar el gasto..."
+                    : reportResource?.isLoading || reportResource?.isRefreshing ? "Cargando informe para verificar el gasto..." : "No se pudo verificar el informe y las lecturas del archivo."}</p>
+                    {(!readOnly || reportResource?.error || receiptsError) &&
+                    <Button type="button" variant="outline" size="sm" disabled={reportResource?.isLoading || reportResource?.isRefreshing || receiptsLoading || receiptsRefreshing} onClick={() => void Promise.all([reportResource?.refetchOrThrow({ background: true }), refetchReceipts({ background: true })]).catch(() => undefined)}>Reintentar carga del gasto</Button>
+                    }
+                  </div>}
                   {showPoaTag && (
                     <div className="space-y-2 rounded-md border p-2">
                       {poaTagBlockReason ? (
@@ -2289,20 +2652,10 @@ export function RequestDocumentsCard({
                           <p className="text-xs text-muted-foreground">
                             Asigna la POA antes de revisar y confirmar. No incluye el comprobante en el informe.
                           </p>
-                          <Select value={poaValue} disabled={receiptMutationBusy || Boolean(receiptToReview || receiptToConfirm)}
-                            onValueChange={(value) => setPoaDrafts((current) => ({ ...current, [document.id]: value }))}>
-                            <SelectTrigger aria-label={`POA de ${documentDisplayName}`}>
-                              <SelectValue placeholder="Sin POA asignado" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {allocationGroups.map((allocation, index) => allocation.id &&
-                                (!allocation.payment_request_id || allocation.payment_request_id === request.id) ? (
-                                <SelectItem key={allocation.id} value={allocation.id} disabled={allocation.currency !== request.currency}>
-                                  Línea {index + 1}: {getPlanningLineDisplay(allocation)} · {getAllocationSummary(allocation)} · Mes: {allocation.budget_month ?? "—"}
-                                </SelectItem>
-                              ) : null)}
-                            </SelectContent>
-                          </Select>
+                          <RequestPoaSelect value={poaValue} disabled={receiptMutationBusy || Boolean(receiptToReview || receiptToConfirm)}
+                            label={`POA de ${documentDisplayName}`} currency={request.currency}
+                            allocations={allocationGroups.filter(item => !item.payment_request_id || item.payment_request_id === request.id)}
+                            onValueChange={(value) => setPoaDrafts((current) => ({ ...current, [document.id]: value }))} />
                           <Button type="button" size="sm" variant="outline"
                             aria-label={`Guardar POA de ${documentDisplayName}`}
                             disabled={receiptMutationBusy || Boolean(receiptToReview || receiptToConfirm) || !poaValue || poaValue === receiptReview?.receipt.request_allocation_id}
@@ -2326,7 +2679,7 @@ export function RequestDocumentsCard({
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant={getReceiptStatusVariant(receiptReview)}>
-                          {getReceiptStatusLabel(receiptReview)}
+                          {getReceiptStatusLabel(receiptReview, confirmedReceiptLabel)}
                         </Badge>
                         <span className="text-muted-foreground">
                           Lectura automática del comprobante
@@ -2337,7 +2690,7 @@ export function RequestDocumentsCard({
                           <p>{getReceiptValueSummary(receiptReview)}</p>
                           {receiptReview.receipt.issuer_document_number && (
                             <p>
-                              RUC:{" "}
+                              {isKnownIssuerDocumentType(receiptReview.receipt.issuer_document_type) ? receiptReview.receipt.issuer_document_type : "Documento del emisor"}:{" "}
                               {receiptReview.receipt.issuer_document_number}
                             </p>
                           )}
@@ -2398,7 +2751,11 @@ export function RequestDocumentsCard({
                 </div>
               </div>
               <div className="flex shrink-0 flex-col gap-2 sm:items-end">
-                {receiptReview && !readOnly && !effectiveStructuredReportLocked &&
+                {manualEligible && !options.readOnly && canManageActions && <Button id={`manual-expense-${document.id}`} type="button" size="sm" disabled={!manualReportReady || !manualAllocationValid || manualRows.length > 1 || Boolean(manualRow && manualRow.row_type !== "MANUAL_EXTRA")}
+                  onClick={() => setManualDocumentId(document.id)}>{manualRow ? "Editar gasto" : "Registrar gasto"}</Button>}
+                {manualEligible && manualRow && manualRow.row_type !== "MANUAL_EXTRA" && <p className="text-xs">Este archivo ya está incluido por la vía fiscal. Revisa la fila del informe.</p>}
+                {manualEligible && manualRows.length > 1 && <p className="text-xs">Hay más de una fila para este archivo. Revisa el informe antes de continuar.</p>}
+                {!manualEligible && receiptReview && !readOnly && !effectiveStructuredReportLocked &&
                   (roleCode === ROLE_CODE.GIOF_GESTOR || roleCode === ROLE_CODE.GIOF_MANAGER) &&
                   receiptReview.receipt.duplicate_status !== REQUEST_RECEIPT_DUPLICATE_STATUS.UNIQUE && (
                     <Button type="button" variant="outline" onClick={() => openReceiptReview(receiptReview)}>
@@ -2409,7 +2766,7 @@ export function RequestDocumentsCard({
                         ? "Revisar duplicado" : "Revisar clasificación"}
                     </Button>
                   )}
-                {documentWebUrl ? (
+                {documentWebUrl && (!options.reportVersion || presentationContext === "giof" && !authLoading && Boolean(user?.id)) ? (
                   <Button
                     asChild
                     variant="outline"
@@ -2432,10 +2789,10 @@ export function RequestDocumentsCard({
                   </Button>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Enlace no disponible
+                    {options.reportVersion ? options.reportVersion === "latest" ? "Consulta la vista del informe en la sección de rendición." : "Archivo histórico conservado." : "Enlace no disponible"}
                   </p>
                 )}
-                {receiptReview &&
+                {!manualEligible && receiptReview &&
                   !options.readOnly &&
                   canManageActions &&
                   receiptReview.receipt.confirmed_at && (
@@ -2449,10 +2806,10 @@ export function RequestDocumentsCard({
                       Revisar datos
                     </Button>
                   )}
-                {receiptReview &&
+                {!manualEligible && receiptReview &&
                   !options.readOnly &&
                   canManageActions &&
-                  canConfirmReceiptReview(receiptReview) && (
+                   canConfirmReceiptReview(receiptReview, document) && (
                     <Button
                       type="button"
                       size="sm"
@@ -2463,7 +2820,7 @@ export function RequestDocumentsCard({
                       {confirmingReceipt ? "Confirmando..." : "Confirmar datos"}
                     </Button>
                   )}
-                {receiptReview &&
+                {!manualEligible && receiptReview &&
                   !options.readOnly &&
                   canManageActions &&
                   (roleCode === ROLE_CODE.GIOF_GESTOR ||
@@ -2503,7 +2860,8 @@ export function RequestDocumentsCard({
                         setDeleteError(null);
                         setDocumentToDelete(document.id);
                       }}
-                      disabled={deleting}
+                      disabled={deleting || linkedGlobalProofIds.has(document.id)}
+                      title={linkedGlobalProofIds.has(document.id) ? "Quita el vínculo de la operación primero" : undefined}
                     >
                       <Trash2 className="size-4" />
                       {deleting && documentToDelete === document.id
@@ -2511,6 +2869,7 @@ export function RequestDocumentsCard({
                         : "Eliminar"}
                     </Button>
                   )}
+                {linkedGlobalProofIds.has(document.id) && <p className="text-xs text-muted-foreground">Quita el vínculo de la operación primero para eliminar esta constancia.</p>}
               </div>
             </div>
           );
@@ -3031,24 +3390,17 @@ export function RequestDocumentsCard({
         </div>
         {canManageActions && allocationGroups.length > 0 && (
           <div className="space-y-2 rounded-md border p-3">
-            <p className="text-sm">{selectedReceiptIds.size} comprobantes seleccionados</p>
-            <Select value={batchPoaId} onValueChange={setBatchPoaId}
-              disabled={receiptMutationBusy || reconcilingTags || Boolean(receiptToReview || receiptToConfirm) || selectedEligibleReceipts.length === 0}>
-              <SelectTrigger aria-label="POA para seleccionados"><SelectValue placeholder="Selecciona una línea POA" /></SelectTrigger>
-              <SelectContent>
-                {allocationGroups.map((allocation, index) => allocation.id &&
-                  (!allocation.payment_request_id || allocation.payment_request_id === request.id) ? (
-                  <SelectItem key={allocation.id} value={allocation.id} disabled={allocation.currency !== request.currency}>
-                    Línea {index + 1}: {getPlanningLineDisplay(allocation)} · {getAllocationSummary(allocation)} · Mes: {allocation.budget_month ?? "—"}
-                  </SelectItem>
-                ) : null)}
-              </SelectContent>
-            </Select>
+            <p className="text-sm">{selectedEligibleCount} comprobantes seleccionados</p>
+            <RequestPoaSelect value={batchPoaId} onValueChange={setBatchPoaId} label="POA para seleccionados" placeholder="Selecciona una línea POA"
+              currency={request.currency} allocations={allocationGroups.filter(item => !item.payment_request_id || item.payment_request_id === request.id)}
+              disabled={receiptMutationBusy || reconcilingTags || Boolean(manualDocumentId || receiptToReview || receiptToConfirm) || selectedEligibleCount === 0} />
             <Button type="button" size="sm" variant="outline"
-              disabled={receiptMutationBusy || reconcilingTags || Boolean(receiptToReview || receiptToConfirm) || !batchPoaId || selectedEligibleReceipts.length === 0}
-              onClick={() => void handleTagReceipts(Object.fromEntries(selectedEligibleReceipts.map((review) => [review.receipt.id, batchPoaId])))}>
+              disabled={receiptMutationBusy || reconcilingTags || Boolean(manualDocumentId || receiptToReview || receiptToConfirm) || !batchPoaId || selectedEligibleCount === 0}
+              onClick={() => void handleGlobalPoa()}>
               Asignar POA a seleccionados
             </Button>
+            {manualBatchMessage && <p role="status" className="text-xs">{manualBatchMessage}</p>}
+            {Object.values(poaSuccesses).some(Boolean) && <p role="status" className="text-xs">POA fiscal guardada y verificada en {Object.values(poaSuccesses).filter(Boolean).length} comprobantes.</p>}
             {Object.keys(pendingTagTargets).length > 0 && (
               <Button type="button" size="sm" variant="outline"
                 disabled={receiptMutationBusy || reconcilingTags || Boolean(receiptToReview || receiptToConfirm) || Object.keys(failedTagTargets).length === 0}
@@ -3089,6 +3441,8 @@ export function RequestDocumentsCard({
               }
               className="space-y-3 rounded-md border p-4"
               data-testid="settlement-receipt-group"
+              id={allocation.id ? `settlement-documents-${allocation.id}` : undefined}
+              tabIndex={-1}
             >
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -3099,9 +3453,11 @@ export function RequestDocumentsCard({
                     {getAllocationSummary(allocation)}
                   </p>
                 </div>
-                <Badge variant={hasReceipts ? "secondary" : "destructive"}>
+                <Badge variant={hasReceipts ? "secondary" : detailAssignmentsPending ? "outline" : "destructive"}>
                   {isUsingGuidanceAllocations
                     ? "Referencia"
+                    : detailAssignmentsPending && !hasReceipts
+                      ? "Verificando vinculación"
                     : hasReceipts
                       ? "Con comprobante"
                       : "Pendiente"}
@@ -3114,13 +3470,13 @@ export function RequestDocumentsCard({
                   anticipo.
                 </p>
               ) : (
-                renderDocumentRows(receiptDocuments)
+                detailAssignmentsPending && !hasReceipts ? <Skeleton aria-label="Verificando documentos de la línea POA" className="h-12 w-full" /> : renderDocumentRows(receiptDocuments)
               )}
             </div>
           );
         })}
         {settlementReceiptDocuments.some(
-          (document) => !getSettlementReceiptAllocationId(document),
+          (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
         ) && (
           <div
             className="space-y-3 rounded-md border p-4"
@@ -3132,11 +3488,16 @@ export function RequestDocumentsCard({
             </p>
             {renderDocumentRows(
               settlementReceiptDocuments.filter(
-                (document) => !getSettlementReceiptAllocationId(document),
+                (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
               ),
             )}
           </div>
         )}
+        {detailAssignmentsPending && <div className="space-y-3 rounded-md border p-4" data-testid="settlement-verifying-receipts">
+          <h4 className="text-sm font-semibold">Verificando vinculación de sustentos</h4>
+          {!detailDocumentsKnown ? <Skeleton aria-label="Cargando sustentos de la rendición" className="h-12 w-full" />
+            : renderDocumentRows(settlementReceiptDocuments.filter(isDetailAssignmentUnknown), { readOnly: true })}
+        </div>}
         {settlementReceiptDocuments.some((document) => {
           const id = getSettlementReceiptAllocationId(document);
           return id && !allocationGroups.some((allocation) => allocation.id === id);
@@ -3162,7 +3523,7 @@ export function RequestDocumentsCard({
   }
 
   function renderReturnProofGroups(): ReactNode {
-    if (!isAdvanceSettlement || !hasDisplayAllocationGroups) return null;
+    if (!isAdvanceSettlement) return null;
 
     return (
       <section
@@ -3170,16 +3531,25 @@ export function RequestDocumentsCard({
         data-testid="settlement-return-proof-groups"
       >
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold">
-            Constancias de devolución por línea POA
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            Estas constancias se registran desde Saldos por línea POA con
-            Registrar devolución. Solo una constancia asociada a la misma línea
-            valida esa devolución.
-          </p>
+          <section aria-label="Constancias de devolución general" className="space-y-3" id="global-return-proof-documents">
+            <h3 className="text-sm font-semibold">Constancias de devolución general</h3>
+            <p className="text-xs text-muted-foreground">{noGlobalProofRequired ? "No requiere devolución. La lectura actual de la fuente pagada y los gastos aceptados confirma devolución requerida cero; no necesitas adjuntar una constancia." : "Adjunta PDF, JPG o PNG (máximo 10 MiB por archivo). Después selecciona las constancias en las operaciones bancarias del paso 3. Adjuntar un archivo no registra una devolución ni verifica una transferencia bancaria."}</p>
+            {globalProofResource.loading ? <p role="status">Consultando la fuente de devolución general…</p> : null}
+            {globalProofResource.error ? <p role="alert">{globalProofResource.error}</p> : null}
+            {!noGlobalProofRequired && !globalProofResource.loading && !globalProofResource.error && !canPrepareGlobalProof && !readOnly ? <p className="text-xs text-muted-foreground">La devolución requiere validación actual de la fuente pagada y de las filas aceptadas. Revisa los pendientes del paso 3 para saber si corresponde adjuntar constancias.</p> : null}
+            <div id="global-return-proof-upload" tabIndex={-1}>{canPrepareGlobalProof ? <ReturnProofUpload
+              key={[getQueryCacheAuthNamespace(), request.id, user?.id, roleCode, request.status, request.giof_work?.assignmentVersion, "REQUEST"].join(":")}
+              requestId={request.id} scope={REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST}
+              disabled={isLoading || isRefreshingDocuments || Boolean(error)}
+              onSaved={document => effectiveDocumentsResource.upsertDocument?.(document)}
+              onRefresh={async () => { await effectiveDocumentsResource.refetch({ background: true, throwOnError: true }); }}
+            /> : null}</div>
+            {renderDocumentRows(globalReturnProofs, { readOnly: !canPrepareGlobalProof })}
+          </section>
+          {allocationReturnProofs.length > 0 ? <><h3 className="text-sm font-semibold">Constancias anteriores por línea POA (solo lectura)</h3>
+            <p className="text-xs text-muted-foreground">Archivos adjuntados anteriormente por línea POA. No registran por sí solos una devolución general.</p></> : null}
         </div>
-        {displayAllocationGroups.map((allocation, index) => {
+        {displayAllocationGroups.filter(allocation => allocationReturnProofs.some(document => document.request_allocation_id === allocation.id)).map((allocation, index) => {
           const proofDocuments = allocation.id
             ? allocationReturnProofs.filter(
                 (document) => document.request_allocation_id === allocation.id,
@@ -3193,6 +3563,8 @@ export function RequestDocumentsCard({
               }
               className="space-y-3 rounded-md border p-4"
               data-testid="settlement-return-proof-group"
+              id={allocation.id ? `return-proof-documents-${allocation.id}` : undefined}
+              tabIndex={-1}
             >
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -3211,19 +3583,20 @@ export function RequestDocumentsCard({
                     : "Sin constancia"}
                 </Badge>
               </div>
-              {renderDocumentRows(proofDocuments)}
+              {renderDocumentRows(proofDocuments, { readOnly: true })}
+              {proofDocuments.length > 0 && <p className="text-xs text-muted-foreground">
+                Si una constancia está vinculada a una devolución, primero quita ese registro en el paso 3 para poder eliminar el archivo.
+              </p>}
             </div>
           );
         })}
-        {legacyUnscopedReturnProofs.length > 0 ? (
+        {legacyUnscopedReturnProofs.filter(document => !globalReturnProofs.some(proof => proof.id === document.id) && document.payment_request_id === request.id && !document.deleted_at && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA).length > 0 ? (
           <Alert className="border-amber-500/50 bg-amber-50 text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
             <Info className="h-4 w-4" />
             <AlertDescription className="text-amber-950 dark:text-amber-100">
-              Estas constancias no están asociadas a una línea POA y no validan
-              una devolución por línea. Vuelve a registrar la devolución desde
-              Saldos por línea POA → Registrar devolución.
+              Constancias históricas sin ámbito confirmado. Requieren conciliación explícita; se conservan en solo lectura.
               <div className="mt-3">
-                {renderDocumentRows(legacyUnscopedReturnProofs)}
+                {renderDocumentRows(legacyUnscopedReturnProofs.filter(document => !globalReturnProofs.some(proof => proof.id === document.id) && document.payment_request_id === request.id && !document.deleted_at && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA), { readOnly: true })}
               </div>
             </AlertDescription>
           </Alert>
@@ -3240,11 +3613,19 @@ export function RequestDocumentsCard({
         </CardTitle>
         <CardDescription>
           {readOnly
-            ? "Consulta los sustentos adjuntos y el estado del checklist. Para cambiar documentos, ingresa al flujo de edición del borrador."
+            ? showDraftDocumentHint ? "Consulta los sustentos adjuntos y el estado del checklist. Para cambiar documentos, ingresa al flujo de edición del borrador." : "Consulta los sustentos adjuntos y el estado del checklist. Esta solicitud está en solo lectura."
             : "Adjunta sustentos en PDF, JPG, PNG y Excel cuando la categoría lo requiera. Podrás abrir los documentos compartidos cuando el acceso haya sido habilitado."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {manualDocumentId && canManageActions && reportResource && documents.some(item => item.id === manualDocumentId) && <FileManualExpenseDialog
+          key={`${manualContext}:${manualDocumentId}`}
+          request={request} document={documents.find(item => item.id === manualDocumentId)!}
+          review={receipts.find(item => item.receipt.document_id === manualDocumentId)}
+          row={reportResource.report?.rows?.find(item => item.request_document_id === manualDocumentId)}
+          lockedAllocationId={getManualAllocationId(documents.find(item => item.id === manualDocumentId)!)}
+          retirementAllowed={canManageActions}
+          reportResource={reportResource} onClose={() => setManualDocumentId(null)} />}
         {request.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT && supplierEvidencePending && (
           <p role="status" aria-busy="true" className="text-sm text-muted-foreground">
             {effectiveSupplierEvidence.evidence === null ? "Cargando estado de los documentos…" : "Actualizando estado de los documentos…"}
@@ -3399,7 +3780,7 @@ export function RequestDocumentsCard({
                     </div>
                     {!item.satisfied && request.request_type === REQUEST_TYPE.REIMBURSEMENT && item.key === "request-primary" && canManageActions ? (
                       <div data-testid="reimbursement-receipt-choices" className="flex flex-wrap gap-2">
-                        {REIMBURSEMENT_RECEIPT_CHOICES.map((receiptCategory) => (
+                        {getRequiredDocumentUploadCategories(request.request_type, item.category).map((receiptCategory) => (
                           <ChecklistAttachButton
                             key={receiptCategory}
                             item={{ ...item, category: receiptCategory, label: getRequestDocumentCategoryLabel(receiptCategory) }}
@@ -3488,9 +3869,9 @@ export function RequestDocumentsCard({
                   <div className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
                     <p>Las constancias de pago se gestionan desde el pago correspondiente.</p>
                     <p>
-                      Las constancias de devolución se adjuntan desde Saldos por
-                      línea POA → Registrar devolución para que queden
-                      vinculadas a la línea correcta.
+                      Las constancias de devolución se adjuntan en la sección general
+                      de este paso. Después selecciona sus vínculos en las operaciones
+                      bancarias del paso 3.
                     </p>
                     <p>
                       El Informe de rendición se genera desde la acción de
@@ -3500,9 +3881,9 @@ export function RequestDocumentsCard({
                 ) : null}
               </div>
               {hasOptionalCategoryOptions ? (
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[220px_minmax(0,1fr)_minmax(220px,320px)_auto] xl:items-end">
+                <div className="grid items-start gap-3 md:grid-cols-[250px_minmax(0,1fr)_auto]">
                     {isContextualDocumentFlow && !useSimpleAdvanceUploader && request.request_type !== REQUEST_TYPE.REIMBURSEMENT ? (
-                     <fieldset className="min-w-0 space-y-2 md:col-span-2 xl:col-span-4" data-testid="contextual-document-options">
+                     <fieldset className="min-w-0 space-y-2 md:col-span-3" data-testid="contextual-document-options">
                        <legend className="text-sm font-medium">Categorías disponibles</legend>
                        {Object.values(REQUEST_DOCUMENT_PRESENTATION_GROUP).map((group) => {
                          const choices = contextualOptions.filter((entry) => entry.group === group);
@@ -3525,11 +3906,11 @@ export function RequestDocumentsCard({
                             </details>
                          );
                        })}
-                        <p id="document-operation-limits" className="text-xs text-muted-foreground">Constancia de pago: operación de pago; no se adjunta desde este cargador. Informe de rendición y constancia de devolución: sujetos a estado, rol y controles del servidor; en REXAN se gestionan desde sus acciones específicas.</p>
+                        <p id="document-operation-limits" className="text-xs text-muted-foreground">Constancia de pago: operación de pago; no se adjunta desde este cargador. Informe de rendición y constancia de devolución: sujetos a estado, rol y controles del servidor; en la rendición se gestionan desde sus acciones específicas.</p>
                      </fieldset>
                    ) : <div className="min-w-0 space-y-2">
                     <label
-                      className="text-sm font-medium"
+                      className="block text-sm font-medium"
                       htmlFor="document-category"
                     >
                       Categoría
@@ -3564,9 +3945,9 @@ export function RequestDocumentsCard({
                       </SelectContent>
                     </Select>
                    </div>}
-                  <div className="space-y-2">
+                  <div className={cn("min-w-0 space-y-2", isContextualDocumentFlow && !useSimpleAdvanceUploader && request.request_type !== REQUEST_TYPE.REIMBURSEMENT && "md:col-span-2")}>
                     <label
-                      className="text-sm font-medium"
+                      className="block text-sm font-medium"
                       htmlFor="request-document-file"
                     >
                       Archivo
@@ -3604,7 +3985,7 @@ export function RequestDocumentsCard({
                     </p>
                   </div>
                   {category === REQUEST_DOCUMENT_CATEGORY.OTHER && otherQueueDrafts.length > 0 ? (
-                     <div ref={otherDraftsRef} className="min-w-0 space-y-2 md:col-span-2 xl:col-span-4">
+                      <div ref={otherDraftsRef} className="order-last min-w-0 space-y-2 md:col-span-3">
                       <p className="text-sm font-medium">Título obligatorio por archivo</p>
                       {otherQueueDrafts.map((draft) => {
                         const error = validateOtherDocumentDisplayName(draft.title);
@@ -3625,7 +4006,7 @@ export function RequestDocumentsCard({
                   ) : null}
                   <Button
                     type="button"
-                    className="md:self-end"
+                    className="md:mt-7"
                     onClick={() => void handleUpload()}
                     disabled={uploadButtonDisabled || otherQueueDrafts.length > 0}
                   >
@@ -3707,7 +4088,7 @@ export function RequestDocumentsCard({
           ) : (
             <p className="text-sm text-muted-foreground">
               {readOnly
-                ? "Vista de solo lectura: los documentos se gestionan desde el flujo de edición del borrador."
+                ? showDraftDocumentHint ? "Vista de solo lectura: los documentos se gestionan desde el flujo de edición del borrador." : "Vista de solo lectura."
                 : permissionMessage}
             </p>
           ))}
@@ -3740,7 +4121,7 @@ export function RequestDocumentsCard({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void refetch()}
+                onClick={() => void refetch().catch(() => undefined)}
               >
                 Reintentar
               </Button>
@@ -3769,6 +4150,17 @@ export function RequestDocumentsCard({
           </Alert>
         )}
 
+        {readOnly && isAdvanceSettlement && <section aria-label="Informes de rendición adjuntos" className="space-y-3">
+          <h3 className="text-sm font-semibold">Último informe generado</h3>
+          {(!detailReportKnown || !detailDocumentsKnown) && !reportResource?.error && !error ? <Skeleton aria-label="Identificando último informe generado" className="h-16 w-full" />
+            : reportResource?.error || error ? <p role="alert">No se pudo identificar el último informe generado.</p>
+            : detailReports.current ? renderDocumentRows([detailReports.current], { readOnly: true, hideOcr: true, reportVersion: "latest" })
+            : <p className="text-sm text-muted-foreground">{reportResource?.report?.settlement_report_document_id ? "Metadatos del último informe no disponibles." : "No hay un informe generado vinculado."}</p>}
+          {detailReportKnown && detailDocumentsKnown && detailReports.historical.length > 0 && <details>
+            <summary className="cursor-pointer text-sm font-medium">Informes anteriores ({detailReports.historical.length})</summary>
+            <div className="mt-3">{renderDocumentRows(detailReports.historical, { readOnly: true, hideOcr: true, reportVersion: "historical" })}</div>
+          </details>}
+        </section>}
         {!isSupplierPayment &&
           (isLoading && documents.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -3841,25 +4233,84 @@ export function RequestDocumentsCard({
           </DialogContent>
         </Dialog>
         <Dialog
-          open={Boolean(receiptToReview)}
+          open={Boolean(receiptToReview) && reviewContextRef.current === receiptReviewContext()}
           onOpenChange={(open) => !open && closeReceiptReview()}
         >
-          <DialogContent>
-            <DialogHeader>
+          <DialogContent className="w-full max-w-6xl p-0" closeDisabled={updatingReceipt || savingSource}>
+            <DialogHeader className="px-6 pt-6 pr-16">
               <DialogTitle>Revisar datos del comprobante</DialogTitle>
               <DialogDescription>
                 Corrige los datos detectados por la lectura automática antes de
                 continuar. No se cambia el archivo adjunto.
               </DialogDescription>
+              {reviewedDocument && <p className="break-words text-sm text-muted-foreground">{reviewedDocument.original_filename || reviewedDocument.safe_filename}</p>}
+              {receiptToReview?.source_confirmation?.classification === "REPAIR_REQUIRED" && <p role="status" className="text-sm text-muted-foreground">Esta fuente requiere revisión excepcional en el informe. Esta corrección no sincroniza la fila histórica ni la vuelve elegible automáticamente.</p>}
             </DialogHeader>
+            <div className="min-h-0 overflow-y-auto md:grid md:h-[70dvh] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:overflow-hidden">
+              <section aria-label="Documento original" className="min-w-0 border-b bg-muted/30 md:flex md:min-h-0 md:flex-col md:overflow-y-auto md:border-r md:border-b-0">
+                {reviewedDocument && currentDocumentPreviewLoader ? (
+                  <div className="min-h-0 flex-1">
+                    <AuthorizedDocumentPreview
+                      resourceKey={JSON.stringify([receiptReviewContext(), reviewedDocument.id, reviewedDocument.sha256_hash, request.giof_work?.assignmentVersion])}
+                      load={(signal) => currentDocumentPreviewLoader(request.id, reviewedDocument.id, signal)}
+                    />
+                  </div>
+                ) : <p role="status" className="p-4 text-sm text-muted-foreground">La vista previa no está disponible. Puedes seguir corrigiendo los datos.</p>}
+                {reviewedDocument && (() => {
+                  const href = getSafeDocumentUrl(reviewedDocument.drive_web_url);
+                  if (!href || new URL(href).hostname !== "drive.google.com") return null;
+                  return <a href={href} target="_blank" rel="noopener noreferrer" className="shrink-0 p-4 text-sm underline">Ver documento en otra pestaña</a>;
+                })()}
+              </section>
+              <div className="min-w-0 md:flex md:min-h-0 md:flex-col">
+                <section aria-label="Datos del comprobante" className="space-y-4 p-6 md:min-h-0 md:flex-1 md:overflow-y-auto">
+            {receiptToReview?.duplicate_classification_reason === REQUEST_RECEIPT_CLASSIFICATION_REASON.INCOMPLETE_EXTRACTION && (
+              <p className="text-sm text-muted-foreground">Completa el documento del emisor, la serie, el número, la fecha y el total que figuran en el archivo. Guarda la corrección para volver a verificar coincidencias antes de confirmar.</p>
+            )}
             {receiptForm && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
+                  <p id="receipt-type-label" className="text-sm font-medium">Tipo de comprobante</p>
+                  <p aria-labelledby="receipt-type-label" className="text-sm">
+                    {getRequestDocumentCategoryLabel(documents.find((document) => document.id === receiptToReview?.receipt.document_id)?.document_category ?? REQUEST_DOCUMENT_CATEGORY.RECEIPT)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Fijado al subir el archivo; no se modifica durante la revisión.</p>
+                  {receiptToReview && fixedReceiptTypeForUpload(documents.find((document) => document.id === receiptToReview.receipt.document_id)) !== undefined &&
+                    fixedReceiptTypeForUpload(documents.find((document) => document.id === receiptToReview.receipt.document_id)) !== receiptToReview.receipt.receipt_type && (
+                    <p className="text-xs text-muted-foreground">Guarda la corrección para alinear los datos fiscales con el tipo elegido al subir. Después se verificarán las coincidencias antes de confirmar.</p>
+                  )}
+                  {documents.find((document) => document.id === receiptToReview?.receipt.document_id)?.document_category === REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT ? (
+                    <p className="text-xs text-muted-foreground">El recibo de caja no se confirma como comprobante fiscal; requiere el flujo manual correspondiente.</p>
+                  ) : receiptToReview && (!Object.values(REQUEST_RECEIPT_TYPE).some((type) => type === receiptToReview.receipt.receipt_type) || receiptToReview.receipt.receipt_type === REQUEST_RECEIPT_TYPE.OTHER) &&
+                    fixedReceiptTypeForUpload(documents.find((document) => document.id === receiptToReview.receipt.document_id)) === undefined && (
+                    <p className="text-xs text-muted-foreground">Este comprobante antiguo no tiene un tipo fiscal válido. Retíralo y vuelve a subirlo con la categoría correcta para poder confirmarlo.</p>
+                  )}
+                </div>
+                {!isKnownIssuerDocumentType(receiptToReview?.receipt.issuer_document_type) && <details open className="space-y-2 rounded-md border p-3 sm:col-span-2">
+                  <summary className="cursor-pointer text-sm font-medium">Completar identificación</summary>
+                  <p className="text-xs text-muted-foreground">Es necesario identificar al emisor para verificar coincidencias. Completa el tipo y el número que figuran en el comprobante.</p>
+                  <label className="text-sm font-medium" htmlFor="receipt-issuer-type">Tipo de documento del emisor</label>
+                  <Select value={receiptForm.issuer_document_type} onValueChange={(value) => updateReceiptFormField("issuer_document_type", value)}>
+                    <SelectTrigger id="receipt-issuer-type"><SelectValue placeholder="Selecciona tipo" /></SelectTrigger>
+                    <SelectContent>
+                      {BENEFICIARY_DOCUMENT_TYPE_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">Falta un tipo de documento del emisor válido. Selecciona el que figura en el comprobante; no se deduce del número.</p>
+                </details>}
+                <div className="space-y-2">
                   <label className="text-sm font-medium" htmlFor="receipt-ruc">
-                    RUC
+                    {isKnownIssuerDocumentType(receiptForm.issuer_document_type) ? receiptForm.issuer_document_type : "Documento del emisor"}
                   </label>
                   <Input
                     id="receipt-ruc"
+                    inputMode={receiptForm.issuer_document_type === "DNI" || receiptForm.issuer_document_type === "RUC" ? getBeneficiaryDocumentInputMode(receiptForm.issuer_document_type) : "text"}
+                    maxLength={isKnownIssuerDocumentType(receiptForm.issuer_document_type) ? getBeneficiaryDocumentMaxLength(receiptForm.issuer_document_type as "DNI" | "RUC" | "CE") : 30}
+                    aria-invalid={issuerIdentityTouched && !isValidPartyDocumentNumber(receiptForm.issuer_document_type, receiptForm.issuer_document_number.trim().toUpperCase())}
+                    aria-describedby="receipt-issuer-help"
+                    onBlur={() => setIssuerIdentityTouched(true)}
                     value={receiptForm.issuer_document_number}
                     onChange={(event) =>
                       updateReceiptFormField(
@@ -3868,6 +4319,11 @@ export function RequestDocumentsCard({
                       )
                     }
                   />
+                  <p id="receipt-issuer-help" className={issuerIdentityTouched && !isValidPartyDocumentNumber(receiptForm.issuer_document_type, receiptForm.issuer_document_number.trim().toUpperCase()) ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                    {isKnownIssuerDocumentType(receiptForm.issuer_document_type)
+                      ? `${getBeneficiaryDocumentHelp(receiptForm.issuer_document_type as "DNI" | "RUC" | "CE")} Sin espacios internos ni símbolos.`
+                      : "Selecciona el tipo de documento que figura en el comprobante."}
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <label
@@ -3980,7 +4436,7 @@ export function RequestDocumentsCard({
                 </div>
               </div>
             )}
-            {receiptToReview && (roleCode === ROLE_CODE.GIOF_GESTOR || roleCode === ROLE_CODE.GIOF_MANAGER) && (
+            {receiptToReview && hasFiscalDuplicateReview(receiptToReview) && (roleCode === ROLE_CODE.GIOF_GESTOR || roleCode === ROLE_CODE.GIOF_MANAGER) && (
               <ReceiptDuplicateDecision
                 key={[getQueryCacheAuthNamespace(), user?.id, roleCode, receiptToReview.receipt.request_id, receiptToReview.receipt.id].join(":")}
                 review={receiptToReview}
@@ -4010,12 +4466,13 @@ export function RequestDocumentsCard({
                 </Alert>
               </div>
             ) : null}
-            <DialogFooter>
+                </section>
+            <DialogFooter className="sticky bottom-0 gap-2 border-t bg-background p-4 md:static">
               <Button
                 type="button"
                 variant="outline"
                 onClick={closeReceiptReview}
-                disabled={updatingReceipt}
+                disabled={updatingReceipt || savingSource}
               >
                 Cancelar
               </Button>
@@ -4024,15 +4481,31 @@ export function RequestDocumentsCard({
                 onClick={() => void handleSaveReceiptReview()}
                 disabled={
                   updatingReceipt ||
+                  savingSource || sourceReloadRequired ||
                   resolvingDuplicate ||
                   !canManageActions ||
                   !receiptForm ||
+                  !isValidPartyDocumentNumber(receiptForm.issuer_document_type, receiptForm.issuer_document_number.trim().toUpperCase()) ||
                   !["PEN", "USD"].includes(receiptForm.currency)
                 }
               >
-                {updatingReceipt ? "Guardando..." : "Guardar corrección"}
+                {updatingReceipt || savingSource ? "Guardando..." : sourceIncluded ? "Guardar y confirmar cambios" : "Guardar corrección"}
               </Button>
+              {sourceReloadRequired && <Button type="button" variant="outline" disabled={savingSource} onClick={() => {
+                if (sourceOperation.current) return;
+                const controller = new AbortController();
+                sourceOperation.current = controller;
+                setSavingSource(true);
+                const context = reviewContextRef.current;
+                void reloadSourceReceipt(controller).catch(error => {
+                  if (!controller.signal.aborted && context === reviewContextRef.current) setOperationError(getApiErrorMessage(error));
+                }).finally(() => {
+                  if (!controller.signal.aborted && context === reviewContextRef.current) { sourceOperation.current = null; setSavingSource(false); }
+                });
+              }}>Recargar comprobante</Button>}
             </DialogFooter>
+              </div>
+            </div>
           </DialogContent>
         </Dialog>
         <Dialog

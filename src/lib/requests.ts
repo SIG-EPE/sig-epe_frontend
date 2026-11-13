@@ -827,6 +827,7 @@ export const REQUEST_DOCUMENT_CATEGORY_OPTIONS = Object.values(
 )
   .filter(
     (value) =>
+      value !== REQUEST_DOCUMENT_CATEGORY.RECEIPT &&
       value !== REQUEST_DOCUMENT_CATEGORY.MOBILITY_SHEET &&
       value !== REQUEST_DOCUMENT_CATEGORY.SWORN_DECLARATION,
   )

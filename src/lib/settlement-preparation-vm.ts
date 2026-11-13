@@ -13,6 +13,10 @@ import {
   type RequestRenditionReport,
 } from "@/types/requests";
 import { hasUniqueFileRow, isAcceptedFileManualRow, isFileManualEligible, isStrictExpenseDay, strictExpenseAmount } from "@/lib/file-manual-expense";
+import { toMoneyCents } from "@/lib/requests";
+import { currentPaidPrincipal, hasKnownNoRefund } from "@/lib/global-refund";
+import type { GlobalRefundRead } from "@/types/global-refund";
+import { projectRenditionGuidance, type RenditionGuidedSnapshot, type RenditionGuidedProjection } from "@/lib/rendition-guided-preparation";
 
 export const SETTLEMENT_PREPARATION_STEP = {
   REVIEW_ADVANCE: "review-advance",
@@ -124,6 +128,7 @@ export interface SettlementProgressTask {
   state: (typeof SETTLEMENT_PROGRESS_STATE)[keyof typeof SETTLEMENT_PROGRESS_STATE];
   explanation: string;
   metrics?: SettlementProgressMetric[];
+  action?: SettlementPendingItem;
 }
 
 export interface SettlementProgressMetric {
@@ -136,8 +141,13 @@ export interface SettlementProgressMetric {
 }
 
 export interface SettlementPreparationProgress {
+  resourceError?: boolean;
+  guided?: RenditionGuidedProjection;
+  noRefundRequired?: boolean;
+  send?: SettlementProgressTask;
   resourcesReady: boolean;
   totalsAvailable?: boolean;
+  pendingInclusionAmount?: number | null;
   tasks: SettlementProgressTask[];
   completedLines?: number | null;
   assignedLines?: number | null;
@@ -167,6 +177,9 @@ export interface SettlementPreparationVm {
 }
 
 export interface BuildSettlementPreparationVmInput {
+  resourceError?: boolean;
+  guidedSnapshot?: RenditionGuidedSnapshot;
+  globalRefund?: SettlementFinancialResource;
   request: Pick<RequestFormRequest, "allocations" | "status" | "currency"> & { id?: string };
   activeStep: SettlementPreparationStep;
   documents: RequestDocument[];
@@ -206,6 +219,12 @@ function isActiveReceiptDocument(document: RequestDocument, progressOnly = true)
     && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
     && !document.deleted_at
     && document.upload_status === REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT;
+}
+
+export interface SettlementFinancialResource {
+  data: GlobalRefundRead | null;
+  loading: boolean;
+  error: string | null;
 }
 
 // Cuenta archivos persistidos, no selecciones locales ni líneas POA.
@@ -250,6 +269,50 @@ function buildDocumentMetrics(documents: RequestDocument[], receipts: RequestRec
     }
   }
   return [fiscal, manual].map(metric => ready ? metric : { ...metric, completed: null, total: null, requiresReview: false });
+}
+
+// Solo lectura: reutiliza la confirmación fiscal del contador; no crea filas ni habilita acciones.
+function pendingInclusionAmount(documents: RequestDocument[], receipts: RequestReceiptReview[], report: RequestRenditionReport | null,
+  allocations: RequestFormAllocation[], currency: string | null, ready: boolean): number | null {
+  if (!ready || !report || (currency !== "PEN" && currency !== "USD") || report.currency !== currency) return null;
+  const activeDocuments = documents.filter(document => isActiveReceiptDocument(document));
+  const includedDocuments = activeDocuments.filter(document => report.rows.some(row => row.report_id === report.id
+    && row.request_id === report.request_id && (row.request_document_id === document.id
+      || receipts.some(review => review.receipt.document_id === document.id && review.receipt.id === row.request_receipt_id))));
+  const seen = new Set<string>();
+  let cents = 0;
+  for (const document of activeDocuments) {
+    const fiscal = buildDocumentMetrics([document], receipts, report, allocations, true)[0];
+    if (fiscal.completed !== 1 || fiscal.requiresReview) continue;
+    const review = receipts.find(item => item.receipt.document_id === document.id)!;
+    const receipt = review.receipt;
+    const allocationId = receipt.request_allocation_id ?? document.request_allocation_id;
+    const allocation = allocations.find(item => item.id === allocationId);
+    if (!allocation || receipt.request_id !== report.request_id) continue;
+    const physicalId = document.sha256_hash || document.id;
+    if (includedDocuments.some(item => item.id === document.id || (document.sha256_hash && item.sha256_hash === document.sha256_hash))
+      || seen.has(physicalId)) continue;
+    if (document.sha256_hash && activeDocuments.some(other => other.id !== document.id && other.sha256_hash === document.sha256_hash
+      && receipts.some(item => item.receipt.document_id === other.id && item.receipt.confirmed_at
+        && (item.receipt.currency !== receipt.currency || toMoneyCents(item.receipt.amount) !== toMoneyCents(receipt.amount))))) return null;
+    // Una identidad fiscal repetida entre archivos distintos no acredita dos gastos.
+    const identity = [receipt.receipt_type, receipt.issuer_document_number, receipt.series, receipt.number];
+    if (identity.every(Boolean) && receipts.some(other => other.receipt.id !== receipt.id
+      && other.receipt.document_id !== document.id
+      && activeDocuments.some(item => item.id === other.receipt.document_id && (!document.sha256_hash || item.sha256_hash !== document.sha256_hash))
+      && [other.receipt.receipt_type, other.receipt.issuer_document_number, other.receipt.series, other.receipt.number]
+        .every((value, index) => value === identity[index]))) continue;
+    if (receipt.currency !== currency || allocation.currency !== currency || receipt.amount == null) return null;
+    const amount = strictExpenseAmount(String(receipt.amount));
+    const amountCents = amount === null ? null : toMoneyCents(amount);
+    if (amountCents === null || !Number.isSafeInteger(amountCents)) return null;
+    if (!isStrictExpenseDay(receipt.issue_date ?? "") || !receipt.issuer_document_number?.trim()
+      || !receipt.issuer_name?.trim() || !receipt.series?.trim() || !receipt.number?.trim()) continue;
+    seen.add(physicalId);
+    cents += amountCents;
+    if (!Number.isSafeInteger(cents)) return null;
+  }
+  return cents / 100;
 }
 
 function buildLineTask(
@@ -435,19 +498,26 @@ export function buildSettlementPreparationVm({
   documents,
   receipts,
   report,
-  resourcesReady,
-  progressResourcesReady = resourcesReady,
+  resourcesReady: sourceResourcesReady,
+  progressResourcesReady = sourceResourcesReady,
   requestDataComplete,
   documentChecklistComplete,
   extrasHasBlocker = false,
   guidanceAllocations = [],
+  globalRefund,
+  guidedSnapshot,
+  resourceError = false,
 }: BuildSettlementPreparationVmInput): SettlementPreparationVm {
+  const resourcesReady = sourceResourcesReady && (!globalRefund || Boolean(globalRefund.data) && !globalRefund.loading && !globalRefund.error);
   const allocations = getAllocations(request, guidanceAllocations);
   const requestId = request.id ?? report?.request_id;
   const progressDocuments = documents.filter(document => !requestId || document.payment_request_id === requestId);
   const progressReceipts = receipts.filter(review => !requestId || review.receipt.request_id === requestId);
   const progressReport = !requestId || report?.request_id === requestId ? report : null;
-  const lineTasks = allocations.map((allocation, index) => buildLineTask(allocation, index, progressDocuments, progressReceipts, progressReport));
+  const lineTasks = allocations.map((allocation, index) => resourcesReady
+    ? buildLineTask(allocation, index, progressDocuments, progressReceipts, progressReport)
+    : { id: allocation.id ?? `allocation-${index}`, label: getAllocationLabel(allocation, index), amount: Number(allocation.amount),
+      state: SETTLEMENT_LINE_TASK_STATE.PROCESSING, nextAction: null, blocker: null });
   // Dos etapas de lectura independientes; nunca crean ni actualizan filas del informe.
   const progressLines = lineTasks.map((task): SettlementPoaProgressLine => {
     const included = task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE;
@@ -502,7 +572,7 @@ export function buildSettlementPreparationVm({
       allocationId: task.id,
       targetId: `settlement-documents-${task.id}`,
     }));
-  const pendingItems: SettlementPendingItem[] = [
+  const pendingItems: SettlementPendingItem[] = !resourcesReady ? [] : [
     ...(!requestDataComplete ? [{ id: "request-data", label: "Revisa el anticipo", message: "Falta información obligatoria de la solicitud.", targetStep: SETTLEMENT_PREPARATION_STEP.REVIEW_ADVANCE, allocationId: null }] : []),
     ...linePendingItems,
     ...(requestDataComplete && linePendingItems.length === 0 && !documentChecklistComplete
@@ -566,8 +636,31 @@ export function buildSettlementPreparationVm({
     && registrationMetrics.every(metric => !metric.requiresReview && metric.completed === metric.total);
   const registrationPending = registrationMetrics.filter(metric => metric.total !== null && metric.completed !== null
     && metric.completed < metric.total).map(metric => `${metric.label}: ${metric.completed}/${metric.total}`).join(". ");
-  const generationRecorded = Boolean(report?.settlement_report_document_id)
-    && (report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORTED || report?.status === REQUEST_RENDITION_REPORT_STATUS.SUBMITTED);
+  const generationRecorded = Boolean(progressReport?.settlement_report_document_id)
+    && (progressReport?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORTED || progressReport?.status === REQUEST_RENDITION_REPORT_STATUS.SUBMITTED);
+  const finance = !globalRefund?.loading && !globalRefund?.error && progressReport
+    && globalRefund?.data?.currency === request.currency ? globalRefund.data : null;
+  const noRefundRequired = currentPaidPrincipal(finance, request.currency) !== null && hasKnownNoRefund(finance);
+  const currentFinance = finance && !finance.legacy_blocked ? finance : null;
+  const financeCoherent = Boolean(currentFinance?.source_fingerprint && currentFinance.accepted_rows_coherent
+    && currentFinance.coherence.accepted_rows_coherent && currentFinance.coherence.state === "COHERENT"
+    && !currentFinance.reconciliation_required && currentFinance.blockers.length === 0);
+  const preparationVerified = preparationComplete && registrationComplete && progressLines.every(line => line.included);
+  const sendConfirmed = generationRecorded && financeCoherent && currentFinance?.can_send === true;
+  const sent = [REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.IN_VALIDATION, REQUEST_STATUS.APPROVED, REQUEST_STATUS.PAID, REQUEST_STATUS.CLOSED].some(status => status === request.status);
+  const sentLabel = request.status === REQUEST_STATUS.APPROVED ? "Aprobado"
+    : request.status === REQUEST_STATUS.PAID ? "Pagado"
+    : request.status === REQUEST_STATUS.CLOSED ? "Cerrado"
+    : request.status === REQUEST_STATUS.IN_VALIDATION ? "En revisión" : "Enviado a revisión";
+  const send: SettlementProgressTask = {
+    id: "send", label: sent ? sentLabel : !isEditable ? "No disponible en este estado" : sendConfirmed && preparationVerified ? "Listo para enviar a revisión" : "Por verificar",
+    state: sent ? "complete" : !isEditable ? "pending" : globalRefund?.loading ? "checking" : sendConfirmed && preparationVerified ? "complete" : "review",
+    explanation: sent ? "La solicitud ya fue enviada. El estado actual determina las acciones disponibles."
+      : !isEditable ? "El estado actual no permite enviar esta rendición."
+      : globalRefund?.error ?? (!generationRecorded ? "Genera el informe validado antes de enviar a revisión."
+        : sendConfirmed && preparationVerified ? "La lectura actual del servidor confirma el informe para envío. Enviar a revisión es una acción separada."
+        : "El envío requiere validación actual del informe, su fuente pagada y la vigencia del Excel. Una generación registrada no basta. Revisa Genera y envía."),
+  };
   const progressTasks: SettlementProgressTask[] = [
     {
       id: "data",
@@ -590,31 +683,74 @@ export function buildSettlementPreparationVm({
     {
       id: "refund",
       label: "Revisar estado de devolución",
-      state: "review",
-      explanation: "Este resumen no dispone de una validación global de devolución. Un adjunto o una devolución guardada no bastan para darla por validada; revisa el paso Genera y envía.",
+      state: globalRefund?.loading ? "checking" : financeCoherent && currentFinance?.can_finalize === true ? "complete" : "review",
+      explanation: globalRefund?.error ?? (financeCoherent && currentFinance?.can_finalize === true
+        ? "El servidor confirma la cobertura y coherencia de la devolución registrada. Esto no autentica la transferencia bancaria."
+        : "La devolución requiere validación actual de las filas aceptadas y de la fuente pagada. Revisa Genera y envía; adjuntar una constancia no basta."),
     },
     {
       id: "report",
-      label: "Generar o actualizar informe",
-      state: generationRecorded ? "review" : "pending",
+      label: generationRecorded ? "Informe generado" : "Generar o actualizar informe",
+      state: generationRecorded ? "complete" : "pending",
       explanation: generationRecorded
-        ? "Hay una generación registrada, pero este resumen no puede confirmar que incluya los últimos cambios. Revisa la vigencia del informe en Genera y envía."
+        ? sendConfirmed ? "El informe está generado y el servidor confirma su vigencia para envío."
+          : "Hay una generación registrada para este informe. Su vigencia para envío requiere validación actual; la existencia del archivo no la acredita."
         : "Falta generar el informe o volver a generarlo después de los cambios.",
     },
   ];
   const progress: SettlementPreparationProgress = {
+    resourceError,
+    noRefundRequired: resourcesReady && progressResourcesReady && noRefundRequired,
+    send: resourcesReady && progressResourcesReady ? send : { ...send, label: "Revisando…", state: "checking", explanation: "Esperando la lectura actual de la rendición." },
     resourcesReady: resourcesReady && progressResourcesReady,
+    pendingInclusionAmount: pendingInclusionAmount(progressDocuments, progressReceipts, progressReport, allocations, request.currency,
+      resourcesReady && progressResourcesReady && Boolean(requestId) && (!report || report.request_id === requestId)),
     assignedLines: resourcesReady && progressResourcesReady ? progressLines.filter(line => line.assigned).length : null,
     includedLines: resourcesReady && progressResourcesReady ? progressLines.filter(line => line.included).length : null,
     lines: progressLines,
     completedLines: resourcesReady && progressResourcesReady ? lineTasks.filter(task => task.state === SETTLEMENT_LINE_TASK_STATE.COMPLETE).length : null,
-    totalsAvailable: report !== null,
-    tasks: resourcesReady && progressResourcesReady ? progressTasks : progressTasks.map((task) => ({
+    totalsAvailable: progressReport !== null && (request.currency === "PEN" || request.currency === "USD")
+      && progressReport.currency === request.currency && Number.isFinite(reportedAmount)
+      && allocations.every(allocation => allocation.currency === request.currency && strictExpenseAmount(String(allocation.amount)) !== null),
+    tasks: resourcesReady && progressResourcesReady ? progressTasks.filter(task => task.id !== "refund" || !noRefundRequired) : progressTasks.map((task) => ({
       ...task,
+      action: undefined,
+      label: task.id === "report" ? "Informe por verificar" : task.label,
       state: "checking",
       explanation: "Revisando la información disponible. Todavía no se puede confirmar este estado.",
     })),
   };
+  if (guidedSnapshot && guidedSnapshot.requestId === requestId && progress.resourcesReady) {
+    const guided = projectRenditionGuidance(guidedSnapshot);
+    progress.guided = guided;
+    progress.tasks = progress.tasks.map(task => task.id === "refund" ? guided.refund : task.id === "report" ? guided.report : task);
+    if (guided.proof) progress.tasks.splice(progress.tasks.findIndex(task => task.id === "refund"), 0, guided.proof);
+    progress.send = sent ? send : guided.send;
+    // Los motivos no mapeados conservan una entrada humana al detalle completo.
+    const reviewTask = guided.pending.find(task => task.label === "Revisar pendiente del informe");
+    if (reviewTask) progress.tasks.push(reviewTask);
+    const missingLine = lineTasks.find(line => line.state !== SETTLEMENT_LINE_TASK_STATE.COMPLETE);
+    const missingManual = progressDocuments.find(document => isFileManualEligible(document,
+      progressReceipts.find(review => review.receipt.document_id === document.id))
+      && !progressReport?.rows.some(row => row.request_document_id === document.id));
+    const missingFiscal = progressReceipts.find(review => review.receipt.confirmed_at
+      && !progressReport?.rows.some(row => row.request_receipt_id === review.receipt.id)
+      && progressDocuments.some(document => document.id === review.receipt.document_id && !isFileManualEligible(document, review)));
+    const inclusionAction: SettlementPendingItem | undefined = missingManual ? {
+      id: "manual-registration", label: "Registrar gasto del archivo", message: "Registra el gasto desde su archivo de origen.",
+      targetStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, allocationId: missingManual.request_allocation_id ?? null,
+      targetId: `manual-expense-${missingManual.id}`,
+    } : missingFiscal ? {
+      id: "include-receipts", label: "Incluir comprobantes en el informe", message: "Agrega el comprobante confirmado desde su control existente.",
+      targetStep: SETTLEMENT_PREPARATION_STEP.GENERATE_AND_SUBMIT, allocationId: missingFiscal.receipt.request_allocation_id ?? null,
+      targetId: `rendition-include-${missingFiscal.receipt.id}`,
+    } : missingLine ? linePendingItems.find(item => item.allocationId === missingLine.id) : undefined;
+    if (missingManual || missingFiscal || progressLines.some(line => line.assigned && !line.included)) {
+      progress.tasks.splice(2, 0, { id: "inclusion", label: missingManual ? "Registrar gasto del archivo" : "Incluir comprobantes en el informe",
+        state: "pending", explanation: "Registrar y confirmar los archivos no sustituye su inclusión guardada en el informe.",
+        ...(guidedSnapshot.canEdit && inclusionAction ? { action: inclusionAction } : {}) });
+    }
+  }
 
   return {
     activeStep,
