@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api-client";
 import { StructuredRenditionReportCard } from "@/components/requests/structured-rendition-report-card";
-import type { GlobalRefundRead } from "@/types/global-refund";
+import type { GlobalRefundCurrentRead, GlobalRefundRead } from "@/types/global-refund";
 import { emptyRefund, refundProof, refundReadFacts } from "@/test-utils/global-refund";
 import { canDeclareRenditionZeroExpense } from "@/hooks/use-requests";
 import { useAuthStore } from "@/stores/auth-store";
@@ -271,7 +271,7 @@ describe("C2a real structured card gateway", () => {
 
   it.each([["EXACT", REXAN_OUTCOME.EXACT], ["EXCESS", REXAN_OUTCOME.EXCESS]] as const)("owner GIOF keeps saved operations editable under %s so they can be retired", (currentOutcome, outcome) => {
     actor(); mocks.outcome = outcome; mocks.report!.allocation_coverage = []; mocks.documents = [permanentProof("proof-hidden")];
-    mocks.data = { ...current(), required: "0.00", pending: "0.00", status: "CONFLICT", blockers: ["GLOBAL_REFUND_OVER_REGISTERED"], current_outcome: currentOutcome };
+    mocks.data = { ...(current() as GlobalRefundCurrentRead), required: "0.00", pending: "0.00", status: "CONFLICT", blockers: ["GLOBAL_REFUND_OVER_REGISTERED"], current_outcome: currentOutcome };
     render(<StructuredRenditionReportCard request={request()} />);
     expect(screen.queryByText("No requiere devolución")).not.toBeInTheDocument();
     expect(screen.queryByText("Operaciones guardadas (solo lectura)")).not.toBeInTheDocument();
