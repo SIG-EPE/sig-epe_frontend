@@ -368,6 +368,91 @@ describe("RequestDocumentsCard", () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(api.post).toHaveBeenCalledTimes(1);
   });
+
+  describe("REXAN receipt smoke on fixtures (steps 2-6 of smoke-plan.md)", () => {
+    function smokeReview(): RequestReceiptReview {
+      const review = coherentReview();
+      return { ...review, receipt: { ...review.receipt, amount: 190, issuer_name: "Proveedor Demo SAC" } };
+    }
+    function renderSmoke(props: Partial<Parameters<typeof RequestDocumentsCard>[0]> = {}) {
+      return render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })}
+        documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT, original_filename: "comprobante-demo.pdf" })]} {...props} />);
+    }
+
+    it("step 2B: «Editar en paso 2» opens the exact receipt with focus on Proveedor and the synchronized save", async () => {
+      const review = smokeReview();
+      vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : []);
+      renderSmoke({ receiptSourceTarget: { requestId: "req-1", documentId: "doc-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" }, onReceiptSourceTargetConsumed: vi.fn() });
+      const dialog = await screen.findByRole("dialog", { name: "Revisar datos del comprobante" });
+      await waitFor(() => expect(within(dialog).getByLabelText("Proveedor")).toHaveFocus());
+      expect(within(dialog).getByLabelText("Proveedor")).toHaveValue("Proveedor Demo SAC");
+      expect(within(dialog).getByRole("button", { name: "Guardar y confirmar cambios" })).toBeEnabled();
+      expect(within(dialog).queryByRole("button", { name: "Guardar corrección" })).not.toBeInTheDocument();
+    });
+
+    it("step 3: Cancel discards a local Proveedor change and reopening shows the stored data", async () => {
+      const review = smokeReview();
+      vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+      renderSmoke();
+      fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+      fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Cambio local" } });
+      fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Revisar datos del comprobante" }));
+      expect(screen.getByLabelText("Proveedor")).toHaveValue("Proveedor Demo SAC");
+      expect(screen.getByLabelText("Total")).toHaveValue(190);
+      expect(api.post).not.toHaveBeenCalled();
+      expect(api.patch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a real Proveedor correction", "Proveedor Demo S.A.C.", { issuer_name: "Proveedor Demo S.A.C." }],
+      ["a confirmation without differences", null, {}],
+    ])("steps 4-5: saving %s shows «Guardando...», blocks resubmission, confirms once and only reloads reads", async (_label, provider, corrections) => {
+      const review = smokeReview();
+      const pending = createDeferred<unknown>();
+      vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+      vi.mocked(api.post).mockReturnValue(pending.promise);
+      const report = makeTagReportResource();
+      renderSmoke({ reportResource: report });
+      fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+      if (provider) fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: provider } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+      const busy = screen.getByRole("button", { name: "Guardando..." });
+      expect(busy).toBeDisabled();
+      fireEvent.click(busy);
+      expect(api.post).toHaveBeenCalledExactlyOnceWith("/requests/req-1/receipts/receipt-1/save-and-confirm",
+        { expectation: "a".repeat(64), corrections }, expect.objectContaining({ retryUnauthorized: false }));
+      await act(async () => pending.resolve({ receipt_id: "receipt-1", row_id: "row-1", report_id: "report-1" }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Cambios guardados y confirmados"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      // Persistence is read back, never re-sent: one POST, then GET reads; no generate/send.
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(api.get).toHaveBeenCalledWith("/requests/req-1/receipts/receipt-1", expect.anything());
+      expect(report.refetchOrThrow).toHaveBeenCalled();
+    });
+
+    it("step 6: a 190→200 financial rejection keeps the modal and the local 200, shows no success, and recovers 190", async () => {
+      let review = smokeReview();
+      vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+      vi.mocked(api.post).mockRejectedValue(makeUploadError(409, "Quedaría en EXACTO: no requiere devolución. Revisa las constancias existentes antes de guardar.", "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED"));
+      renderSmoke();
+      fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+      fireEvent.change(screen.getByLabelText("Total"), { target: { value: "200" } });
+      fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+      expect(await screen.findByText(/Quedaría en EXACTO: no requiere devolución\. Revisa las constancias existentes antes de guardar\. Conservamos este formulario abierto/)).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "Revisar datos del comprobante" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Total")).toHaveValue(200);
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeDisabled();
+      review = { ...review, source_confirmation: { ...review.source_confirmation!, expectation: "b".repeat(64) } };
+      fireEvent.click(screen.getByRole("button", { name: "Recargar comprobante" }));
+      await waitFor(() => expect(screen.getByLabelText("Total")).toHaveValue(190));
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(api.patch).not.toHaveBeenCalled();
+    });
+  });
   it.each(["application/pdf", "image/png"])("reviews the current document with one footer and stable authorized %s loader", async (mime) => {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:current") });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
