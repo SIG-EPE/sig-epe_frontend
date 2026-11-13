@@ -29,7 +29,7 @@ import {
   type PaymentRequest,
   type PaymentQueueRequest,
   type CompletePaymentDetailsResponse,
-  type RejectApprovedPaymentResponse,
+  type ReviewActionReceipt,
   type RegisterPaymentResponse,
 } from "@/types/requests";
 import { useAuthStore } from "@/stores/auth-store";
@@ -572,10 +572,9 @@ export function PaymentQueuePage() {
   }
 
   async function refreshAfterPaymentRejection(
-    result: RejectApprovedPaymentResponse,
+    result: ReviewActionReceipt,
   ): Promise<void> {
     const requestId = result.id;
-    if (requestId) await leaseSet.release(requestId);
     setSelectedPaymentIds((current) =>
       requestId ? current.filter((id) => id !== requestId) : current,
     );
@@ -596,7 +595,7 @@ export function PaymentQueuePage() {
     }
     setRejectionLease(null);
     invalidateRequestDomain(requestId);
-    await activeQueue.refetch({ force: true }).catch(() => undefined);
+    await activeQueue.refetch({ force: true });
   }
 
   async function refreshAfterPaymentRejectionFailure(): Promise<void> {
@@ -1309,6 +1308,7 @@ export function PaymentQueuePage() {
         onSuccess={refreshAfterCompletion}
       />
       <RejectApprovedPaymentModal
+        captureCommittedCompletion={leaseSet.captureCommittedActionCompletion}
         bankIntent={bankRejectionIntent}
         onBankSuccess={async (result) => {
           invalidateRequestDomain(result.request_id);
@@ -1317,13 +1317,13 @@ export function PaymentQueuePage() {
         request={bankRejectionIntent ? currentBankRequest : rejectionRequest}
         lease={rejectionLease}
         open={isRejectionOpen}
-        onOpenChange={(open) => {
+        onOpenChange={(open, prepaymentCommitted = false) => {
           setIsRejectionOpen(open);
           if (!open) {
             const requestId = rejectionRequest?.id;
             setRejectionRequest(null);
             setRejectionLease(null);
-            if (requestId && !bankRejectionIntent) void leaseSet.release(requestId);
+            if (requestId && !bankRejectionIntent && !prepaymentCommitted) void leaseSet.release(requestId);
           }
         }}
         onFailureRefresh={refreshAfterPaymentRejectionFailure}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ReviewActionReceipt } from "@/types/requests";
 
 import { useCachedResource } from "@/hooks/use-cached-resource";
 import { api, ApiRequestError } from "@/lib/api-client";
@@ -392,6 +393,7 @@ export function useGiofWorkLeaseSet(
   const leasesRef = useRef<GiofWorkLease[]>([]);
   const aliasesRef = useRef(new Map<string, readonly string[]>());
   const operationGenerationsRef = useRef(new Map<string, number>());
+  const acquisitionGenerationsRef = useRef(new Map<string, number>());
   const explicitRenewalsRef = useRef(new Set<string>());
   const acknowledgedRequestsRef = useRef(new Set<string>());
   const releasedCapturedLeasesRef = useRef(new Set<string>());
@@ -460,6 +462,7 @@ export function useGiofWorkLeaseSet(
       throw new Error(
         "Este trabajo está disponible únicamente en modo de solo lectura.",
       );
+    acquisitionGenerationsRef.current.set(requestId, (acquisitionGenerationsRef.current.get(requestId) ?? 0) + 1);
     const fence = beginOperation(requestId);
     try {
       const nextLease = await api.post<GiofWorkLease>(
@@ -540,6 +543,24 @@ export function useGiofWorkLeaseSet(
       ),
     );
     return { ...current };
+  }
+
+  function captureCommittedActionCompletion(requestId: string): (receipt: ReviewActionReceipt) => void {
+    const captured = leasesRef.current.find((candidate) => candidate.requestId === requestId);
+    const acquisitionGeneration = acquisitionGenerationsRef.current.get(requestId);
+    const credentialGeneration = getGiofLeaseCredentialGeneration();
+    // Captura previa al POST; únicamente reject-payment confirma este consumo PAYMENT.
+    return (receipt) => {
+      const current = leasesRef.current.find((candidate) => candidate.requestId === requestId);
+      if (!captured || !current || receipt.id !== requestId || receipt.response !== "receipt" || receipt.status !== "REJECTED" ||
+        captured.pool !== "PAYMENT" || current.pool !== captured.pool ||
+        acquisitionGeneration !== acquisitionGenerationsRef.current.get(requestId) ||
+        credentialGeneration !== getGiofLeaseCredentialGeneration() ||
+        current.token !== captured.token || current.ownerId !== captured.ownerId ||
+        current.assignmentVersion !== captured.assignmentVersion) return;
+      captureAndFence(requestId);
+      invalidateRequestDomain(requestId);
+    };
   }
 
   async function releaseCaptured(captured: GiofWorkLease): Promise<void> {
@@ -720,6 +741,7 @@ export function useGiofWorkLeaseSet(
     releaseAll,
     clearLocal,
     captureAndFence,
+    captureCommittedActionCompletion,
     releaseCaptured,
   };
 }

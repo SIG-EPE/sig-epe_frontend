@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   acquireLease: vi.fn(),
   renewLease: vi.fn(),
   releaseLease: vi.fn(),
+  captureCommittedCompletion: vi.fn(),
   captureAndFenceLease: vi.fn(),
   releaseCapturedLease: vi.fn(),
   clearLocalLeases: vi.fn(),
@@ -59,6 +60,7 @@ const mocks = vi.hoisted(() => ({
   invalidateRequestDomain: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
 }));
 const exportGate = vi.hoisted(() => ({ paymentReady: false, renditionReady: false }));
 let currentQuery = "";
@@ -127,7 +129,7 @@ vi.mock("@/lib/bulk-mark-paid-run-storage", async (importOriginal) => {
 });
 
 vi.mock("sonner", () => ({
-  toast: { error: mocks.toastError, success: mocks.toastSuccess },
+  toast: { error: mocks.toastError, success: mocks.toastSuccess, warning: mocks.toastWarning },
 }));
 
 vi.mock("@/lib/payment-queue-export", async (importOriginal) => ({
@@ -167,6 +169,7 @@ vi.mock("@/hooks/use-giof-work", () => ({
     renew: mocks.renewLease,
     release: mocks.releaseLease,
     captureAndFence: mocks.captureAndFenceLease,
+    captureCommittedActionCompletion: mocks.captureCommittedCompletion,
     releaseCaptured: mocks.releaseCapturedLease,
     releaseAll: vi.fn(),
     clearLocal: mocks.clearLocalLeases,
@@ -1345,15 +1348,17 @@ describe("payment pending queue action", () => {
     expect(document.querySelector("script")).toBeNull();
   });
 
-  it("adquiere lease al abrir rechazo, refetch autoritativo y limpia marcado masivo", async () => {
+  it.each([false, true])("adquiere lease al abrir rechazo, consume confirmado y limpia marcado masivo (refresh falla=%s)", async (refreshFails) => {
     const user = userEvent.setup();
+    const consume = vi.fn();
+    mocks.captureCommittedCompletion.mockReturnValue(consume);
     const request = {
       ...pendingSourceRequest(),
       status: REQUEST_STATUS.APPROVED,
       payment: undefined,
       payment_id: undefined,
     };
-    const refetch = vi.fn().mockResolvedValue(undefined);
+    const refetch = refreshFails ? vi.fn().mockRejectedValue(new Error("queue unavailable")) : vi.fn().mockResolvedValue(undefined);
     mocks.usePaymentQueue.mockReturnValue({
       requests: [request],
       total: 1,
@@ -1381,11 +1386,11 @@ describe("payment pending queue action", () => {
       heartbeatIntervalSeconds: 60,
     });
     mocks.rejectApprovedPayment.mockResolvedValue({
-      ...request,
+      id: request.id,
       status: REQUEST_STATUS.REJECTED,
-      rejected_at: "2026-09-15T12:00:00.000Z",
+      response: "receipt",
     });
-    render(<PaymentQueuePage />);
+    const view = render(<PaymentQueuePage />);
 
     const scope = {
       userId: "user-1",
@@ -1436,7 +1441,10 @@ describe("payment pending queue action", () => {
     );
 
     await waitFor(() => expect(refetch).toHaveBeenCalledWith({ force: true }));
-    expect(mocks.releaseLease).toHaveBeenCalledWith(request.id);
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
+    expect(mocks.rejectApprovedPayment).toHaveBeenCalledTimes(1);
+    expect(mocks.captureCommittedCompletion).toHaveBeenCalledWith(request.id);
+    expect(consume).toHaveBeenCalledExactlyOnceWith({ id: request.id, status: REQUEST_STATUS.REJECTED, response: "receipt" });
     expect(mocks.invalidateRequestDomain).toHaveBeenCalledWith(request.id);
     await waitFor(() =>
       expect(
@@ -1444,6 +1452,25 @@ describe("payment pending queue action", () => {
       ).toBeDisabled(),
     );
     expect(loadBulkMarkPaidRun(scope, { recover: false })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(consume.mock.invocationCallOrder[0]).toBeLessThan(refetch.mock.invocationCallOrder[0]);
+    if (refreshFails) {
+      expect(mocks.toastWarning).toHaveBeenCalledExactlyOnceWith(
+        "El rechazo se guardó, pero no pudimos actualizar la lista. Actualiza la bandeja.",
+      );
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      const queue = mocks.usePaymentQueue.mock.results.at(-1)!.value;
+      mocks.usePaymentQueue.mockReturnValue({ ...queue, error: new Error("queue unavailable") });
+      refetch.mockResolvedValue(undefined);
+      view.rerender(<PaymentQueuePage />);
+      await user.click(screen.getByRole("button", { name: "Reintentar" }));
+      expect(refetch).toHaveBeenCalledTimes(2);
+      expect(mocks.rejectApprovedPayment).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseLease).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Pago rechazado.");
+      expect(mocks.toastWarning).not.toHaveBeenCalled();
+    }
   });
 
   it("muestra la completitud de pago cuando no hay datos pendientes", () => {

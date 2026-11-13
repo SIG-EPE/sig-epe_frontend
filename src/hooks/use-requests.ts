@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiRequestError } from "@/lib/api-client";
-import type { ReviewActionResponse, ReviewActionResult } from "@/types/requests";
+import type { ReviewActionResponse, ReviewActionResult, ReviewActionReceipt } from "@/types/requests";
 export { useBudgetPreview } from "@/hooks/use-request-currency";
 import {
   useCachedResource,
@@ -79,7 +79,6 @@ import type {
   UploadRequestDocumentInput,
   RejectRequestDto,
   RejectApprovedPaymentDto,
-  RejectApprovedPaymentResponse,
   RequestsListFilters,
   RequestsListResponse,
   SettlementContextResponse,
@@ -580,7 +579,7 @@ export function useRegisterPayment() {
 export function useRejectApprovedPayment() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const inFlightRef = useRef<Promise<RejectApprovedPaymentResponse> | null>(
+  const inFlightRef = useRef<Promise<ReviewActionReceipt> | null>(
     null,
   );
 
@@ -588,12 +587,12 @@ export function useRejectApprovedPayment() {
     requestId: string,
     input: RejectApprovedPaymentDto,
     lease: GiofWorkLease,
-  ): Promise<RejectApprovedPaymentResponse> => {
+  ): Promise<ReviewActionReceipt> => {
     if (inFlightRef.current) return inFlightRef.current;
 
     setIsLoading(true);
     setError(null);
-    const request = submitApprovedPaymentRejection(requestId, input, lease)
+    const request = submitApprovedPaymentRejection(requestId, input, lease, "receipt")
       .then((result) => {
         invalidateRequestDomain(requestId);
         return result;

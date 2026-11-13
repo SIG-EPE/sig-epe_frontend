@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RejectApprovedPaymentModal } from "../reject-approved-payment-modal";
 import { ApiRequestError } from "@/lib/api-client";
+import { setQueryCacheAuthNamespace } from "@/lib/query-cache";
 import {
   REQUEST_CURRENCY,
   REQUEST_STATUS,
@@ -15,6 +16,7 @@ import { GIOF_WORK_POOL, type GiofWorkLease } from "@/types/giof-work";
 const mocks = vi.hoisted(() => ({
   rejectApprovedPayment: vi.fn(),
   toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
 }));
 
 let loading = false;
@@ -28,7 +30,7 @@ vi.mock("@/hooks/use-requests", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: vi.fn() },
+  toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: vi.fn() },
 }));
 
 function makeRequest(): PaymentRequest {
@@ -109,6 +111,7 @@ function renderModal(overrides: Partial<Parameters<typeof RejectApprovedPaymentM
 describe("RejectApprovedPaymentModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setQueryCacheAuthNamespace("rejection-test");
     loading = false;
   });
 
@@ -171,7 +174,7 @@ describe("RejectApprovedPaymentModal", () => {
       rejected_at: "2026-09-15T12:00:00.000Z",
     });
     await waitFor(() => expect(props.onSuccess).toHaveBeenCalled());
-    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+    expect(props.onOpenChange).toHaveBeenCalledWith(false, true);
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Pago rechazado.");
   });
 
@@ -208,6 +211,8 @@ describe("RejectApprovedPaymentModal", () => {
     expect(reason).toHaveValue("Cuenta cerrada");
     expect(props.onFailureRefresh).toHaveBeenCalledWith(conflict);
     expect(props.onOpenChange).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
 
     mocks.rejectApprovedPayment.mockResolvedValueOnce({
       ...makeRequest(),
@@ -231,6 +236,35 @@ describe("RejectApprovedPaymentModal", () => {
     props.rerenderModal({ open: false });
     await waitFor(() => expect(trigger).toHaveFocus());
     trigger.remove();
+  });
+
+  it.each(["post", "refresh"] as const)("suprime avisos y callbacks antiguos si cambia la sesión durante %s", async (stage) => {
+    const user = userEvent.setup();
+    let resolve!: () => void;
+    const pending = new Promise<void>((next) => { resolve = next; });
+    const receipt = { id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" as const };
+    mocks.rejectApprovedPayment.mockImplementation(async () => {
+      if (stage === "post") await pending;
+      return receipt;
+    });
+    const onSuccess = vi.fn(async () => { await pending; throw new Error("queue unavailable"); });
+    const complete = vi.fn();
+    const props = renderModal({ onSuccess, captureCommittedCompletion: () => complete });
+    await user.type(await screen.findByRole("textbox", { name: /motivo/i }), "Cuenta cerrada");
+    await user.type(screen.getByRole("textbox", { name: /escribe rechazar/i }), "RECHAZAR");
+    await user.click(screen.getByRole("button", { name: "Rechazar pago" }));
+    if (stage === "refresh") await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    setQueryCacheAuthNamespace("another-session");
+    resolve();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rechazar pago" })).toBeEnabled());
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    expect(props.onFailureRefresh).not.toHaveBeenCalled();
+    if (stage === "post") {
+      expect(complete).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+    }
   });
 
   it("anuncia una sesión ausente, conserva el motivo y solicita refresco autoritativo", async () => {

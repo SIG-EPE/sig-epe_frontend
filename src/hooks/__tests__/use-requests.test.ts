@@ -1204,7 +1204,7 @@ describe("request hook URL helpers", () => {
     });
 
     expect(api.post).toHaveBeenCalledWith(
-      "/requests/req-1/reject-payment",
+      "/requests/req-1/reject-payment?response=receipt",
       { reason: "Cuenta bloqueada" },
       {
         headers: {
@@ -1223,8 +1223,8 @@ describe("request hook URL helpers", () => {
     const { result } = renderHook(() => useRejectApprovedPayment());
     const lease = makePaymentLease("req-1");
 
-    let first!: Promise<PaymentRequest>;
-    let second!: Promise<PaymentRequest>;
+    let first!: ReturnType<ReturnType<typeof useRejectApprovedPayment>["rejectApprovedPayment"]>;
+    let second!: ReturnType<ReturnType<typeof useRejectApprovedPayment>["rejectApprovedPayment"]>;
     act(() => {
       first = result.current.rejectApprovedPayment(
         "req-1",

@@ -37,11 +37,12 @@ import { REQUEST_PAYMENT_STATUS, REQUEST_STATUS } from "@/types/requests";
 import { GIOF_WORK_POOL } from "@/types/giof-work";
 import type {
   PaymentRequest,
-  RejectApprovedPaymentResponse,
+  ReviewActionReceipt,
   RejectBankPaymentResponse,
 } from "@/types/requests";
 import type { GiofWorkLease } from "@/types/giof-work";
 import { useAuthStore } from "@/stores/auth-store";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 
 export const PAYMENT_REJECTION_REASON_MAX_LENGTH = 1000;
 const PAYMENT_REJECTION_CONFIRMATION = "RECHAZAR";
@@ -73,19 +74,21 @@ interface BankRejectionSession {
 }
 
 interface RejectApprovedPaymentModalProps {
+  captureCommittedCompletion?: (requestId: string) => (result: ReviewActionReceipt) => void;
   bankIntent?: boolean;
   onBankSuccess?: (result: RejectBankPaymentResponse) => Promise<void> | void;
   request: PaymentRequest | null;
   lease: GiofWorkLease | null;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, prepaymentCommitted?: boolean) => void;
   onSuccess: (
-    result: RejectApprovedPaymentResponse,
+    result: ReviewActionReceipt,
   ) => Promise<void> | void;
   onFailureRefresh?: (error: unknown) => Promise<void> | void;
 }
 
 export function RejectApprovedPaymentModal({
+  captureCommittedCompletion,
   bankIntent = false,
   onBankSuccess,
   request,
@@ -181,6 +184,13 @@ export function RejectApprovedPaymentModal({
 
   async function submit(values: RejectApprovedPaymentFormValues): Promise<void> {
     const bankSession = bankSessionRef.current;
+    const session = getQueryCacheAuthNamespace();
+    const requestId = request?.id;
+    const isPrepaymentCurrent = (): boolean => {
+      const modal = currentModalRef.current;
+      return session === getQueryCacheAuthNamespace() &&
+        modal.open && !modal.bankIntent && modal.request?.id === requestId;
+    };
     if (submittingRef.current || !request || (bankIntent && bankAttempted)) return;
     if (bankIntent && !bankSession?.isCurrent()) return;
     if (bankIntent && (request.status !== REQUEST_STATUS.PAID ||
@@ -217,19 +227,30 @@ export function RejectApprovedPaymentModal({
           toast.error("El rechazo fue confirmado. Actualiza la cola para ver el estado actual.");
         }
       } else {
+        const complete = captureCommittedCompletion?.(request.id);
         const result = await rejectApprovedPayment(
           request.id,
           { reason: values.reason.trim() },
           lease!,
         );
-        await onSuccess(result);
-        toast.success("Pago rechazado.");
+        if (!isPrepaymentCurrent()) return;
+        complete?.(result);
+        try {
+          await onSuccess(result);
+          if (!isPrepaymentCurrent()) return;
+          toast.success("Pago rechazado.");
+        } catch {
+          if (!isPrepaymentCurrent()) return;
+          toast.warning("El rechazo se guardó, pero no pudimos actualizar la lista. Actualiza la bandeja.");
+        }
       }
       if (bankIntent && !bankSession!.isCurrent()) return;
       form.reset({ reason: "", confirmation: "" });
-      onOpenChange(false);
+      if (bankIntent) onOpenChange(false);
+      else onOpenChange(false, true);
     } catch (error) {
       if (bankIntent && !bankSession!.isCurrent()) return;
+      if (!bankIntent && !isPrepaymentCurrent()) return;
       setSubmitError(bankIntent
         ? `${getBankPaymentRejectionErrorMessage(error)} Actualiza para verificar el resultado antes de volver a intentar.`
         : getApiErrorMessage(error));
@@ -239,7 +260,7 @@ export function RejectApprovedPaymentModal({
         // Conserva el aviso original si la cola está temporalmente inaccesible.
       }
     } finally {
-      if (!bankIntent || bankSession?.isCurrent()) {
+      if (bankIntent ? bankSession?.isCurrent() : isPrepaymentCurrent()) {
         setBankLoading(false);
         submittingRef.current = false;
       }

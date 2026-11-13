@@ -1,5 +1,6 @@
 import { api, ApiRequestError, type ApiDownloadResult } from "@/lib/api-client";
 import { parseWorkbookPreview, parseBusinessWorkbookPreview, type WorkbookPreviewDto, type BusinessWorkbookPreviewDto } from "@/types/workbook-preview";
+import type { ReviewActionResponse, ReviewActionReceipt } from "@/types/requests";
 import {
   resolveSupplierIdentity,
   type SupplierIdentitySource,
@@ -284,11 +285,15 @@ export function parsePaymentRejectionProjection(
   };
 }
 
+export async function rejectApprovedPayment<T extends ReviewActionResponse = "full">(
+  requestId: string, input: RejectApprovedPaymentDto, lease: RejectApprovedPaymentLease, response?: T,
+): Promise<T extends "receipt" ? ReviewActionReceipt : RejectApprovedPaymentResponse>;
 export async function rejectApprovedPayment(
   requestId: string,
   input: RejectApprovedPaymentDto,
   lease: RejectApprovedPaymentLease,
-): Promise<RejectApprovedPaymentResponse> {
+  response?: ReviewActionResponse,
+): Promise<RejectApprovedPaymentResponse | ReviewActionReceipt> {
   const reason = input.reason.trim();
   if (!reason) {
     throw new Error("Ingresa el motivo del rechazo del pago.");
@@ -299,8 +304,8 @@ export async function rejectApprovedPayment(
     );
   }
 
-  return api.post<RejectApprovedPaymentResponse>(
-    `/requests/${requestId}/reject-payment`,
+  return api.post<RejectApprovedPaymentResponse | ReviewActionReceipt>(
+    `/requests/${requestId}/reject-payment${response ? `?response=${response}` : ""}`,
     { reason },
     {
       headers: {
