@@ -27,6 +27,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -75,6 +76,7 @@ import {
   isKnownBankCode,
   isOtherBank,
   isRequestStateConflict,
+  REQUEST_CURRENCY_IMMUTABLE_MESSAGE,
   validateRequestDataForSubmit,
   validateRequestDataForSubmitIssues,
   type RequestSubmitDataWithAllocations,
@@ -897,6 +899,13 @@ export function RequestForm({
     currentRequest?.request_type ?? initialRequest?.request_type ?? requestType;
   const isAdvanceSettlement =
     effectiveRequestType === REQUEST_TYPE.ADVANCE_SETTLEMENT;
+  const persistedCurrency =
+    currentRequest?.currency ?? initialRequest?.currency ?? null;
+  // A saved request keeps its currency; only an unresolved legacy currency stays selectable.
+  const isCurrencyLocked =
+    Boolean(draftId || currentRequest) &&
+    (persistedCurrency === REQUEST_CURRENCY.PEN ||
+      persistedCurrency === REQUEST_CURRENCY.USD);
   const supplierPayeeKey =
     currentRequest?.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT
       ? supplierPayeeConsentKey(currentRequest)
@@ -2182,19 +2191,19 @@ export function RequestForm({
                           onChange={(event) =>
                             field.onChange(event.target.value || null)
                           }
-                          className="h-10 w-full rounded-md border bg-background px-3"
-                          disabled={isBusy}
+                          className="h-10 w-full rounded-md border bg-background px-3 disabled:cursor-not-allowed disabled:opacity-70"
+                          disabled={isBusy || isCurrencyLocked}
                         >
                           <option value="">Pendiente de resolución</option>
                           <option value="PEN">PEN · Soles</option>
                           <option value="USD">USD · Dólares</option>
                         </select>
                       </FormControl>
-                      <p className="text-xs text-muted-foreground">
-                        Cambiar la moneda conserva los montos ingresados. Revisa
-                        las líneas POA y comprobantes; el servidor valida las
-                        dependencias existentes.
-                      </p>
+                      <FormDescription className="text-xs">
+                        {isCurrencyLocked
+                          ? REQUEST_CURRENCY_IMMUTABLE_MESSAGE
+                          : "Cambiar la moneda conserva los montos ingresados. Revisa las líneas POA y comprobantes; el servidor valida las dependencias existentes."}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}

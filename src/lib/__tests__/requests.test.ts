@@ -31,6 +31,8 @@ import {
   getApiErrorMessage,
   getApiErrorMessages,
   getRequestErrorStep,
+  isMonthlyFxReferenceRequiredError,
+  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
   getMissingDocumentMessagesFromError,
   canManageRequestDocuments,
   canStartAdvanceSettlement,
@@ -654,6 +656,40 @@ describe("requests helpers", () => {
       expect(error.body.code).toBe(code);
     },
   );
+
+  it("explains in Spanish that an existing request cannot change currency", () => {
+    const error = new ApiRequestError(400, {
+      statusCode: 400,
+      code: "MONTHLY_FX_CURRENCY_IMMUTABLE",
+      message: "A monthly USD request cannot change currency.",
+      error: "Bad Request",
+      timestamp: "2026-11-13T00:00:00.000Z",
+      path: "/requests/r",
+    });
+    expect(getApiErrorMessage(error)).toBe(
+      "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.",
+    );
+    expect(getRequestErrorStep(error)).toBe("data");
+  });
+
+  it("explains in Spanish who registers a missing monthly FX reference for approval and payment", () => {
+    const error = new ApiRequestError(400, {
+      statusCode: 400,
+      code: "MONTHLY_FX_REFERENCE_REQUIRED",
+      message: "Manager must configure the monthly FX reference for 2026-11 before PAID.",
+      error: "Bad Request",
+      timestamp: "2026-11-13T00:00:00.000Z",
+      path: "/requests/r/payments",
+    });
+    expect(isMonthlyFxReferenceRequiredError(error)).toBe(true);
+    expect(isMonthlyFxReferenceRequiredError(new Error("MONTHLY_FX_REFERENCE_REQUIRED"))).toBe(false);
+    expect(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.APPROVAL).toBe(
+      "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a aprobar la solicitud.",
+    );
+    expect(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT).toBe(
+      "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a registrar el pago.",
+    );
+  });
 
   it("mantiene el fallback documental y no inventa pasos para errores desconocidos", () => {
     expect(getRequestErrorStep(new Error("Falta adjuntar Excel PxQ."))).toBe(

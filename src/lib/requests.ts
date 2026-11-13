@@ -3525,6 +3525,32 @@ interface RequestErrorPolicy {
   step: RequestEditStep;
 }
 
+// The currency of a created request is immutable: POA allocations and receipts
+// are stored in it, and monthly USD requests keep their FX cohort.
+export const REQUEST_CURRENCY_IMMUTABLE_MESSAGE =
+  "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.";
+
+const MONTHLY_FX_REFERENCE_REQUIRED_CODE = "MONTHLY_FX_REFERENCE_REQUIRED";
+const MONTHLY_FX_REFERENCE_REQUIRED_PREFIX =
+  "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual;";
+
+// Approval and payment of a monthly USD request need the month's reference rate.
+export const MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE = {
+  APPROVAL: `${MONTHLY_FX_REFERENCE_REQUIRED_PREFIX} luego vuelve a aprobar la solicitud.`,
+  PAYMENT: `${MONTHLY_FX_REFERENCE_REQUIRED_PREFIX} luego vuelve a registrar el pago.`,
+} as const;
+
+export function isMonthlyFxReferenceRequiredCode(code: unknown): boolean {
+  return code === MONTHLY_FX_REFERENCE_REQUIRED_CODE;
+}
+
+export function isMonthlyFxReferenceRequiredError(error: unknown): boolean {
+  return (
+    error instanceof ApiRequestError &&
+    isMonthlyFxReferenceRequiredCode(error.body.code)
+  );
+}
+
 const REQUEST_ERROR_POLICIES: Readonly<Record<string, RequestErrorPolicy>> = {
   SUPPLIER_IDENTITY_REQUIRED: {
     message:
@@ -3569,6 +3595,10 @@ const REQUEST_ERROR_POLICIES: Readonly<Record<string, RequestErrorPolicy>> = {
   LEGACY_CURRENCY_RESOLUTION_REQUIRED: {
     message:
       "Hay una moneda histórica pendiente de resolución autorizada en la solicitud o sus datos relacionados. No asumas soles; actualiza los datos después de resolverla.",
+    step: REQUEST_EDIT_STEP.DATA,
+  },
+  MONTHLY_FX_CURRENCY_IMMUTABLE: {
+    message: REQUEST_CURRENCY_IMMUTABLE_MESSAGE,
     step: REQUEST_EDIT_STEP.DATA,
   },
   SETTLEMENT_BALANCE_MISMATCH: {

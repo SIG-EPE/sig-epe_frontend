@@ -49,6 +49,8 @@ import {
   getRexanOutcomeLabel,
   getRequestMonthLabel,
   getRequestObserverName,
+  isMonthlyFxReferenceRequiredError,
+  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
   normalizeMoneyAmount,
   REQUEST_TYPE_LABELS,
   type PaymentProofDisplayItem,
@@ -544,9 +546,8 @@ export function RequestDetailPage() {
       await requestDocuments.refetch({ background: true });
     } catch (reviewError) {
       if (request.fx_policy_version === FX_POLICY_VERSION.MONTHLY_V1 &&
-        reviewError instanceof ApiRequestError &&
-        reviewError.body.code === "MONTHLY_FX_REFERENCE_REQUIRED") {
-        setApproveError("Manager configure TC referencial del mes. No se puede aprobar esta solicitud hasta entonces.");
+        isMonthlyFxReferenceRequiredError(reviewError)) {
+        setApproveError(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.APPROVAL);
       } else if (
         reviewError instanceof ApiRequestError &&
         reviewError.status === 400 &&

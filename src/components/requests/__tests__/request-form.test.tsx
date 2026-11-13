@@ -1006,6 +1006,60 @@ describe("supplier is the bank beneficiary", () => {
   );
 });
 
+describe("request currency selector", () => {
+  const immutableCurrencyHelp =
+    "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.";
+
+  it("keeps the selector enabled with the conversion help while creating", () => {
+    render(<RequestForm mode="create" />);
+
+    expect(screen.getByLabelText("Moneda de la solicitud")).toBeEnabled();
+    expect(
+      screen.getByText(/Cambiar la moneda conserva los montos ingresados/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(immutableCurrencyHelp)).not.toBeInTheDocument();
+  });
+
+  it.each([REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED])(
+    "locks the saved currency of an existing %s request and explains what to do",
+    (status) => {
+      render(
+        <RequestForm
+          mode="edit"
+          initialRequest={makePaymentRequest({
+            request_type: REQUEST_TYPE.ADVANCE,
+            status,
+            currency: REQUEST_CURRENCY.USD,
+          })}
+        />,
+      );
+
+      const select = screen.getByLabelText("Moneda de la solicitud");
+      expect(select).toBeDisabled();
+      expect(select).toHaveValue("USD");
+      expect(select).toHaveAccessibleDescription(immutableCurrencyHelp);
+      expect(
+        screen.queryByText(/Cambiar la moneda conserva los montos ingresados/),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps an unresolved legacy currency selectable so it can be resolved", () => {
+    render(
+      <RequestForm
+        mode="edit"
+        initialRequest={makePaymentRequest({
+          request_type: REQUEST_TYPE.ADVANCE,
+          currency: null,
+        })}
+      />,
+    );
+
+    expect(screen.getByLabelText("Moneda de la solicitud")).toBeEnabled();
+    expect(screen.queryByText(immutableCurrencyHelp)).not.toBeInTheDocument();
+  });
+});
+
 describe("saved request type", () => {
   it("keeps the selector enabled for a new unsaved request", () => {
     render(<RequestForm mode="create" />);

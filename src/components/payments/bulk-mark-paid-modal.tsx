@@ -35,7 +35,11 @@ import {
 } from "@/lib/bulk-mark-paid-run-storage";
 import { formatExactMoney, getExactPayablePrincipal } from "@/lib/payment-fx";
 import { getPaymentCompletenessPresentation } from "@/lib/payment-completeness";
-import { getRequestDisplayCode } from "@/lib/requests";
+import {
+  getRequestDisplayCode,
+  isMonthlyFxReferenceRequiredCode,
+  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+} from "@/lib/requests";
 import {
   BULK_PAYMENT_RESULT_STATUS,
   type BulkMarkPaidResponse,
@@ -402,7 +406,10 @@ export function BulkMarkPaidModal({
                       </p>
                       {result ? (
                         <p>
-                          {result.message} ({result.code})
+                          {isMonthlyFxReferenceRequiredCode(result.code)
+                            ? MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT
+                            : result.message}{" "}
+                          ({result.code})
                         </p>
                       ) : null}
                       {!result &&
