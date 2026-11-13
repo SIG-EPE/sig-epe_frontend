@@ -7,7 +7,7 @@ import { emptyRefund, refundProof, refundReadFacts } from "@/test-utils/global-r
 import { canDeclareRenditionZeroExpense } from "@/hooks/use-requests";
 import { useAuthStore } from "@/stores/auth-store";
 import { REQUEST_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type PaymentRequest, type RequestDocument, type RequestRenditionReport } from "@/types/requests";
-import type { PatchGlobalRefundInput } from "@/types/global-refund";
+import type { PatchGlobalRefundEvidenceInput, PatchGlobalRefundInput } from "@/types/global-refund";
 
 const mocks = vi.hoisted(() => ({
   data: null as GlobalRefundRead | null, error: null as string | null, loading: false,
@@ -25,8 +25,8 @@ vi.mock("@/lib/rendition-report-readiness", () => ({ getRenditionReportReadiness
 vi.mock("@/hooks/use-requests", async original => ({
   ...await original<typeof import("@/hooks/use-requests")>(),
   useRequestRenditionReport: () => ({ report: mocks.report, isLoading: false, isRefreshing: false, error: null, refetch: vi.fn(), refetchOrThrow: mocks.refetchReport }),
-  useRequestDocuments: () => ({ documents: mocks.documents, isLoading: false, isRefreshing: false, error: null, refetch: vi.fn() }),
-  useRequestReceiptReviews: () => ({ receipts: [], error: null, refetch: vi.fn() }),
+  useRequestDocuments: () => ({ documents: mocks.documents, hasFetched: true, isLoading: false, isRefreshing: false, error: null, refetch: vi.fn() }),
+  useRequestReceiptReviews: () => ({ receipts: [], hasFetched: true, isLoading: false, isRefreshing: false, error: null, refetch: vi.fn() }),
   useRequestRenditionReportActions: () => ({ isLoading: false, upsertLineReturn: mocks.upsertLineReturn, deleteLineReturn: mocks.deleteLineReturn, generateReport: mocks.generateReport }),
 }));
 
@@ -36,6 +36,10 @@ function actor(id = "owner", role = "GIOF_GESTOR") {
 function assignedWork(assigneeId = "owner"): NonNullable<PaymentRequest["giof_work"]> {
   return { pool: "REXAN", assigneeId, assignmentVersion: "1", canAcquire: false, canEdit: true, readOnly: false, lease: null };
 }
+
+/** The G2 editor exposes Save only when the actor may write the refund. */
+const saveButton = () => screen.queryByRole("button", { name: "Guardar devolución" });
+const permanentProof = (id: string) => refundProof(id, { upload_status: "PERMANENT", original_filename: `${id}.pdf`, safe_filename: `${id}.pdf` });
 
 function request(): PaymentRequest {
   return {
@@ -59,6 +63,10 @@ function current(): GlobalRefundRead {
     can_finalize: true, accepted_rows_coherent: true, coherence: { state: "COHERENT", accepted_rows_coherent: true, rows: [] },
     can_generate_report: true, can_send: false, export_blocker: null,
     movements: [{ id: "movement-hidden", operation_reference: null, actual_amount: "10.00", justification: "Transferencia declarada", document_ids: ["proof-hidden"], splits: [] }] };
+}
+/** Evidence contract v2 is the only writable contract for new bank transfers. */
+function writableRefund(): GlobalRefundRead {
+  return { ...emptyRefund(), evidence_capability: { supported_versions: [1, 2], readable_versions: [1, 2], writable_versions: [2], storage_state: "READY", rollout_ready: true } };
 }
 function legacyRead(): GlobalRefundRead {
   return { ...refundReadFacts(), sources: refundReadFacts().sources.map(source => ({ ...source, registered_return_amount: null, remaining_return_amount: null })),
@@ -134,11 +142,23 @@ describe("C2a real structured card gateway", () => {
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
   });
 
-  it.each([REXAN_OUTCOME.EXACT, REXAN_OUTCOME.EXCESS])("does not introduce the refund panel for %s without active global data", (outcome) => {
-    mocks.outcome = outcome;
-    mocks.report!.allocation_coverage = [];
+  it.each([["EXACT", REXAN_OUTCOME.EXACT], ["EXCESS", REXAN_OUTCOME.EXCESS]] as const)("server %s outcome without operations shows no refund required and no editor", (currentOutcome, outcome) => {
+    actor(); mocks.outcome = outcome; mocks.report!.allocation_coverage = [];
+    mocks.data = { ...emptyRefund(), required: "0.00", pending: "0.00", current_outcome: currentOutcome };
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.queryByRole("region", { name: "Devolución global" })).not.toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Devolución global" });
+    expect(summary).toHaveAttribute("aria-busy", "false");
+    expect(within(summary).getByText("No requiere devolución")).toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Registro de operaciones bancarias" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the refund panel busy while the G2 read is still unknown", () => {
+    actor(); mocks.outcome = REXAN_OUTCOME.EXACT; mocks.report!.allocation_coverage = [];
+    render(<StructuredRenditionReportCard request={request()} />);
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("No requiere devolución")).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
   });
 
   it("preserves reimbursement line controls outside the REXAN scope", () => {
@@ -157,7 +177,7 @@ describe("C2a real structured card gateway", () => {
     mocks.data = { ...current(), refund_id: null, movements: [], revision: "0" };
     mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(Boolean(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ }))).toBe(writable);
+    expect(Boolean(saveButton())).toBe(writable);
   });
 
   it.each([REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED].flatMap(status =>
@@ -167,7 +187,7 @@ describe("C2a real structured card gateway", () => {
     const ownRequest = { ...request(), status, giof_work: assigned ? assignedWork() : undefined };
     expect(canDeclareRenditionZeroExpense(ownRequest)).toBe(false);
     render(<StructuredRenditionReportCard request={ownRequest} />);
-    expect(screen.getByRole("button", { name: /Agregar (otra )?operación$/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Justificación línea C" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
     expect(screen.queryByText(/Solo lectura: tu contexto/)).not.toBeInTheDocument();
   });
@@ -175,7 +195,7 @@ describe("C2a real structured card gateway", () => {
   it.each(["ADMIN_SISTEMA", "GIOF_GESTOR", "GIOF_MANAGER"])("foreign assigned %s cannot write another request", role => {
     actor("operator", role); mocks.data = emptyRefund(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={{ ...request(), giof_work: assignedWork("operator") }} />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Guardar devolución" })).not.toBeInTheDocument();
     expect(api.patch).not.toHaveBeenCalled();
   });
@@ -183,26 +203,26 @@ describe("C2a real structured card gateway", () => {
   it.each([REQUEST_STATUS.PAID, REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.APPROVED])("owner GIOF cannot edit immutable root %s", status => {
     actor(); mocks.data = emptyRefund(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={{ ...request(), status }} />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
   });
 
   it.each(["EXPORTED", "SUBMITTED", "EXPORT_FAILED"])("DRAFT owner GIOF cannot edit locked report %s", status => {
     actor(); mocks.data = emptyRefund(); mocks.report!.status = status; mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={{ ...request(), status: REQUEST_STATUS.DRAFT }} />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
   });
 
   it("outer readOnly still denies owner GIOF editing", () => {
     actor(); mocks.data = emptyRefund(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} readOnly />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Guardar devolución" })).not.toBeInTheDocument();
   });
 
   it.each([REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.APPROVED, REQUEST_STATUS.PAID, REQUEST_STATUS.CLOSED])("owner ADMIN cannot edit immutable root %s", status => {
     actor("owner", "ADMIN_SISTEMA"); mocks.data = current(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={{ ...request(), status }} />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Guardar devolución" })).not.toBeInTheDocument();
     expect(api.patch).not.toHaveBeenCalled();
   });
@@ -223,34 +243,42 @@ describe("C2a real structured card gateway", () => {
   });
 
   it.each([false, true])("real parent shows one4/6 card list with readOnly=%s", readOnly => {
-    actor(); mocks.report!.allocation_coverage = []; mocks.documents = [refundProof("proof1"), refundProof("proof2")];
+    actor(); mocks.report!.allocation_coverage = []; mocks.documents = [permanentProof("proof1"), permanentProof("proof2")];
     mocks.data = { ...current(), movements: ["4.00", "6.00"].map((amount, index) => ({
       id: `movement${index + 1}`, actual_amount: amount, operation_reference: null, justification: "Saldo",
       document_ids: [`proof${index + 1}`], splits: [],
     })) };
     render(<StructuredRenditionReportCard request={request()} readOnly={readOnly} />);
     const summary = screen.getByRole("region", { name: "Devolución global" });
-    expect(summary.querySelectorAll("details")).toHaveLength(2);
-    const second = within(summary).getByText(/^Operación 2:/).closest("details")!;
-    fireEvent.click(second.querySelector("summary")!);
-    expect(within(summary).getAllByText(/^Operación 1:/)).toHaveLength(1);
-    expect(within(summary).getAllByText(/^Operación 2:/)).toHaveLength(1);
     if (readOnly) {
-      expect(within(summary).queryByLabelText(/Importe operación/)).not.toBeInTheDocument();
+      expect(summary.querySelectorAll("details")).toHaveLength(2);
+      const second = within(summary).getByText(/^Operación 2:/).closest("details")!;
+      fireEvent.click(second.querySelector("summary")!);
+      expect(within(summary).getAllByText(/^Operación 1:/)).toHaveLength(1);
+      expect(within(summary).getAllByText(/^Operación 2:/)).toHaveLength(1);
+      expect(within(summary).queryByLabelText(/Importe transferencia/)).not.toBeInTheDocument();
       expect(within(summary).queryByRole("checkbox", { hidden: true })).not.toBeInTheDocument();
     } else {
-      expect(within(second).getByLabelText("Importe operación 2")).toHaveValue("6.00");
-      expect(within(second).getByRole("button", { name: "Quitar operación 2" })).toBeInTheDocument();
+      // The writable editor replaces the read-only cards with one bank-transfer dialog.
+      fireEvent.click(within(summary).getByRole("button", { name: "Gestionar transferencias" }));
+      const dialog = screen.getByRole("dialog", { name: "Transferencias bancarias" });
+      expect(within(dialog).getByText("Transferencia 1")).toBeInTheDocument();
+      expect(within(dialog).getByText("Transferencia 2")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Quitar transferencia 2" })).toBeInTheDocument();
     }
     expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it.each([REXAN_OUTCOME.EXACT, REXAN_OUTCOME.EXCESS])("owner GIOF cannot edit outside DEVOLUCION preview: %s", outcome => {
-    actor(); mocks.data = current(); mocks.outcome = outcome; mocks.report!.allocation_coverage = [];
+  it.each([["EXACT", REXAN_OUTCOME.EXACT], ["EXCESS", REXAN_OUTCOME.EXCESS]] as const)("owner GIOF keeps saved operations editable under %s so they can be retired", (currentOutcome, outcome) => {
+    actor(); mocks.outcome = outcome; mocks.report!.allocation_coverage = []; mocks.documents = [permanentProof("proof-hidden")];
+    mocks.data = { ...current(), required: "0.00", pending: "0.00", status: "CONFLICT", blockers: ["GLOBAL_REFUND_OVER_REGISTERED"], current_outcome: currentOutcome };
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Operaciones guardadas (solo lectura)")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Importe operación/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No requiere devolución")).not.toBeInTheDocument();
+    expect(screen.queryByText("Operaciones guardadas (solo lectura)")).not.toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Gestionar transferencias" }));
+    expect(within(screen.getByRole("dialog", { name: "Detalles bancarios" })).getByRole("button", { name: "Quitar transferencia 1" })).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -258,40 +286,49 @@ describe("C2a real structured card gateway", () => {
   ])("owner GIOF remains blocked by source/snapshot requirements %j", facts => {
     actor(); mocks.data = { ...emptyRefund(), ...facts }; mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("button", { name: /Agregar (otra )?operación$/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Justificación línea C" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
     expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("owner GIOF starts an absent aggregate, selects stored proofs and saves the total once with CAS and readback", async () => {
-    actor(); mocks.data = emptyRefund(); mocks.report!.allocation_coverage = [];
-    mocks.documents = [refundProof("proof1"), refundProof("proof2")];
+    actor(); mocks.data = writableRefund(); mocks.report!.allocation_coverage = [];
+    mocks.documents = [permanentProof("proof1"), permanentProof("proof2")];
     mocks.refetchAfterWrite.mockImplementation(async () => {
       const body = vi.mocked(api.patch).mock.calls[0][1] as PatchGlobalRefundInput;
-      return { ...emptyRefund(), refund_id: "refund", revision: "1", registered: "60.00", pending: "40.00",
+      return { ...writableRefund(), refund_id: "refund", revision: "1", registered: "60.00", pending: "40.00",
         movements: body.movements.map(row => ({ ...row, operation_reference: row.operation_reference ?? null,
           splits: row.splits.map(split => ({ ...split, amount_pen: split.amount })) })) };
     });
     render(<StructuredRenditionReportCard request={request()} />);
-    fireEvent.click(screen.getByRole("button", { name: /Agregar (otra )?operación$/ }));
-    fireEvent.change(screen.getByLabelText("Importe operación 1"), { target: { value: "60" } });
-    fireEvent.change(screen.getByLabelText("Justificación operación 1"), { target: { value: "Saldo no utilizado" } });
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: /^Constancia 1 operación 1:/ }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /^Constancia 2 operación 1:/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Completar distribución operación 1" }));
+    for (const code of ["C", "D"]) {
+      fireEvent.click(screen.getByRole("button", { name: `Justificación línea ${code}` }));
+      fireEvent.change(screen.getByLabelText("Justificación por fuente"), { target: { value: "Saldo no utilizado" } });
+      fireEvent.click(screen.getByRole("button", { name: "Aplicar al borrador" }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar constancias generales" }));
+    for (const id of ["proof1", "proof2"]) fireEvent.click(screen.getByRole("checkbox", { name: `Seleccionar ${id}.pdf` }));
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar selector" }));
+    fireEvent.change(screen.getByLabelText("Importe asignado C"), { target: { value: "50" } });
+    fireEvent.change(screen.getByLabelText("Importe asignado D"), { target: { value: "10" } });
     expect(screen.getByText(/Total de la devolución.*S\/ 60.00/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
     await screen.findByText("Devolución guardada");
     expect(api.patch).toHaveBeenCalledOnce();
-    const body = vi.mocked(api.patch).mock.calls[0][1] as PatchGlobalRefundInput;
-    expect(body).toEqual({ expected_report_revision: "a".repeat(64), expected_refund_revision: "0", idempotency_key: expect.stringMatching(/^[a-f0-9-]{36}$/),
-      movements: [{ id: expect.any(String), actual_amount: "60.00", justification: "Saldo no utilizado",
-        document_ids: ["proof1", "proof2"], splits: [
-          { source_allocation_id: "source-C", origin_execution_id: "execution-C", amount: "50.00" },
-          { source_allocation_id: "source-D", origin_execution_id: "execution-D", amount: "10.00" },
-        ] }], remove_movement_ids: [] });
+    const body = vi.mocked(api.patch).mock.calls[0][1] as PatchGlobalRefundEvidenceInput;
+    expect(body).toMatchObject({ expected_report_revision: "a".repeat(64), expected_refund_revision: "0", evidence_contract_version: 2, remove_movement_ids: [] });
+    expect(body.idempotency_key).toMatch(/^[a-f0-9-]{36}$/);
+    expect(body.movements).toHaveLength(1);
+    expect(body.movements[0]).toMatchObject({ actual_amount: "60.00", splits: [
+      { source_allocation_id: "source-C", origin_execution_id: "execution-C", amount: "50.00" },
+      { source_allocation_id: "source-D", origin_execution_id: "execution-D", amount: "10.00" },
+    ] });
+    expect(body.movements[0].document_coverage).toEqual([
+      { document_id: "proof1", scope: "GLOBAL", source_allocation_ids: [] },
+      { document_id: "proof2", scope: "GLOBAL", source_allocation_ids: [] },
+    ]);
     expect(mocks.refetchAfterWrite).toHaveBeenCalledOnce(); expect(mocks.refetchReport).toHaveBeenCalledOnce();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -299,7 +336,7 @@ describe("C2a real structured card gateway", () => {
   it("explicit readonly card denies owner editing without changing legacy history", () => {
     useAuthStore.setState({ user: { id: "owner", firstName: "Actor", lastName: "Prueba", email: null, documentNumber: "synthetic", role: { code: "SOLICITANTE_EPE", name: "Solicitante" }, onboardingCompleted: true, authSource: "LOCAL" }, accessToken: "synthetic" });
     mocks.data = current(); render(<StructuredRenditionReportCard request={request()} readOnly />);
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Editar devolución|Guardar devolución de línea|Quitar registro de devolución/ })).not.toBeInTheDocument();
     expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
   });
@@ -309,7 +346,7 @@ describe("C2a real structured card gateway", () => {
     mocks.data = legacyRead();
     render(<StructuredRenditionReportCard request={{ ...request(), status }} />);
     expect(screen.queryByRole("button", { name: "Preparar conciliación explícita" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Editar devolución|Guardar devolución de línea|Quitar registro de devolución/ })).not.toBeInTheDocument();
   });
 
@@ -325,7 +362,8 @@ describe("C2a real structured card gateway", () => {
   it("legacy presence blocks exact outcome even before GET reports legacy_blocked", () => {
     mocks.outcome = REXAN_OUTCOME.EXACT;
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("region", { name: "Conciliación de registros anteriores" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
   });
 
@@ -333,6 +371,6 @@ describe("C2a real structured card gateway", () => {
     mocks.data = { ...current(), refund_id: null, movements: [], revision: "0" };
     render(<StructuredRenditionReportCard request={request()} />);
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /Agregar (otra )?operación$/ })).not.toBeInTheDocument();
+    expect(saveButton()).not.toBeInTheDocument();
   });
 });

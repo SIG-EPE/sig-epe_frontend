@@ -54,9 +54,12 @@ fuentes, además del campo de referencia. El editor no se presenta como utilizab
   sesión/rol y desmontaje; rotación de token en la misma sesión no cancela lectura.
 - Resumen requerido/registrado/pendiente usa solo valores backend, moneda nativa.
   No reconstruye principal pagado desde `relatedRequest.requested_amount`.
-- RETURN muestra una devolución general, no una devolución nueva por POA. Si hay
-  agregado activo con resultado EXACT/EXCESS, conserva operaciones y muestra el
-  conflicto del servidor. Sin agregado activo no agrega panel a EXACT/EXCESS.
+- RETURN muestra una devolución general, no una devolución nueva por POA. El
+  resultado (`current_outcome`/`required`) viene del servidor. En EXACT/EXCESS sin
+  operaciones el panel muestra «No requiere devolución» sin editor; con operaciones
+  guardadas las conserva, muestra el conflicto del servidor y el dueño puede
+  editarlas para retirarlas. Mientras la lectura G2 no llega, el panel queda
+  `aria-busy="true"` y no afirma un resultado.
 - Registros anteriores visibles en solo lectura, sin adopción/conversión implícita.
   `legacy_blocked` muestra `GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED`; no nuevo Save.
 - 503 `GLOBAL_REFUND_NOT_READY`: configuración pendiente, sin ceros ni fallback
