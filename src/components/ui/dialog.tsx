@@ -187,10 +187,10 @@ export function DialogContent({
             disabled={closeDisabled}
             className={cn(
               buttonVariants({ variant: "ghost" }),
-              "absolute right-4 top-4 min-h-11 min-w-11 shrink-0 p-0",
+              // Native disabled blocks the click; keep pointer events so the hint shows on hover.
+              "absolute right-4 top-4 min-h-11 min-w-11 shrink-0 p-0 disabled:pointer-events-auto",
             )}
             aria-label="Cerrar"
-            aria-disabled={closeDisabled}
             title={closeDisabled ? "Espera a que termine la carga" : "Cerrar"}
           >
             <X className="h-4 w-4" />

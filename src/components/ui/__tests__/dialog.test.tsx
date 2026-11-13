@@ -105,6 +105,14 @@ describe("Dialog", () => {
       </Dialog>,
     );
     const dialog = await screen.findByRole("dialog", { name: "Carga protegida" });
+    const close = screen.getByRole("button", { name: "Cerrar" });
+    // Native disabled blocks the click; pointer events stay on so the hint shows on hover.
+    expect(close).toBeDisabled();
+    expect(close).toHaveAttribute("title", "Espera a que termine la carga");
+    expect(close).toHaveClass("disabled:pointer-events-auto");
+    expect(close).not.toHaveClass("disabled:pointer-events-none");
+    expect(close).not.toHaveAttribute("aria-disabled");
+    await user.click(close);
     await user.keyboard("{Escape}");
     await user.click(dialog.parentElement?.firstElementChild as Element);
     assert.equal(handleOpenChange.mock.calls.length, 0);

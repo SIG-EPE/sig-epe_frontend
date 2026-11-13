@@ -21,7 +21,9 @@ it("mantiene foco y click habilitado, y bloquea botones deshabilitados", async (
 it("preserva enlaces asChild y estados aria-disabled", () => {
   render(<Button asChild><a href="/requests" aria-disabled="true">Solicitudes</a></Button>);
   expect(screen.getByRole("link", { name: "Solicitudes" })).toHaveAttribute("href", "/requests");
-  expect(screen.getByRole("link")).toHaveClass("aria-disabled:pointer-events-none", "aria-disabled:cursor-not-allowed");
+  // aria-disabled must keep pointer events so the not-allowed cursor and title still show on hover.
+  expect(screen.getByRole("link")).toHaveClass("aria-disabled:cursor-not-allowed");
+  expect(screen.getByRole("link")).not.toHaveClass("aria-disabled:pointer-events-none");
 });
 
 it("aplica cursor y hover al botón nativo de archivo sin alterar otros inputs", () => {
