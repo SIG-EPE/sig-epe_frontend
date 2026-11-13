@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditRequestPage } from "@/components/requests/edit-request-page";
+import { useAuthStore } from "@/stores/auth-store";
 import { REQUEST_CURRENCY, REQUEST_STATUS, REQUEST_TYPE, type PaymentRequest, type SettlementContextResponse } from "@/types/requests";
 
 const mocks = vi.hoisted(() => ({
@@ -12,12 +13,14 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   refetchRequest: vi.fn(),
   refetchSettlementContext: vi.fn(),
+  query: "",
+  formProps: null as { presentationContext?: string } | null,
 }));
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "request-1" }),
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mocks.query),
 }));
 
 vi.mock("@/hooks/use-requests", () => ({
@@ -29,9 +32,10 @@ vi.mock("@/hooks/use-request-editor", () => ({
 }));
 
 vi.mock("@/components/requests/request-form", () => ({
-  RequestForm: (props: { onRequestStateConflict?: () => Promise<void> }) => (
-    <button data-testid="request-form" onClick={() => void props.onRequestStateConflict?.()}>Simular conflicto</button>
-  ),
+  RequestForm: (props: { onRequestStateConflict?: () => Promise<void>; presentationContext?: string }) => {
+    mocks.formProps = props;
+    return <button data-testid="request-form" onClick={() => void props.onRequestStateConflict?.()}>Simular conflicto</button>;
+  },
 }));
 
 function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
@@ -114,6 +118,8 @@ function makeSettlementContext(): SettlementContextResponse {
 }
 
 beforeEach(() => {
+  mocks.query = "";
+  mocks.formProps = null;
   mocks.request = null;
   mocks.settlementContext = null;
   mocks.settlementContextError = null;
@@ -124,6 +130,22 @@ beforeEach(() => {
 });
 
 describe("EditRequestPage", () => {
+  it.each([
+    ["SOLICITANTE_EPE", "context=operational", "requester"],
+    ["SOLICITANTE_EPE", "mode=process", "requester"],
+    ["SOLICITANTE_EPE", "", "requester"],
+    ["GIOF_GESTOR", "context=operational", "giof"],
+    ["GIOF_GESTOR", "context=personal", "requester"],
+  ])("derives the report audience of owner %s from the role, URL %s", (role, query, expected) => {
+    useAuthStore.setState({ user: { id: "user-1", firstName: "Persona", lastName: "Prueba", email: null, documentNumber: "00000000",
+      role: { code: role, name: role }, onboardingCompleted: true, authSource: "LOCAL" } });
+    mocks.query = query;
+    mocks.request = makeRequest();
+    mocks.settlementContext = makeSettlementContext();
+    render(<EditRequestPage />);
+    expect(mocks.formProps?.presentationContext).toBe(expected);
+  });
+
   it("usa encabezado contextual para edición REXAN", () => {
     mocks.request = makeRequest();
     mocks.settlementContext = makeSettlementContext();

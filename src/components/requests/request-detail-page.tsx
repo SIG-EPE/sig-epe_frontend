@@ -19,7 +19,7 @@ import { useAutoAcquireGiofWorkLease } from "@/hooks/use-giof-work";
 import { useDriveProjectionPolling } from "@/hooks/use-drive-projection-polling";
 import { getQueryCacheAuthNamespace } from '@/lib/query-cache';
 import { GiofWorkStatus } from "@/components/giof-work/giof-work-controls";
-import { canEditAssignedGiofWork, canManageGiofAssignments, canOperateAssignedGiofWork, canRetryGiofWork, isGiofOperationalRole } from "@/lib/role-capabilities";
+import { canEditAssignedGiofWork, canManageGiofAssignments, canOperateAssignedGiofWork, canRetryGiofWork, getReportPresentationContext, isGiofOperationalRole } from "@/lib/role-capabilities";
 import { ROUTES } from "@/lib/constants";
 import {
   canCorrectObservedRequest,
@@ -598,6 +598,11 @@ export function RequestDetailPage() {
     }
   }
 
+  // Both cards present the same generated report, so they must agree on its audience.
+  const reportPresentationContext = getReportPresentationContext(roleCode, {
+    isOwner: request.requester_id === user?.id, context: searchParams.get("context"), mode: searchParams.get("mode"),
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -848,10 +853,10 @@ export function RequestDetailPage() {
         </Card>
       )}
 
-      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly presentationContext={!isPersonalContext && (searchParams.get("context") === "operational" || shouldProcess) ? "giof" : request.requester_id === user?.id ? "requester" : "giof"} reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
+      {isAdvanceSettlement && <StructuredRenditionReportCard request={request} readOnly presentationContext={reportPresentationContext} reportResource={structuredReportState} documentsResource={requestDocuments} receiptsResource={requestReceipts} />}
 
       <RequestDocumentsCard request={request} readOnly documentsResource={requestDocuments} receiptsResource={requestReceipts} reportResource={isAdvanceSettlement ? structuredReportState : undefined}
-        presentationContext={!isPersonalContext && (searchParams.get("context") === "operational" || shouldProcess) ? "giof" : request.requester_id === user?.id ? "requester" : undefined} />
+        presentationContext={reportPresentationContext} />
       {showExtraManagement && request.status !== "DRAFT" && <RequestExtraDocumentsModal
         key={`${request.id}:${user?.id}:${roleCode}:${searchParams.get("manageExtra")}`}
         initialOpen={searchParams.get("manageExtra") === "1"}

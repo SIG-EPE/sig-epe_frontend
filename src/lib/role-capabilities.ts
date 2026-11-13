@@ -71,6 +71,19 @@ export function isGiofOperationalRole(roleCode?: string | null): roleCode is Rol
   return hasRoleCapability(roleCode, ROLE_CAPABILITY.GIOF_OPERATIONAL_EXECUTE);
 }
 
+/**
+ * Who a generated report is presented to: "giof" shows the Drive link, "requester" the read-only preview.
+ * The role decides; `context`/`mode` from the URL can only narrow a GIOF actor, never widen another role.
+ */
+export function getReportPresentationContext(roleCode: string | null | undefined, { isOwner, context, mode }: {
+  isOwner: boolean; context: string | null; mode: string | null;
+}): "giof" | "requester" | undefined {
+  const personal = context === "personal";
+  const operational = !personal && (context === "operational" || mode === "process");
+  if (isGiofOperationalRole(roleCode) && !personal && (operational || !isOwner)) return "giof";
+  return isOwner ? "requester" : undefined;
+}
+
 export function isGiofManagerRole(roleCode?: string | null): boolean {
   return hasRoleCapability(roleCode, ROLE_CAPABILITY.GIOF_MEMBERSHIP_MANAGE);
 }

@@ -310,11 +310,18 @@ describe("RequestDetailPage contrato DETAIL y flujo de lectura", () => {
     ["GIOF_GESTOR", "mode=process", "user-1", "giof"],
     ["ADMIN_SISTEMA", "", "user-1", "requester"],
     ["GIOF_GESTOR", "", "another-owner", "giof"],
+    // The URL can only narrow the audience: a requester never gets the GIOF Drive link.
+    ["SOLICITANTE_EPE", "context=operational", "user-1", "requester"],
+    ["SOLICITANTE_EPE", "mode=process", "user-1", "requester"],
+    ["ADMIN_SISTEMA", "context=operational", "another-owner", undefined],
+    ["AUDITOR_DIRECCION", "", "another-owner", undefined],
   ])("propagates actual report audience: %s %s %s", (role, query, owner, expected) => {
     mocks.role = role; mocks.query = query;
     loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, requester_id: owner }));
     render(<RequestDetailPage />);
     expect(mocks.reportCard).toHaveBeenLastCalledWith(expect.objectContaining({ presentationContext: expected, readOnly: true }));
+    // Both cards present the same generated report, so they share one audience.
+    expect((mocks.documentsCard.mock.lastCall?.[0] as { presentationContext?: string }).presentationContext).toBe(expected);
   });
 
   it.each(["DRAFT", "SUBMITTED", "OBSERVED", "PAID", "BANK_REJECTED"] as const)("%s preserva datos bancarios, POA raíz y documentos readonly", (status) => {

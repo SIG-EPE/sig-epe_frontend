@@ -10,7 +10,7 @@ import { ROUTES } from "@/lib/constants";
 import { getRequestEditStep, REQUEST_EDIT_STEP } from "@/lib/requests";
 import { REQUEST_STATUS, REQUEST_TYPE } from "@/types/requests";
 import { useAuthStore } from "@/stores/auth-store";
-import { canEditAssignedGiofWork, isGiofOperationalRole } from "@/lib/role-capabilities";
+import { canEditAssignedGiofWork, getReportPresentationContext, isGiofOperationalRole } from "@/lib/role-capabilities";
 import { RequestForm } from "./request-form";
 
 export function EditRequestPage() {
@@ -118,7 +118,7 @@ export function EditRequestPage() {
       )}
 
       <RequestForm
-        presentationContext={searchParams.get("context") === "operational" || (searchParams.get("context") !== "personal" && searchParams.get("mode") === "process") ? "giof" : isOwner ? "requester" : "giof"}
+        presentationContext={getReportPresentationContext(user?.role?.code, { isOwner, context: searchParams.get("context"), mode: searchParams.get("mode") })}
         initialRequest={request}
         mode="edit"
         activeStep={activeStep}
