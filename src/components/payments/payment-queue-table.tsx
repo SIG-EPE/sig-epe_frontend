@@ -455,7 +455,7 @@ export function PaymentQueueTable({
                       />
                       {isRexanExcessRequest(request) && (
                         <span className="text-xs font-normal text-muted-foreground">
-                          Saldo REXAN
+                          Saldo de rendición
                         </span>
                       )}
                     </div>
@@ -636,7 +636,7 @@ export function PaymentQueueTable({
                             onClick={() => onRetryRexanActivation(request)}
                             data-testid="retry-rexan-button"
                           >
-                            Reintentar REXAN
+                            Reintentar rendición
                           </Button>
                         )}
                       {(request.status === REQUEST_STATUS.PAID ||

@@ -688,7 +688,7 @@ describe("controles GIOF", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Seguimiento de pago pendiente: datos, constancia o activación REXAN",
+        "Seguimiento de pago pendiente: datos, constancia o activación de rendición",
       ),
     ).toBeInTheDocument();
     expect(

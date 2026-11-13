@@ -1935,9 +1935,9 @@ const OPERATION_NOTES: Partial<Record<RequestDocumentCategory, string>> = {
   [REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF]:
     "Operación de pago en APPROVED o PAID por GIOF gestor/manager o admin, sujeta a asignación y controles del servidor; no es una carga genérica.",
   [REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT]:
-    "En REXAN se genera desde la acción de informe, no se adjunta manualmente; en anticipo/reembolso el selector anterior sigue sujeto al servidor.",
+    "En la rendición se genera desde la acción de informe, no se adjunta manualmente; en anticipo/reembolso el selector anterior sigue sujeto al servidor.",
   [REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF]:
-    "En REXAN se adjunta desde la línea POA de devolución; en anticipo/reembolso el selector anterior sigue sujeto al servidor.",
+    "En la rendición se adjunta desde la línea POA de devolución; en anticipo/reembolso el selector anterior sigue sujeto al servidor.",
   [REQUEST_DOCUMENT_CATEGORY.PXQ]:
     "Anticipo: un PXQ activo por solicitud, general o de cualquier línea POA.",
   [REQUEST_DOCUMENT_CATEGORY.RECEIPT]:
@@ -2858,7 +2858,7 @@ export function getPaymentRexanStatusLabel(
   status?: string | null,
   preserveLegacyCopy = true,
 ): string {
-  if (!status) return "REXAN no informado";
+  if (!status) return "Estado de rendición no informado";
   return formatRexanActivationStatus(status, preserveLegacyCopy);
 }
 

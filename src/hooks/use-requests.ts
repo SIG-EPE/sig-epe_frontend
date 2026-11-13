@@ -636,7 +636,7 @@ export function useRetryRexanActivation() {
       const nextError =
         e instanceof Error
           ? e
-          : new Error("No se pudo reintentar la activación REXAN");
+          : new Error("No se pudo reintentar la activación de rendición");
       setError(nextError);
       throw e;
     } finally {

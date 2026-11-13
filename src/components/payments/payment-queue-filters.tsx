@@ -450,7 +450,7 @@ export function PaymentQueueFilters({
             </select>
           </label>
           <label className="space-y-1 text-sm">
-            Estado REXAN
+            Estado de rendición
             <select
               className="block h-9 w-full rounded-md border bg-background px-3"
               value={filters.rexan_status ?? "ALL"}
@@ -464,7 +464,7 @@ export function PaymentQueueFilters({
                 })
               }
             >
-              <option value="ALL">Todos los estados REXAN</option>
+              <option value="ALL">Todos los estados de rendición</option>
               {Object.values(PAYMENT_REXAN_STATUS).map((value) => (
                 <option key={value} value={value}>
                   {formatRexanActivationStatus(value)}

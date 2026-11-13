@@ -96,7 +96,7 @@ describe("existing payment queue bank controls", () => {
     expect(screen.queryByRole("button", { name: "Rechazar por el banco" })).not.toBeInTheDocument();
     if (status === "BANK_REJECTED") {
       expect(screen.getByText("Rechazado por el banco")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Completar pago|Registrar pago|Reintentar REXAN/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Completar pago|Registrar pago|Reintentar rendición/ })).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Ver solicitud" })).toBeInTheDocument();
     }
     expect(request.status).toBe("PAID");

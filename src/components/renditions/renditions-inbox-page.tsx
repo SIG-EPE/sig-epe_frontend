@@ -239,7 +239,7 @@ export function RenditionsInboxPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Bandeja de Rendiciones</h1>
           <p className="text-muted-foreground">
-            Da seguimiento a anticipos pagados, fechas límite y solicitudes REXAN vinculadas.
+            Da seguimiento a anticipos pagados, fechas límite y rendiciones vinculadas.
           </p>
         </div>
       </div>
@@ -350,7 +350,7 @@ export function RenditionsInboxPage() {
               {isExporting && <Button type="button" variant="ghost" onClick={() => exportControllerRef.current?.abort()}>Cancelar descarga</Button>}
               <span id="renditions-export-state" role={isExporting ? "status" : undefined}
                 aria-live="polite" className={isExporting ? "text-sm text-muted-foreground" : "sr-only"}>
-                {isExporting ? "Preparando el Excel. La cancelación es best-effort." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última REXAN vinculada que coinciden con los filtros activos."}
+                {isExporting ? "Preparando el Excel. La cancelación es best-effort." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última rendición vinculada que coinciden con los filtros activos."}
               </span>
             </div>
           )}

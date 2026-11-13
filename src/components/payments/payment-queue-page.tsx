@@ -828,7 +828,7 @@ export function PaymentQueuePage() {
     await retryRexanActivation(request.id);
     await leaseSet.release(request.id);
     await activeQueue.refetch();
-    toast.success("REXAN programada para reintento.");
+    toast.success("Rendición programada para reintento.");
   }
 
   function replacePaymentUrl(params: URLSearchParams): void {
@@ -907,7 +907,7 @@ export function PaymentQueuePage() {
                 : "Monto pagable filtrado"}
             </CardTitle>
             <CardDescription>
-              Saldo REXAN elegible o monto normal, agregado por moneda en
+              Saldo de rendición elegible o monto normal, agregado por moneda en
               servidor
             </CardDescription>
           </CardHeader>

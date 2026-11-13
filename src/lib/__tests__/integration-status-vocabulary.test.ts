@@ -21,14 +21,14 @@ describe("integration status vocabulary", () => {
   });
 
   it("qualifies every current REXAN activation status and its fallback", () => {
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.PENDING)).toBe("REXAN: pendiente");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.PROCESSING)).toBe("REXAN: procesando");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.RETRYING)).toBe("REXAN: procesando");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.CREATED)).toBe("REXAN: activada");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.REUSED)).toBe("REXAN: reutilizada");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.SKIPPED)).toBe("REXAN: no aplica");
-    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.FAILED)).toBe("REXAN: requiere atención");
-    expect(formatRexanActivationStatus("LEGACY_UNKNOWN")).toBe("REXAN: estado no reconocido (LEGACY_UNKNOWN)");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.PENDING)).toBe("Rendición: pendiente");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.PROCESSING)).toBe("Rendición: procesando");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.RETRYING)).toBe("Rendición: procesando");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.CREATED)).toBe("Rendición: activada");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.REUSED)).toBe("Rendición: reutilizada");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.SKIPPED)).toBe("Rendición: no aplica");
+    expect(formatRexanActivationStatus(PAYMENT_REXAN_STATUS.FAILED)).toBe("Rendición: requiere atención");
+    expect(formatRexanActivationStatus("LEGACY_UNKNOWN")).toBe("Rendición: estado no reconocido (LEGACY_UNKNOWN)");
   });
 
   it("keeps simultaneous payment completeness labels independent", () => {

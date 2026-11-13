@@ -496,7 +496,7 @@ describe("payment pending queue action", () => {
         rexan_activation: { status: "CREATED" },
       }),
     ).toEqual({
-      title: "Pago registrado. REXAN: activada.",
+      title: "Pago registrado. Rendición: activada.",
       description:
         "La carpeta de la solicitud se organizará en Drive en segundo plano; puede tardar algunos minutos.",
     });
@@ -1212,7 +1212,7 @@ describe("payment pending queue action", () => {
     );
 
     expect(screen.getByText("Pago registrado")).toBeInTheDocument();
-    expect(screen.getByText("REXAN: requiere atención")).toBeInTheDocument();
+    expect(screen.getByText("Rendición: requiere atención")).toBeInTheDocument();
     expect(screen.getByText("Pago completo")).toBeInTheDocument();
   });
 
@@ -2186,7 +2186,7 @@ describe("payment pending queue action", () => {
         />,
       );
 
-      const retry = screen.queryByRole("button", { name: "Reintentar REXAN" });
+      const retry = screen.queryByRole("button", { name: "Reintentar rendición" });
       expect(Boolean(retry)).toBe(visible);
     },
   );

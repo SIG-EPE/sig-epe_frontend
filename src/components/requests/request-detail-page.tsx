@@ -703,7 +703,7 @@ export function RequestDetailPage() {
 
       {request.rexan_activation && (
         <Card data-testid="rexan-activation-state-card">
-          <CardHeader><CardTitle>Activación REXAN</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Activación de rendición</CardTitle></CardHeader>
           <CardContent className="grid gap-3 text-sm sm:grid-cols-4">
             <div><p className="text-xs text-muted-foreground">Estado</p><Badge variant={request.rexan_activation.status === "FAILED" ? "destructive" : "secondary"}>{getPaymentRexanStatusLabel(request.rexan_activation.status, false)}</Badge></div>
             <div><p className="text-xs text-muted-foreground">Intentos</p><p className="font-medium">{request.rexan_activation.attempt_count ?? 0}</p></div>
@@ -711,7 +711,7 @@ export function RequestDetailPage() {
             <div>
               <p className="text-xs text-muted-foreground">Rendición</p>
               {request.rexan_activation.settlement_request_id ? (
-                <Button size="sm" variant="outline" asChild><a href={`${ROUTES.REQUESTS}/${request.rexan_activation.settlement_request_id}`}>Abrir REXAN</a></Button>
+                <Button size="sm" variant="outline" asChild><a href={`${ROUTES.REQUESTS}/${request.rexan_activation.settlement_request_id}`}>Ver</a></Button>
               ) : <p className="font-medium text-muted-foreground">Aún no disponible</p>}
               {request.rexan_activation.status === "FAILED" && canRetryRexan && (
                 <Button
@@ -724,12 +724,12 @@ export function RequestDetailPage() {
                     try {
       await retryRexanActivation(request.id);
                       await refetch({ background: true, force: true });
-                      toast.success("Activación REXAN reprogramada.");
+                      toast.success("Activación de rendición reprogramada.");
                     } catch (retryError) {
                       toast.error(getApiErrorMessage(retryError));
                     }
                   }}
-                >{retryingRexan ? "Reintentando..." : "Reintentar REXAN"}</Button>
+                >{retryingRexan ? "Reintentando..." : "Reintentar rendición"}</Button>
               )}
             </div>
           </CardContent>

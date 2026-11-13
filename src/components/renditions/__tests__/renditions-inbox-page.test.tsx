@@ -303,7 +303,7 @@ describe("RenditionsInboxPage", () => {
       const download = { blob: new Blob(["xlsx"]), filename: "bandeja-rendiciones.xlsx" };
       vi.mocked(downloadRenditionsExport).mockResolvedValue(download);
       render(<RenditionsInboxPage />);
-      expect(screen.getByText(/anticipos pendientes y la última REXAN vinculada/)).toBeInTheDocument();
+      expect(screen.getByText(/anticipos pendientes y la última rendición vinculada/)).toBeInTheDocument();
       await userEvent.setup().click(screen.getByRole("button", { name: "Exportar Excel" }));
       await waitFor(() => expect(saveRenditionsExport).toHaveBeenCalledWith(download));
       expect(downloadRenditionsExport).toHaveBeenCalledWith(

@@ -376,9 +376,9 @@ function getClaimAssignmentLabel(item: GiofClaimableWorkItem): string {
 
 function getClaimableStageLabel(item: GiofClaimableWorkItem): string {
   if (item.pool === GIOF_WORK_POOL.REQUEST) return "Revisión de solicitud";
-  if (item.pool === GIOF_WORK_POOL.REXAN) return "Revisión de rendición REXAN";
+  if (item.pool === GIOF_WORK_POOL.REXAN) return "Revisión de rendición de anticipo";
   if (item.status === REQUEST_STATUS.PAID) {
-    return "Seguimiento de pago pendiente: datos, constancia o activación REXAN";
+    return "Seguimiento de pago pendiente: datos, constancia o activación de rendición";
   }
   return "Pago pendiente de transferencia";
 }

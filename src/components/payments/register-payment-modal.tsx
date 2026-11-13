@@ -230,7 +230,7 @@ export function RegisterPaymentModal({
           <DialogTitle>Registrar pago</DialogTitle>
           <DialogDescription>
             {request
-              ? `Solicitud ${request.request_code ?? request.sequential_number ?? request.id} por ${formatRequestCurrency(payableAmount, request.currency)}${isRexanExcess ? " · Saldo REXAN" : ""}`
+              ? `Solicitud ${request.request_code ?? request.sequential_number ?? request.id} por ${formatRequestCurrency(payableAmount, request.currency)}${isRexanExcess ? " · Saldo de rendición" : ""}`
               : "Completa los datos del telecrédito."}
           </DialogDescription>
         </DialogHeader>

@@ -330,10 +330,10 @@ describe("REXAN payment queue and modal", () => {
     const rows = screen.getAllByTestId("payment-queue-row");
     expect(within(rows[0]).getByText("REXAN-1")).toBeInTheDocument();
     expect(within(rows[0]).getByText(/25\.55/)).toBeInTheDocument();
-    expect(within(rows[0]).getByText("Saldo REXAN")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("Saldo de rendición")).toBeInTheDocument();
     expect(within(rows[1]).getByText("SOL-2")).toBeInTheDocument();
     expect(within(rows[1]).getByText(/80\.00/)).toBeInTheDocument();
-    expect(within(rows[1]).queryByText("Saldo REXAN")).not.toBeInTheDocument();
+    expect(within(rows[1]).queryByText("Saldo de rendición")).not.toBeInTheDocument();
   });
 
   it("muestra Registrado por y A nombre de con documento en la cola", () => {
@@ -800,10 +800,10 @@ describe("REXAN payment queue and modal", () => {
   });
 
   it.each([
-    ["PENDING", "REXAN: pendiente"],
-    ["RETRYING", "REXAN: procesando"],
-    ["FAILED", "REXAN: requiere atención"],
-    ["CREATED", "REXAN: activada"],
+    ["PENDING", "Rendición: pendiente"],
+    ["RETRYING", "Rendición: procesando"],
+    ["FAILED", "Rendición: requiere atención"],
+    ["CREATED", "Rendición: activada"],
   ] as const)(
     "muestra estado durable %s después de refrescar",
     (status, label) => {
@@ -842,7 +842,7 @@ describe("REXAN payment queue and modal", () => {
       />,
     );
     expect(
-      screen.queryByRole("button", { name: "Reintentar REXAN" }),
+      screen.queryByRole("button", { name: "Reintentar rendición" }),
     ).not.toBeInTheDocument();
 
     rerender(
@@ -854,7 +854,7 @@ describe("REXAN payment queue and modal", () => {
         isGiofManager
       />,
     );
-    await user.click(screen.getByRole("button", { name: "Reintentar REXAN" }));
+    await user.click(screen.getByRole("button", { name: "Reintentar rendición" }));
     expect(retry).toHaveBeenCalledWith(request);
   });
 

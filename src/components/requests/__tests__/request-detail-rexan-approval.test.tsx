@@ -400,7 +400,7 @@ describe("RequestDetailPage REXAN approval", () => {
     render(<RequestDetailPage />);
 
     const card = screen.getByTestId("rexan-activation-state-card");
-    expect(within(card).getByText("REXAN: procesando")).toBeInTheDocument();
+    expect(within(card).getByText("Rendición: procesando")).toBeInTheDocument();
     expect(within(card).getByText("2")).toBeInTheDocument();
   });
 

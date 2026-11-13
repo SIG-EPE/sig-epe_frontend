@@ -13,23 +13,23 @@ const DRIVE_PROJECTION_STATUS_LABELS: Readonly<Record<DrivePaymentProjectionStat
 };
 
 const REXAN_ACTIVATION_STATUS_LABELS = {
-  [PAYMENT_REXAN_STATUS.PENDING]: "REXAN: pendiente",
-  [PAYMENT_REXAN_STATUS.PROCESSING]: "REXAN: procesando",
-  [PAYMENT_REXAN_STATUS.RETRYING]: "REXAN: procesando",
-  [PAYMENT_REXAN_STATUS.CREATED]: "REXAN: activada",
-  [PAYMENT_REXAN_STATUS.REUSED]: "REXAN: reutilizada",
-  [PAYMENT_REXAN_STATUS.SKIPPED]: "REXAN: no aplica",
-  [PAYMENT_REXAN_STATUS.FAILED]: "REXAN: requiere atención",
+  [PAYMENT_REXAN_STATUS.PENDING]: "Rendición: pendiente",
+  [PAYMENT_REXAN_STATUS.PROCESSING]: "Rendición: procesando",
+  [PAYMENT_REXAN_STATUS.RETRYING]: "Rendición: procesando",
+  [PAYMENT_REXAN_STATUS.CREATED]: "Rendición: activada",
+  [PAYMENT_REXAN_STATUS.REUSED]: "Rendición: reutilizada",
+  [PAYMENT_REXAN_STATUS.SKIPPED]: "Rendición: no aplica",
+  [PAYMENT_REXAN_STATUS.FAILED]: "Rendición: requiere atención",
 } as const;
 
 const LEGACY_REXAN_ACTIVATION_STATUS_LABELS = {
-  [PAYMENT_REXAN_STATUS.PENDING]: "REXAN en proceso",
-  [PAYMENT_REXAN_STATUS.PROCESSING]: "REXAN procesando",
-  [PAYMENT_REXAN_STATUS.RETRYING]: "REXAN reintentando",
-  [PAYMENT_REXAN_STATUS.CREATED]: "REXAN activada",
-  [PAYMENT_REXAN_STATUS.REUSED]: "REXAN reutilizada",
-  [PAYMENT_REXAN_STATUS.SKIPPED]: "REXAN no aplica",
-  [PAYMENT_REXAN_STATUS.FAILED]: "REXAN requiere atención",
+  [PAYMENT_REXAN_STATUS.PENDING]: "Rendición en proceso",
+  [PAYMENT_REXAN_STATUS.PROCESSING]: "Rendición procesando",
+  [PAYMENT_REXAN_STATUS.RETRYING]: "Rendición reintentando",
+  [PAYMENT_REXAN_STATUS.CREATED]: "Rendición activada",
+  [PAYMENT_REXAN_STATUS.REUSED]: "Rendición reutilizada",
+  [PAYMENT_REXAN_STATUS.SKIPPED]: "Rendición no aplica",
+  [PAYMENT_REXAN_STATUS.FAILED]: "Rendición requiere atención",
 } as const;
 
 export interface PaymentCompletenessState {
@@ -54,7 +54,7 @@ export function formatRexanActivationStatus(
   }
   return REXAN_ACTIVATION_STATUS_LABELS[
     status as keyof typeof REXAN_ACTIVATION_STATUS_LABELS
-  ] ?? `REXAN: estado no reconocido (${status})`;
+  ] ?? `Rendición: estado no reconocido (${status})`;
 }
 
 export function getPaymentCompletenessLabels(
