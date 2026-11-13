@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 
 import { RequestDocumentsCard } from "@/components/requests/request-documents-card";
 import { emptyRefund, refundProof } from "@/test-utils/global-refund";
@@ -282,6 +283,15 @@ describe("RequestDocumentsCard", () => {
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} receiptSourceTarget={{ requestId: "req-1", documentId: "another-doc", receiptId: "receipt-1", intent: "EDIT_FISCAL" }} onReceiptSourceTargetConsumed={consumed} />);
     await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("No se pudo abrir el comprobante; recarga el paso 2.")).toBeInTheDocument();
+  });
+
+  it("source target explains a failed receipts read instead of silently doing nothing", async () => {
+    vi.mocked(api.get).mockImplementation(async path => { if (path.endsWith("/receipts")) throw makeUploadError(503, "Lectura no disponible"); return []; });
+    const consumed = vi.fn();
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} receiptSourceTarget={{ requestId: "req-1", documentId: "doc-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" }} onReceiptSourceTargetConsumed={consumed} />);
+    expect(await screen.findByText("No se pudo abrir el comprobante; recarga el paso 2.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("source confirmation submits once without PATCH and reloads accepted reads", async () => {
@@ -304,23 +314,59 @@ describe("RequestDocumentsCard", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("source conflict preserves edits and requires explicit reload without replay", async () => {
+  it("source conflict keeps the rejected draft, and reload refills the stored receipt and warns", async () => {
     let review = coherentReview();
+    review = { ...review, receipt: { ...review.receipt, amount: 190 } };
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+    vi.mocked(api.post).mockRejectedValue(makeUploadError(409, "Revisa la devolución y sus constancias antes de guardar este cambio."));
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Total"), { target: { value: "200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+    const reload = await screen.findByRole("button", { name: "Recargar comprobante" });
+    expect(screen.getByLabelText("Total")).toHaveValue(200);
+    expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeDisabled();
+    expect(toast.success).not.toHaveBeenCalled();
+    review = { ...review, source_confirmation: { ...review.source_confirmation!, expectation: "b".repeat(64) } };
+    fireEvent.click(reload);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeEnabled());
+    expect(screen.getByLabelText("Total")).toHaveValue(190);
+    expect(screen.getByText("Se cargaron los datos guardados; se descartaron tus cambios no guardados.")).toHaveAttribute("role", "status");
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("joins a server message ending in a period without a double period", async () => {
+    const review = coherentReview();
     vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
     vi.mocked(api.post).mockRejectedValue(makeUploadError(409, "La fuente cambió. Recarga el comprobante."));
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
     fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
     fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Mi borrador" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
-    const reload = await screen.findByRole("button", { name: "Recargar comprobante" });
-    expect(screen.getByLabelText("Proveedor")).toHaveValue("Mi borrador");
+    const alert = await screen.findByText(/Conservamos este formulario abierto/);
+    expect(alert.textContent).toContain("Recarga el comprobante. Conservamos este formulario abierto");
+    expect(alert.textContent).not.toContain("..");
+  });
+
+  it.each([
+    ["network failure", () => new TypeError("Failed to fetch")],
+    ["aborted transport", () => new DOMException("The operation was aborted.", "AbortError")],
+    ["response without status", () => new ApiRequestError(0, { statusCode: 0, message: "Network error", error: "", timestamp: "", path: "" })],
+  ])("lost save response (%s) warns that the outcome is unknown and keeps Save disabled", async (_label, failure) => {
+    const review = coherentReview();
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+    vi.mocked(api.post).mockRejectedValue(failure());
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Corregido" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+    expect(await screen.findByText(/No sabemos si se guardó\. Recarga el comprobante antes de reintentar\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch|Network error|aborted/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeDisabled();
-    review = { ...review, source_confirmation: { ...review.source_confirmation!, expectation: "b".repeat(64) } };
-    fireEvent.click(reload);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeEnabled());
-    expect(screen.getByLabelText("Proveedor")).toHaveValue("Mi borrador");
+    expect(screen.getByRole("button", { name: "Recargar comprobante" })).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.patch).not.toHaveBeenCalled();
   });
   it.each(["application/pdf", "image/png"])("reviews the current document with one footer and stable authorized %s loader", async (mime) => {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:current") });

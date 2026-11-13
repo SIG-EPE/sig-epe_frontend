@@ -682,6 +682,23 @@ function ChecklistAttachButton({
   );
 }
 
+const RECEIPT_SOURCE_TARGET_UNAVAILABLE = "No se pudo abrir el comprobante; recarga el paso 2.";
+const RECEIPT_RELOADED_NOTICE = "Se cargaron los datos guardados; se descartaron tus cambios no guardados.";
+const RECEIPT_SAVE_OUTCOME_UNKNOWN = "No sabemos si se guardó. Recarga el comprobante antes de reintentar.";
+
+/** A transport failure or timeout leaves the server outcome unknown: the write may have committed. */
+function isLostSaveResponse(error: unknown): boolean {
+  if (error instanceof ApiRequestError) return !error.status;
+  if (error instanceof TypeError) return true;
+  const name = typeof error === "object" && error !== null && "name" in error ? error.name : null;
+  return name === "AbortError" || name === "TimeoutError";
+}
+
+/** Messages are joined with a following sentence; drop a trailing period to avoid "..". */
+function withoutTrailingPeriod(message: string): string {
+  return message.replace(/\.\s*$/, "");
+}
+
 function getRequestDocumentWebUrl(document: RequestDocument): string | null {
   return getSafeDocumentUrl(document.drive_web_url);
 }
@@ -1247,6 +1264,7 @@ export function RequestDocumentsCard({
   const sourceOperation = useRef<AbortController | null>(null);
   const [savingSource, setSavingSource] = useState(false);
   const [sourceReloadRequired, setSourceReloadRequired] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const sourceIncluded = Boolean(receiptToReview && coherentReceiptSource(receiptToReview, request.id));
   const reviewedDocument = documents.find((document) =>
     document.id === receiptToReview?.receipt.document_id &&
@@ -2275,13 +2293,15 @@ export function RequestDocumentsCard({
       onReceiptSourceTargetConsumed?.();
       return;
     }
-    if (receiptsLoading || receiptsRefreshing || isLoading || receiptsError || error || reconcilingTags) return;
+    if (receiptsLoading || receiptsRefreshing || isLoading || reconcilingTags) return;
+    // Keep the target pending on failed reads (a recovered read still opens it), but say why nothing opened.
+    if (receiptsError || error) { setOperationError(RECEIPT_SOURCE_TARGET_UNAVAILABLE); return; }
     const matches = receipts.filter(review => review.receipt.request_id === request.id
       && review.receipt.id === receiptSourceTarget.receiptId && review.receipt.document_id === receiptSourceTarget.documentId);
     const document = documents.find(item => item.id === receiptSourceTarget.documentId && item.payment_request_id === request.id && !item.deleted_at);
     consumedSourceTarget.current = receiptSourceTarget;
     onReceiptSourceTargetConsumed?.();
-    if (matches.length !== 1 || !document || !canManageActions) return;
+    if (matches.length !== 1 || !document || !canManageActions) { setOperationError(RECEIPT_SOURCE_TARGET_UNAVAILABLE); return; }
     openReceiptReview(matches[0]);
   }, [receiptSourceTarget, request.id, manualContext, receipts, documents, receiptsLoading, receiptsRefreshing, isLoading, receiptsError, error, reconcilingTags, canManageActions, readOnly]);
 
@@ -2302,6 +2322,7 @@ export function RequestDocumentsCard({
     setIssuerIdentityTouched(false);
     setOperationError(null);
     setSourceReloadRequired(false);
+    setReviewNotice(null);
   }
 
   function closeReceiptReview(): void {
@@ -2313,6 +2334,7 @@ export function RequestDocumentsCard({
     setReceiptToReview(null);
     setReceiptForm(null);
     setResolvingDuplicate(false);
+    setReviewNotice(null);
   }
 
   function openReceiptConfirm(receiptReview: RequestReceiptReview): void {
@@ -2355,6 +2377,7 @@ export function RequestDocumentsCard({
     }
     try {
       setOperationError(null);
+      setReviewNotice(null);
       const source = coherentReceiptSource(receiptToReview, request.id);
       if (source) {
         if (!source.expectation || !/^[a-f0-9]{64}$/.test(source.expectation)) {
@@ -2393,9 +2416,12 @@ export function RequestDocumentsCard({
       await refetchReceipts({ background: true });
     } catch (reviewError) {
       if (generation !== reviewGeneration.current || context !== reviewContextRef.current || context !== receiptReviewContext()) return;
-      const message = sourceCommitted ? "El servidor confirmó los cambios; falta recargar el comprobante y el informe. No vuelvas a enviar la corrección." : getApiErrorMessage(reviewError);
+      // Without a response the write may have committed: never offer a blind resend.
+      const lostResponse = !sourceCommitted && isLostSaveResponse(reviewError);
+      const message = sourceCommitted ? "El servidor confirmó los cambios; falta recargar el comprobante y el informe. No vuelvas a enviar la corrección."
+        : lostResponse ? RECEIPT_SAVE_OUTCOME_UNKNOWN : getApiErrorMessage(reviewError);
       setOperationError(message);
-      if (sourceIncluded) setSourceReloadRequired(true);
+      if (sourceIncluded || lostResponse) setSourceReloadRequired(true);
       toast.error(message);
     } finally {
       if (generation === reviewGeneration.current && context === reviewContextRef.current && context === receiptReviewContext()) {
@@ -2405,7 +2431,7 @@ export function RequestDocumentsCard({
     }
   }
 
-  async function reloadSourceReceipt(controller = new AbortController()): Promise<void> {
+  async function reloadSourceReceipt(controller = new AbortController(), { refillForm = false } = {}): Promise<void> {
     if (!receiptToReview) return;
     const context = reviewContextRef.current;
     const fresh = await api.get<RequestReceiptReview>(`/requests/${request.id}/receipts/${receiptToReview.receipt.id}`, { signal: controller.signal });
@@ -2417,6 +2443,12 @@ export function RequestDocumentsCard({
     upsertReceipt?.(fresh);
     setSourceReloadRequired(false);
     setOperationError(null);
+    if (refillForm) {
+      // An explicit reload shows what is stored; keeping a stale draft could overwrite someone else's save.
+      setReceiptForm(getReceiptReviewFormState(fresh));
+      setIssuerIdentityTouched(false);
+      setReviewNotice(RECEIPT_RELOADED_NOTICE);
+    }
   }
 
   async function handleConfirmReceiptReview(): Promise<void> {
@@ -4460,11 +4492,14 @@ export function RequestDocumentsCard({
               >
                 <Alert variant="destructive">
                   <AlertDescription>
-                    {operationError}. Conservamos este formulario abierto para
+                    {withoutTrailingPeriod(operationError)}. Conservamos este formulario abierto para
                     que corrijas el comprobante sin perder contexto.
                   </AlertDescription>
                 </Alert>
               </div>
+            ) : null}
+            {reviewNotice && receiptToReview ? (
+              <p role="status" className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{reviewNotice}</p>
             ) : null}
                 </section>
             <DialogFooter className="sticky bottom-0 gap-2 border-t bg-background p-4 md:static">
@@ -4497,7 +4532,7 @@ export function RequestDocumentsCard({
                 sourceOperation.current = controller;
                 setSavingSource(true);
                 const context = reviewContextRef.current;
-                void reloadSourceReceipt(controller).catch(error => {
+                void reloadSourceReceipt(controller, { refillForm: true }).catch(error => {
                   if (!controller.signal.aborted && context === reviewContextRef.current) setOperationError(getApiErrorMessage(error));
                 }).finally(() => {
                   if (!controller.signal.aborted && context === reviewContextRef.current) { sourceOperation.current = null; setSavingSource(false); }
@@ -4594,7 +4629,7 @@ export function RequestDocumentsCard({
               >
                 <Alert variant="destructive">
                   <AlertDescription>
-                    {operationError}. La confirmación sigue abierta para que
+                    {withoutTrailingPeriod(operationError)}. La confirmación sigue abierta para que
                     revises los datos o vuelvas a intentarlo.
                   </AlertDescription>
                 </Alert>
