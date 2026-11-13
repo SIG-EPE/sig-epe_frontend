@@ -10,6 +10,8 @@ import type { PlanningLine, PlanningLineHierarchyInput } from "@/types/budget";
 import { PlanningHierarchyEditor } from "../planning-hierarchy-editor";
 import { seedPlanningHierarchy } from "@/lib/planning-hierarchy-edit";
 import { ApiRequestError } from "@/lib/api-client";
+import { editorBaseFixture } from "@/test-utils/editor-planning";
+import { editorPlanningSnapshot } from "@/lib/approved-amendment";
 import {
   buildApprovedAmendment,
   seedApprovedAmendment,
@@ -31,8 +33,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/hooks/use-approved-amendment", () => ({
   useApprovedAmendment: (id: string) => ({
     readRevision: mocks.readRevision,
-    readDetail: (signal: AbortSignal) =>
-      mocks.get(`/budget/planning-lines/${id}`, { cache: "no-store", signal }),
+    readEditorSnapshot: async (signal: AbortSignal) => {
+      const response = await mocks.get(`/budget/planning-lines/${id}?view=detail`, { cache: "no-store", signal });
+      const fence = await mocks.readRevision.mock.results.at(-1)?.value;
+      return editorPlanningSnapshot(editorBaseFixture(response, fence?.revision));
+    },
     save: mocks.save,
     isSaving: false,
   }),
@@ -836,7 +841,7 @@ describe("approved amendment dialog", () => {
       screen.getByRole("button", { name: "Guardar cambios" }),
     ).toBeDisabled();
     expect(mocks.get).toHaveBeenCalledWith(
-      "/budget/planning-lines/line-1",
+      "/budget/planning-lines/line-1?view=detail",
       expect.objectContaining({ cache: "no-store" }),
     );
     await user.click(
@@ -858,7 +863,8 @@ describe("approved amendment dialog", () => {
       events.push("revision");
       return Promise.resolve(revision);
     });
-    mocks.get.mockImplementation(() => {
+    mocks.get.mockImplementation((path: string) => {
+      if (path.startsWith("/catalogs/")) return Promise.resolve([]);
       events.push("detail");
       return Promise.resolve({
         ...line,
@@ -903,7 +909,7 @@ describe("approved amendment dialog", () => {
     );
     await screen.findByText(/Revisión 5/);
     expect(screen.getByLabelText("Precio unitario (S/)")).toHaveValue("200.00");
-    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get.mock.calls.filter(([path]) => path.includes("view=detail"))).toHaveLength(2);
   });
 
   it("ignores late first-open reads after a request identity change", async () => {
@@ -945,7 +951,7 @@ describe("approved amendment dialog", () => {
         "300.00",
       ),
     );
-    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(mocks.get.mock.calls.filter(([path]) => path.includes("view=detail"))).toHaveLength(1);
   });
 
   it("fails closed after repeated mismatch, invalid fresh sidecar or detail network failure", async () => {
@@ -1377,7 +1383,7 @@ describe("approved funding membership", () => {
     if (editCount === 1) expect(screen.getByLabelText("Cambiar fuente Fuente A")).toHaveAccessibleDescription(alert.textContent!);
     expect(screen.getByLabelText("Cambiar fuente Fuente B")).toHaveAttribute("aria-invalid", "false");
     expect(mocks.readRevision).toHaveBeenCalledTimes(2);
-    expect(mocks.get.mock.calls.filter(([url]) => url === "/budget/planning-lines/line-1")).toHaveLength(1);
+    expect(mocks.get.mock.calls.filter(([url]) => url === "/budget/planning-lines/line-1?view=detail")).toHaveLength(1);
     expect(screen.getByLabelText("Añadir fuente")).toBeEnabled();
     expect(screen.queryByText(/SQL secret/)).not.toBeInTheDocument();
     expect(onSuccess).not.toHaveBeenCalled();
@@ -1596,7 +1602,7 @@ describe("approved funding membership", () => {
     expect(await screen.findByRole("group", { name: "Fuentes actuales de la revisión 5" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Tipo de recurso que intentaste guardar" })).toHaveTextContent("Siguiente");
     expect(mocks.readRevision).toHaveBeenCalledTimes(4);
-    expect(mocks.get.mock.calls.filter(([url]) => url === "/budget/planning-lines/line-1")).toHaveLength(2);
+    expect(mocks.get.mock.calls.filter(([url]) => url === "/budget/planning-lines/line-1?view=detail")).toHaveLength(2);
     expect(screen.getByLabelText("Tipo de recurso")).toBeDisabled();
     expect(screen.getByLabelText("Cambiar fuente Fuente A")).toBeDisabled();
     expect(screen.getByLabelText("Añadir fuente")).toBeDisabled();
@@ -1897,7 +1903,7 @@ describe("approved linked hierarchy contract", () => {
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
     await screen.findByText(/La versión actual es 5/);
     expect(mocks.readRevision).toHaveBeenCalledTimes(4);
-    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get.mock.calls.filter(([path]) => path.includes("view=detail"))).toHaveLength(2);
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Nombre del recurso POA *")).toHaveValue(
       "Mi borrador",
@@ -1948,15 +1954,12 @@ describe("approved linked hierarchy contract", () => {
       privateContact: "not authorized for review",
     };
     const events: string[] = [];
-    mocks.get
-      .mockImplementationOnce(() => {
-        events.push("detail");
-        return Promise.resolve(linked);
-      })
-      .mockImplementationOnce(() => {
-        events.push("detail");
-        return Promise.resolve(fresh);
-      });
+    let detailReads = 0;
+    mocks.get.mockImplementation((path: string) => {
+      if (path.startsWith("/catalogs/")) return Promise.resolve([]);
+      events.push("detail");
+      return Promise.resolve(detailReads++ === 0 ? linked : fresh);
+    });
     mocks.readRevision.mockImplementation(() => {
       events.push("revision");
       return Promise.resolve({

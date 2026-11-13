@@ -25,6 +25,7 @@ import {
   seedApprovedAmendment,
   type ApprovedAmendmentErrors,
   type ApprovedAmendmentFields,
+  type EditorPlanningSnapshot,
 } from "@/lib/approved-amendment";
 import {
   useApprovedAmendment,
@@ -73,17 +74,15 @@ const FUNDING_AUTHORITY_GROUP_ERROR =
 const CATEGORY_FUNDING_AVAILABILITY_HELP =
   "La edición de tipo de recurso/financiamiento no está habilitada en esta revisión. Actualiza la revisión para comprobar su disponibilidad.";
 
-function currentHierarchyLabels(line: PlanningLine): HierarchyReviewLabels {
+function currentHierarchyLabels(line: EditorPlanningSnapshot): HierarchyReviewLabels {
   return {
-    unit: line.organizationalUnit?.name ?? line.organizational_unit?.name,
+    unit: line.organizationalUnit?.name,
     type: PLANNING_TYPE_LABELS[line.planning_type],
-    program: line.program?.name ?? line.budget_program?.name,
+    program: line.program?.name,
     component:
-      line.poaHierarchy?.component?.name ??
-      line.operativeAction?.component?.name,
-    action: line.poaHierarchy?.action?.name ?? line.operativeAction?.name,
+      line.poaHierarchy?.component?.name,
+    action: line.poaHierarchy?.action?.name,
     resource:
-      line.resource?.name ??
       line.poaHierarchy?.resource?.name ??
       line.resource_description,
   };
@@ -101,9 +100,9 @@ function financeChanged(a: ApprovedAmendmentFields, b: ApprovedAmendmentFields) 
     a.monthly.some((row, index) => row.month !== b.monthly[index]?.month || row.planned_amount !== b.monthly[index]?.planned_amount);
 }
 
-function fundingName(id: string, catalog: FundingSource[], line: PlanningLine | null): string {
+function fundingName(id: string, catalog: FundingSource[], line: EditorPlanningSnapshot | null): string {
   const source = catalog.find((item) => item.id === id);
-  const association = (line?.fundingSources ?? line?.partners ?? []).find((item) => item.funding_source_id === id);
+  const association = (line?.fundingSources ?? []).find((item) => item.funding_source_id === id);
   return source?.name ?? association?.fundingSource?.name ?? id;
 }
 
@@ -166,7 +165,7 @@ async function readMatchingSnapshot(
   readRevision: (
     signal?: AbortSignal,
   ) => Promise<ApprovedAmendmentRevision>,
-  readDetail: (signal?: AbortSignal) => Promise<PlanningLine>,
+  readEditorSnapshot: (signal?: AbortSignal) => Promise<EditorPlanningSnapshot>,
   signal: AbortSignal,
 ) {
   // Dos intentos como máximo; ninguna lectura previa del detalle autoriza la edición.
@@ -174,14 +173,14 @@ async function readMatchingSnapshot(
     const first = await readRevision(signal);
     if (signal.aborted) throw new Error("aborted");
     if (!validRevision(first, id)) throw new Error("invalid-revision");
-    const detail = await readDetail(signal);
+    const detail = await readEditorSnapshot(signal);
     if (signal.aborted) throw new Error("aborted");
     if (detail?.id !== id || detail.status !== "APPROVED")
       throw new Error("invalid-detail");
     const second = await readRevision(signal);
     if (signal.aborted) throw new Error("aborted");
     if (!validRevision(second, id)) throw new Error("invalid-revision");
-    if (first.revision === second.revision) {
+    if (first.revision === second.revision && detail.amendment_revision === second.revision) {
       if (!seedApprovedAmendment(detail)) throw new Error("invalid-decimals");
       const categoryFundingReady =
         first.category_funding_edit_ready === true &&
@@ -262,8 +261,9 @@ interface Props {
   line: Pick<PlanningLine, "id"> | PlanningLine;
   onClose: () => void;
   onSuccess: (warnings: ApprovedAmendmentWarning[]) => void;
-  onCatalogRenamed?: (line: PlanningLine) => void;
+  onCatalogRenamed?: () => void;
   readContextUnavailable?: boolean;
+  sourceAuthority?: boolean;
 }
 
 interface FundingAuthorityConflict {
@@ -271,14 +271,14 @@ interface FundingAuthorityConflict {
   associationId: string | null;
 }
 
-export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRenamed, readContextUnavailable = false }: Props) {
+export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRenamed, readContextUnavailable = false, sourceAuthority = false }: Props) {
   const role = useAuthStore((state) => state.user?.role?.code);
   const { create: createCategory } = useCreateBudgetCategory();
-  const { readRevision, readDetail, save, isSaving } = useApprovedAmendment(
-    line.id,
+  const { readRevision, readEditorSnapshot, save, isSaving } = useApprovedAmendment(
+    line.id, sourceAuthority,
   );
   const [fields, setFields] = useState<ApprovedAmendmentFields | null>(null);
-  const [snapshotLine, setSnapshotLine] = useState<PlanningLine | null>(null);
+  const [snapshotLine, setSnapshotLine] = useState<EditorPlanningSnapshot | null>(null);
   const [baselineFields, setBaselineFields] = useState<ApprovedAmendmentFields | null>(null);
   const [baselineHierarchy, setBaselineHierarchy] = useState<PlanningLineHierarchyInput | null>(null);
   const [hierarchyDraft, setHierarchyDraft] = useState<PlanningLineHierarchyInput | null>(null);
@@ -309,6 +309,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
   const [addingCategory, setAddingCategory] = useState(false);
   const adding = useRef(false);
   const generation = useRef(0);
+  const snapshotController = useRef<AbortController | null>(null);
   const saving = useRef(false);
   const [revision, setRevision] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -316,7 +317,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
   const [errors, setErrors] = useState<ApprovedAmendmentErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{
-    line: PlanningLine;
+    line: EditorPlanningSnapshot;
     revision: string;
   } | null>(null);
   const [conflictLoading, setConflictLoading] = useState(false);
@@ -333,8 +334,8 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
       const latest = await readMatchingSnapshot(
         line.id,
         readRevision,
-        readDetail,
-        new AbortController().signal,
+        readEditorSnapshot,
+        snapshotController.current!.signal,
       );
       if (generation.current !== current) return;
       setConflict(latest);
@@ -353,6 +354,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
   useEffect(() => {
     const current = ++generation.current;
     const controller = new AbortController();
+    snapshotController.current = controller;
     setFields(null);
     setSnapshotLine(null);
     setBaselineFields(null);
@@ -387,13 +389,13 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
     setConflictLoading(false);
     setSaveError(null);
     setLoading(true);
-    readMatchingSnapshot(line.id, readRevision, readDetail, controller.signal)
+    readMatchingSnapshot(line.id, readRevision, readEditorSnapshot, controller.signal)
       .then((result) => {
         if (generation.current !== current || controller.signal.aborted) return;
         setSnapshotLine(result.line);
         setCategoryReady(result.categoryReady);
         setFundingReady(result.fundingReady);
-        const funding = result.line.fundingSources ?? result.line.partners;
+        const funding = result.line.fundingSources;
         if (Array.isArray(funding)) {
           const seeded = seedFundingDraft(funding);
           setBaselineFunding(seeded);
@@ -413,6 +415,8 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
         setLoadError(
           error instanceof Error && error.message === "invalid-decimals"
             ? EXACT_DECIMALS_ERROR
+            : error instanceof Error && error.message === "invalid-currency"
+              ? "No se pudo verificar la moneda de la línea. Regulariza la moneda antes de editar."
             : error instanceof Error && error.message === "conflict"
               ? CONFLICT_ERROR
               : "No se pudo cargar el detalle y la revisión aprobada. Cierra y recarga antes de editar.",
@@ -428,7 +432,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
     };
     // Solo cambio de identidad: jamás resembrar los campos durante una edición.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [line.id]);
+  }, [line.id, sourceAuthority]);
 
   useEffect(() => {
     if (!categoryReady || role !== ROLE_CODE.GIOF_MANAGER) return;
@@ -781,7 +785,7 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
                   value={selectedCategoryId ?? ""}
                   onChange={(event) => setSelectedCategoryId(event.target.value)}>
                   {baselineCategoryId && !categories.some((item) => item.id === baselineCategoryId) && (
-                    <option value={baselineCategoryId}>{snapshotLine?.budgetCategory?.name ?? snapshotLine?.budget_category?.name ?? "Tipo actual (no disponible)"}</option>
+                    <option value={baselineCategoryId}>{snapshotLine?.budgetCategory?.name ?? "Tipo actual (no disponible)"}</option>
                   )}
                   {!baselineCategoryId && <option value="">Sin tipo asignado</option>}
                   {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -815,8 +819,8 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
                 {fundingAuthorityConflict.associationId ? FUNDING_AUTHORITY_CONFLICT_ERROR : FUNDING_AUTHORITY_GROUP_ERROR}
               </p>}
               <div role="group" aria-label="Fuentes actuales" className="space-y-3">
-                {(snapshotLine?.fundingSources ?? snapshotLine?.partners ?? []).length === 0 && <p className="text-sm">Sin fuentes asignadas</p>}
-                {(snapshotLine?.fundingSources ?? snapshotLine?.partners ?? []).map((association) => {
+                {(snapshotLine?.fundingSources ?? []).length === 0 && <p className="text-sm">Sin fuentes asignadas</p>}
+                {(snapshotLine?.fundingSources ?? []).map((association) => {
                   const selected = fundingDraft?.existing.find((row) => row.association_id === association.id)?.funding_source_id ?? association.funding_source_id;
                   const originalName = fundingName(association.funding_source_id, fundingCatalog, snapshotLine);
                   const selectedSource = fundingCatalog.find((item) => item.id === selected);
@@ -911,18 +915,21 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
                   }
                 }}
                 onCatalogRenamed={async () => {
+                  const current = generation.current;
                   try {
-                    const fresh = await api.get<PlanningLine>(`/budget/planning-lines/${line.id}`);
-                    if (fresh.id === line.id) setSnapshotLine((previous) => previous && ({
+                    const fresh = await readEditorSnapshot(snapshotController.current!.signal);
+                    if (generation.current !== current) return;
+                    if (fresh.id !== line.id || fresh.status !== "APPROVED") throw new Error("invalid-detail");
+                    setSnapshotLine((previous) => previous && ({
                       ...previous,
                       organizationalUnit: fresh.organizationalUnit,
                       program: fresh.program,
                       poaHierarchy: fresh.poaHierarchy,
-                      resource: fresh.resource,
                       resource_description: fresh.resource_description,
                     }));
-                    if (fresh.id === line.id) onCatalogRenamed?.(fresh);
+                    onCatalogRenamed?.();
                   } catch {
+                    if (generation.current !== current) return;
                     toast.error("El nombre cambió, pero no se pudo actualizar el detalle. Recarga al cerrar.");
                   }
                 }}
@@ -975,8 +982,8 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
               <Alert role="alert">
                 <AlertDescription>
                   La versión actual es {conflict.revision}; total actual S/{" "}
-                  {conflict.line.total_cost}, precio {conflict.line.unit_price},
-                  cantidad {conflict.line.quantity}. Tus entradas no se
+                  {conflict.line.total_cost_decimal}, precio {conflict.line.unit_price_decimal},
+                  cantidad {conflict.line.quantity_decimal}. Tus entradas no se
                   reemplazaron. Revisa el detalle actualizado y confirma
                   expresamente si deseas enviar tus valores sobre esta revisión.
                   <p>
@@ -988,7 +995,6 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
                     Meses actuales:{" "}
                     {(
                       conflict.line.monthlyDistribution ??
-                      conflict.line.monthly_distribution ??
                       []
                     )
                       .map(
@@ -999,10 +1005,10 @@ export function ApprovedAmendmentModal({ line, onClose, onSuccess, onCatalogRena
                     .
                   </p>{" "}
                   <div className="my-3 grid min-w-0 gap-3 sm:grid-cols-2">
-                    <div role="group" aria-label="Tipo de recurso actual" className="min-w-0 break-words rounded-md border p-3 text-sm">Tipo de recurso actual: {conflict.line.budgetCategory?.name ?? conflict.line.budget_category?.name ?? "Sin dato"} ({conflict.line.budget_category_id ?? "Sin ID"})</div>
+                    <div role="group" aria-label="Tipo de recurso actual" className="min-w-0 break-words rounded-md border p-3 text-sm">Tipo de recurso actual: {conflict.line.budgetCategory?.name ?? "Sin dato"} ({conflict.line.budget_category_id ?? "Sin ID"})</div>
                     {pendingCategory && <div role="group" aria-label="Tipo de recurso que intentaste guardar" className="min-w-0 break-words rounded-md border p-3 text-sm">Tipo de recurso que intentaste guardar: {pendingCategory.name} ({pendingCategory.id})</div>}
                     {pendingFunding && <>
-                      <FundingReview title={`Fuentes actuales de la revisión ${conflict.revision}`} names={(conflict.line.fundingSources ?? conflict.line.partners ?? []).map((row) => `${fundingName(row.funding_source_id, fundingCatalog, conflict.line)} (${row.funding_source_id})`)} />
+                      <FundingReview title={`Fuentes actuales de la revisión ${conflict.revision}`} names={(conflict.line.fundingSources ?? []).map((row) => `${fundingName(row.funding_source_id, fundingCatalog, conflict.line)} (${row.funding_source_id})`)} />
                       <FundingReview title="Fuentes que intentaste guardar" names={pendingFunding} />
                     </>}
                     <HierarchyReview

@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   buildApprovedAmendment,
   seedApprovedAmendment,
+  editorPlanningSnapshot,
 } from "../approved-amendment";
 import type { PlanningLine } from "@/types/budget";
+import { editorBaseFixture } from "@/test-utils/editor-planning";
+import { seedPlanningHierarchy } from "../planning-hierarchy-edit";
+import { buildFundingChanges, seedFundingDraft } from "../approved-funding";
 
 const line = {
   id: "line-1",
@@ -27,6 +31,50 @@ const line = {
 } as PlanningLine;
 
 describe("approved amendment exact input", () => {
+  it.each([false, true])("preserves the exact legacy write body, periods and funding (linked=%s)", (linked) => {
+    const full: PlanningLine = {
+      ...line, total_cost: 100, budget_category_id: "cat-old", organizational_unit_id: "ou", planning_type: "GESTION",
+      program_id: "program", operative_action_id: "action", resource_id: linked ? "resource" : null,
+      poaHierarchy: {
+        component: { id: "component", name: "Componente", fullCode: "C" },
+        action: { id: "action", name: "Acción", fullCode: "A" },
+        resource: { id: "resource", name: "Recurso", fullCode: "R" },
+      },
+      fundingSources: [{ id: "association", planning_line_id: "line-1", funding_source_id: "source-old" }],
+    };
+    const base = editorBaseFixture(full);
+    const projected = editorPlanningSnapshot(base);
+    const body = (source: typeof full | typeof projected) => {
+      const fields = { ...seedApprovedAmendment(source)!, importance: "Actividad no estratégica", resource_description: "Descripción corregida" };
+      const funding = seedFundingDraft(source.fundingSources!)!;
+      const changes = buildFundingChanges(funding, { existing: [{ association_id: "association", funding_source_id: "source-new" }], added: ["source-added"] }, ["source-new", "source-added"]).changes;
+      return buildApprovedAmendment(fields, "4", linked, linked ? { ...seedPlanningHierarchy(source), resource_name: "Renombrado" } : undefined,
+        { baselineId: source.budget_category_id, selectedId: "cat-next" }, changes).request;
+    };
+    expect(body(projected)).not.toBeNull();
+    expect(body(projected)).toEqual(body(full));
+    expect(body(projected)?.monthly).toEqual(Array.from({ length: 12 }, (_, i) => ({ month: i + 1, planned_amount: i ? "0.00" : "100.00" })));
+    expect(projected).not.toHaveProperty("total_cost");
+    expect(projected).not.toHaveProperty("execution_lineage");
+    expect(base.monthlyDistribution[0]).not.toHaveProperty("monthly_programmed_decimal");
+  });
+
+  it.each([null, "", "XXX"])("rejects unknown currency %s without defaulting to PEN", (currency) => {
+    expect(() => editorPlanningSnapshot({ ...editorBaseFixture(line), currency })).toThrow("invalid-currency");
+  });
+
+  it.each(["missing", "null", "duplicate"])("keeps incomplete %s planning unusable instead of filling zeros", (mode) => {
+    const base = editorBaseFixture(line);
+    if (mode === "missing") base.monthlyDistribution.pop();
+    if (mode === "null") base.monthlyDistribution[1].planned_amount_decimal = null;
+    if (mode === "duplicate") base.monthlyDistribution[1].month = 1;
+    expect(seedApprovedAmendment(editorPlanningSnapshot(base))).toBeNull();
+  });
+
+  it("rejects a mismatched fiscal-year identity", () => {
+    expect(() => editorPlanningSnapshot({ ...editorBaseFixture(line), fiscal_year_id: "other-year" })).toThrow("invalid-detail");
+  });
+
   it("includes category only when changed and never drops required financial/monthly basis", () => {
     const fields = seedApprovedAmendment(line)!;
     const unchanged = buildApprovedAmendment(fields, "4", false, undefined, { baselineId: "cat-old", selectedId: "cat-old" });

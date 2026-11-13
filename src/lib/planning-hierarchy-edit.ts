@@ -1,6 +1,16 @@
 import { PLANNING_TYPES } from "@/lib/planning-types";
 import { ApiRequestError } from "@/lib/api-client";
 import type { PlanningLineHierarchyInput } from "@/types/budget";
+import type { PlanningLine, PlanningLineComponentRelation, PlanningLinePoaHierarchy } from "@/types/budget";
+
+/** Contrato compartido de jerarquía: admite FULL y planificación sin datos financieros. */
+export interface PlanningHierarchySource extends Pick<PlanningLine,
+  "id" | "status" | "organizational_unit_id" | "planning_type" | "program_id" | "programId" |
+  "operative_action_id" | "resource_id" | "resource_description" | "resource" | "operativeAction"> {
+  program?: PlanningLineComponentRelation | null;
+  organizationalUnit?: PlanningLineComponentRelation;
+  poaHierarchy?: PlanningLinePoaHierarchy | null;
+}
 
 export function buildPlanningHierarchy(value: PlanningLineHierarchyInput): {
   hierarchy: PlanningLineHierarchyInput | null;
@@ -17,7 +27,7 @@ export function buildPlanningHierarchy(value: PlanningLineHierarchyInput): {
   return { hierarchy: Object.keys(errors).length ? null : { ...value, resource_name: name }, errors };
 }
 
-export function seedPlanningHierarchy(line: import("@/types/budget").PlanningLine): PlanningLineHierarchyInput {
+export function seedPlanningHierarchy(line: PlanningHierarchySource): PlanningLineHierarchyInput {
   return {
     organizational_unit_id: line.organizational_unit_id ?? "",
     planning_type: line.planning_type,

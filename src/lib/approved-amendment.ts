@@ -1,5 +1,50 @@
 import type { PlanningLine, PlanningLineHierarchyInput } from "@/types/budget";
 import type { FundingMembershipChanges } from "@/lib/approved-funding";
+import type { BasePlanningLine } from "@/types/poa-detail";
+
+interface EditorPlannedMonth {
+  month: number;
+  monthly_programmed_decimal: string | null;
+}
+/** Solo planificación vigente; no contiene ni acredita ejecución financiera. */
+export interface EditorPlanningSnapshot extends Pick<BasePlanningLine,
+  "id" | "status" | "amendment_revision" | "fiscal_year_id" | "fiscalYear" |
+  "organizational_unit_id" | "organizationalUnit" | "budget_category_id" | "budgetCategory" |
+  "planning_type" | "program_id" | "program" | "operative_action_id" | "resource_id" |
+  "poaHierarchy" | "resource_description" | "line_code" | "currency" |
+  "unit_price_decimal" | "quantity_decimal" | "total_cost_decimal" | "importance" | "frequency" |
+  "fundingSources"> {
+  monthlyDistribution: EditorPlannedMonth[];
+}
+
+export function editorPlanningSnapshot(base: BasePlanningLine): EditorPlanningSnapshot {
+  if (base.view !== "detail" || !base.currency || !["PEN", "USD"].includes(base.currency))
+    throw new Error("invalid-currency");
+  if (!base.fiscal_year_id || base.fiscalYear?.id !== base.fiscal_year_id ||
+      !Number.isInteger(base.fiscalYear.year)) throw new Error("invalid-detail");
+  return {
+    id: base.id, status: base.status, amendment_revision: base.amendment_revision,
+    fiscal_year_id: base.fiscal_year_id, fiscalYear: base.fiscalYear,
+    organizational_unit_id: base.organizational_unit_id, organizationalUnit: base.organizationalUnit,
+    budget_category_id: base.budget_category_id, budgetCategory: base.budgetCategory,
+    planning_type: base.planning_type, program_id: base.program_id, program: base.program,
+    operative_action_id: base.operative_action_id, resource_id: base.resource_id,
+    poaHierarchy: base.poaHierarchy, resource_description: base.resource_description,
+    line_code: base.line_code, currency: base.currency,
+    unit_price_decimal: base.unit_price_decimal, quantity_decimal: base.quantity_decimal,
+    total_cost_decimal: base.total_cost_decimal, importance: base.importance, frequency: base.frequency,
+    fundingSources: base.fundingSources,
+    monthlyDistribution: base.monthlyDistribution.map((row) => ({
+      month: row.month, monthly_programmed_decimal: row.planned_amount_decimal,
+    })),
+  };
+}
+
+type ApprovedAmendmentSource = Pick<PlanningLine,
+  "unit_price_decimal" | "quantity_decimal" | "importance" | "frequency" | "resource_description"> & {
+  monthlyDistribution?: ReadonlyArray<Pick<EditorPlannedMonth, "month"> & Partial<Pick<EditorPlannedMonth, "monthly_programmed_decimal">>>;
+  monthly_distribution?: ReadonlyArray<Pick<EditorPlannedMonth, "month"> & Partial<Pick<EditorPlannedMonth, "monthly_programmed_decimal">>>;
+};
 
 export const APPROVED_IMPORTANCE = [
   "Actividad estratégica",
@@ -87,8 +132,8 @@ export function approvedAmendmentDistribution(
   };
 }
 
-export function seedApprovedAmendment(
-  line: PlanningLine,
+export function seedApprovedAmendment<T extends ApprovedAmendmentSource>(
+  line: T,
 ): ApprovedAmendmentFields | null {
   // Solo los sidecars DB conservan los centavos: numeric puede serializarse como string
   // y Number → String no puede reconstruir centavos ya perdidos.

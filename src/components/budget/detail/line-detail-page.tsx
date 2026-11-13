@@ -351,7 +351,7 @@ function LineDetailSession({ id }: { id: string }) {
           }}
         />
       )}
-      {canAmendApproved && amendmentOpen && <ApprovedAmendmentModal readContextUnavailable={!resources.financialReady} line={line} onCatalogRenamed={applyApprovedLine} onClose={() => setAmendmentOpen(false)} onSuccess={(_warnings) => {
+      {canAmendApproved && amendmentOpen && <ApprovedAmendmentModal sourceAuthority={sourceMonthsEnabled} readContextUnavailable={!resources.financialReady} line={line} onCatalogRenamed={() => { void refetch(); }} onClose={() => setAmendmentOpen(false)} onSuccess={(_warnings) => {
         setAmendmentOpen(false);
         void refetch();
       }} />}

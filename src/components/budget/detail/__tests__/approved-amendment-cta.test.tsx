@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import type { AuthUser } from "@/types/auth";
 import type { PlanningLine } from "@/types/budget";
 import type { BasePlanningLine, PlanningLineFinancialSummary } from "@/types/poa-detail";
+import { editorBaseFixture } from "@/test-utils/editor-planning";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: "line-1" }), useRouter: () => ({ back: vi.fn() }),
@@ -16,7 +17,7 @@ vi.mock("@/lib/api-client", async (original) => {
 });
 // Los catálogos quedan fuera del contrato de lectura de la página/modal.
 vi.mock("@/hooks/use-catalogs", () => ({ useCreateBudgetCategory: () => ({ create: vi.fn() }) }));
-vi.mock("../planning-hierarchy-editor", () => ({ PlanningHierarchyEditor: () => null }));
+vi.mock("../planning-hierarchy-editor", () => ({ PlanningHierarchyEditor: ({ onCatalogRenamed }: { onCatalogRenamed: () => Promise<void> }) => <button onClick={() => void onCatalogRenamed()}>Simular nombre actualizado</button> }));
 
 const root = "/budget/planning-lines/line-1";
 const revisionPath = `${root}/approved-amendment/revision`;
@@ -52,6 +53,7 @@ const full: PlanningLine = {
   created_by: "manager", created_at: "2026-01-01", updated_at: "2026-01-01",
   monthlyDistribution: Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, planning_line_id: base.id, month: i + 1, planned_amount: i ? 0 : 17500, executed_amount: 0, monthly_programmed_decimal: i ? "0.00" : "17500.00" })),
 };
+const editorBase = editorBaseFixture(full);
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((yes) => { resolve = yes; });
@@ -78,24 +80,88 @@ beforeEach(() => {
   vi.resetAllMocks();
   currentBase = base; currentSummary = summary;
   useAuthStore.setState({ user: { id: "manager", role: { code: "GIOF_MANAGER" } } as AuthUser, accessToken: "synthetic", isLoading: false });
-  get.mockImplementation(async (path) => {
+  get.mockImplementation(async (path, options) => {
+    if (path.includes("view=detail") && options?.cache === "no-store") return editorBase;
     if (path.includes("view=detail")) return currentBase;
     if (path.includes("view=summary")) return currentSummary;
     if (path === revisionPath) return { line_id: base.id, revision: "4" };
-    if (path === root) return full;
     if (path.includes("/movements")) return { ...currentSummary, month: 9, movements: [], resolvedAmountDecimal: "900", unresolvedCount: 0, totalsComplete: true, truncated: false };
     throw new Error(`GET inesperado: ${path}`);
   });
 });
 
 describe("approved POA amendment CTA — recursos actuales", () => {
-  it("espera resumen vigente sin FULL inicial ni movimientos y solo el modal hace revisión/FULL/revisión", async () => {
-    const finance = deferred<PlanningLineFinancialSummary>(), detail = deferred<PlanningLine>();
-    get.mockImplementation(async (path) => {
+  it.each(["id", "status", "year", "currency", "missing-month", "null-month", "revision"])("blocks unsafe fresh editor snapshot: %s", async (condition) => {
+    const invalid = structuredClone(editorBase);
+    if (condition === "id") invalid.id = "other-line";
+    if (condition === "status") invalid.status = "DRAFT";
+    if (condition === "year") invalid.fiscal_year_id = "other-year";
+    if (condition === "currency") invalid.currency = null;
+    if (condition === "missing-month") invalid.monthlyDistribution.pop();
+    if (condition === "null-month") invalid.monthlyDistribution[0].planned_amount_decimal = null;
+    if (condition === "revision") invalid.amendment_revision = "5";
+    get.mockImplementation(async (path, options) => {
+      if (path.includes("view=detail")) return options?.cache === "no-store" ? invalid : base;
+      if (path.includes("view=summary")) return summary;
+      if (path === revisionPath) return { line_id: base.id, revision: "4" };
+      throw new Error(`GET inesperado: ${path}`);
+    });
+    render(<LineDetailPage />);
+    await openAmendment();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByLabelText("Precio unitario (S/)")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeDisabled();
+    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(0);
+    expect(patch).not.toHaveBeenCalled();
+    if (condition === "currency") expect(screen.getByRole("alert")).toHaveTextContent("Regulariza la moneda");
+    if (condition === "revision") {
+      expect(get.mock.calls.filter(([path]) => path === revisionPath)).toHaveLength(4);
+      expect(get.mock.calls.filter(([path, options]) => path.includes("view=detail") && options?.cache === "no-store")).toHaveLength(2);
+    }
+  });
+
+  it("retries a revision race using a second fresh snapshot, never the cached page base", async () => {
+    let revisionReads = 0;
+    get.mockImplementation(async (path, options) => {
+      if (path === revisionPath) return { line_id: base.id, revision: ++revisionReads === 1 ? "4" : "5" };
+      if (path.includes("view=detail")) return options?.cache === "no-store" ? { ...editorBase, amendment_revision: revisionReads < 2 ? "4" : "5" } : base;
+      if (path.includes("view=summary")) return summary;
+      throw new Error(`GET inesperado: ${path}`);
+    });
+    render(<LineDetailPage />);
+    await openAmendment();
+    expect(await screen.findByLabelText("Precio unitario (S/)")).toHaveValue("17500.00");
+    expect(screen.getByText(/Revisión 5/)).toBeVisible();
+    expect(revisionReads).toBe(4);
+    expect(get.mock.calls.filter(([path, options]) => path.includes("view=detail") && options?.cache === "no-store")).toHaveLength(2);
+    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(0);
+  });
+
+  it("after catalog rename uses fresh detail, preserves dirty fields and refreshes parent resources once", async () => {
+    render(<LineDetailPage />);
+    await openAmendment();
+    await screen.findByLabelText("Descripción libre del recurso");
+    changeDescription();
+    const before = get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Simular nombre actualizado" }));
+    await waitFor(() => expect(get.mock.calls.slice(before).filter(([path]) => path.includes("view=summary"))).toHaveLength(1));
+    expect(get.mock.calls.slice(before).map(([path]) => path)).toEqual([
+      `${root}?view=detail`, `${root}?view=detail`, `${root}/monthly?view=summary&base_ref=${baseRef}`,
+    ]);
+    expect(get.mock.calls[before][1]?.cache).toBe("no-store");
+    expect(get.mock.calls[before][1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(screen.getByLabelText("Descripción libre del recurso")).toHaveValue("Recurso corregido");
+    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(0);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("espera resumen vigente y el modal hace revisión/BASE fresco/revisión sin FULL ni movimientos", async () => {
+    const finance = deferred<PlanningLineFinancialSummary>(), detail = deferred<BasePlanningLine>();
+    get.mockImplementation(async (path, options) => {
+      if (path.includes("view=detail") && options?.cache === "no-store") return detail.promise;
       if (path.includes("view=detail")) return base;
       if (path.includes("view=summary")) return finance.promise;
       if (path === revisionPath) return { line_id: base.id, revision: "4" };
-      if (path === root) return detail.promise;
       throw new Error(`GET inesperado: ${path}`);
     });
     render(<LineDetailPage />);
@@ -113,10 +179,11 @@ describe("approved POA amendment CTA — recursos actuales", () => {
     await screen.findByText("Cargando detalle y revisión aprobada…");
     expect(screen.queryByLabelText("Precio unitario (S/)")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Guardar cambios" })).toBeDisabled();
-    await act(async () => detail.resolve(full));
+    await act(async () => detail.resolve(editorBase));
     expect(await screen.findByLabelText("Precio unitario (S/)")).toHaveValue("17500.00");
-    expect(get.mock.calls.map(([path]) => path)).toEqual([`${root}?view=detail`, `${root}/monthly?view=summary&base_ref=${baseRef}`, revisionPath, root, revisionPath]);
-    expect(get.mock.calls.slice(2).every(([, options]) => options?.cache === "no-store" && options.signal instanceof AbortSignal)).toBe(true);
+    const planningCalls = get.mock.calls.filter(([path]) => path.startsWith(root));
+    expect(planningCalls.map(([path]) => path)).toEqual([`${root}?view=detail`, `${root}/monthly?view=summary&base_ref=${baseRef}`, revisionPath, `${root}?view=detail`, revisionPath]);
+    expect(planningCalls.slice(2).every(([, options]) => options?.cache === "no-store" && options.signal instanceof AbortSignal)).toBe(true);
   });
 
   it.each(["GIOF_GESTOR", "ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("no ofrece enmienda a %s después de cargar base", async (role) => {
@@ -183,18 +250,19 @@ describe("approved POA amendment CTA — recursos actuales", () => {
       return { ...summary, base_ref: currentBase.base_ref, financial_ref: "e".repeat(64), month: 9, movements: [], resolvedAmountDecimal: "900", unresolvedCount: 0, totalsComplete: true, truncated: false };
     });
     fireEvent.click(screen.getByRole("button", { name: "Reintentar resumen", hidden: true }));
-    await waitFor(() => expect(get.mock.calls.filter(([path]) => path.includes("view=detail"))).toHaveLength(2));
+    await waitFor(() => expect(get.mock.calls.filter(([path]) => path.includes("view=detail"))).toHaveLength(3));
     expect(save).toBeDisabled();
     await act(async () => finance.resolve({ ...summary, base_ref: currentBase.base_ref, financial_ref: "e".repeat(64) }));
     await waitFor(() => expect(save).toBeEnabled());
     expect(screen.getByLabelText("Descripción libre del recurso")).toHaveValue("Recurso corregido");
-    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(0);
     expect(get.mock.calls.filter(([path]) => path === revisionPath)).toHaveLength(2);
   });
 
-  it.each(["close", "actor"])("descarta FULL tardío después de %s y no publica inputs obsoletos", async (end) => {
-    const detail = deferred<PlanningLine>();
-    get.mockImplementation(async (path) => {
+  it.each(["close", "actor", "logout"])("descarta BASE fresco tardío después de %s y no publica inputs obsoletos", async (end) => {
+    const detail = deferred<BasePlanningLine>();
+    get.mockImplementation(async (path, options) => {
+      if (path.includes("view=detail") && options?.cache === "no-store") return detail.promise;
       if (path.includes("view=detail")) return base;
       if (path.includes("view=summary")) return summary;
       if (path === revisionPath) return { line_id: base.id, revision: "4" };
@@ -202,12 +270,13 @@ describe("approved POA amendment CTA — recursos actuales", () => {
     });
     render(<LineDetailPage />);
     await openAmendment();
-    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(1));
-    const signal = get.mock.calls.find(([path]) => path === root)![1]!.signal!;
+    await waitFor(() => expect(get.mock.calls.filter(([path, options]) => path.includes("view=detail") && options?.cache === "no-store")).toHaveLength(1));
+    const signal = get.mock.calls.find(([path, options]) => path.includes("view=detail") && options?.cache === "no-store")![1]!.signal!;
     if (end === "close") fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    else if (end === "logout") act(() => useAuthStore.setState({ user: null, accessToken: null }));
     else act(() => useAuthStore.setState({ user: { id: "another-manager", role: { code: "GIOF_MANAGER" } } as AuthUser }));
     await waitFor(() => expect(signal.aborted).toBe(true));
-    await act(async () => detail.resolve(full));
+    await act(async () => detail.resolve(editorBase));
     expect(screen.queryByLabelText("Precio unitario (S/)")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(get.mock.calls.filter(([path]) => path === revisionPath)).toHaveLength(1);
@@ -235,7 +304,7 @@ describe("approved POA amendment CTA — recursos actuales", () => {
       `${root}?view=detail`, `${root}/monthly?view=summary&base_ref=${currentBase.base_ref}`,
       `${root}/monthly/9/movements?base_ref=${currentBase.base_ref}&financial_ref=${currentSummary.financial_ref}`,
     ]);
-    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+    expect(get.mock.calls.filter(([path]) => path === root)).toHaveLength(0);
     expect(api.post).not.toHaveBeenCalled();
   });
 });

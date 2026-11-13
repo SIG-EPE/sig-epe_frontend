@@ -5,6 +5,8 @@ import { api } from "@/lib/api-client";
 import { beginPoaMutation } from "@/hooks/use-poa-mutation-version";
 import type { ApprovedAmendmentRequest } from "@/lib/approved-amendment";
 import type { PlanningLine, PlanningLineHierarchyInput } from "@/types/budget";
+import { editorPlanningSnapshot } from "@/lib/approved-amendment";
+import type { BasePlanningLine } from "@/types/poa-detail";
 
 export interface ApprovedAmendmentRevision {
   line_id: string;
@@ -44,7 +46,7 @@ export interface ApprovedAmendmentResult {
   warnings: ApprovedAmendmentWarning[];
 }
 
-export function useApprovedAmendment(lineId: string) {
+export function useApprovedAmendment(lineId: string, sourceAuthority = false) {
   const [isSaving, setIsSaving] = useState(false);
   const readRevision = (signal?: AbortSignal) =>
     api.get<ApprovedAmendmentRevision>(
@@ -56,6 +58,15 @@ export function useApprovedAmendment(lineId: string) {
       cache: "no-store",
       signal,
     });
+  const readEditorSnapshot = async (signal?: AbortSignal) => {
+    const query = new URLSearchParams({ view: "detail" });
+    if (sourceAuthority) query.set("measure_authority", "source");
+    const base = await api.get<BasePlanningLine>(
+      `/budget/planning-lines/${encodeURIComponent(lineId)}?${query}`,
+      { cache: "no-store", signal },
+    );
+    return editorPlanningSnapshot(base);
+  };
   const save = async (
     body: ApprovedAmendmentRequest,
   ): Promise<ApprovedAmendmentResult> => {
@@ -72,5 +83,5 @@ export function useApprovedAmendment(lineId: string) {
       setIsSaving(false);
     }
   };
-  return { readRevision, readDetail, save, isSaving };
+  return { readRevision, readDetail, readEditorSnapshot, save, isSaving };
 }

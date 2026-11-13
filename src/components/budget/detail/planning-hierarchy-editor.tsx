@@ -15,6 +15,7 @@ import {
   buildPlanningHierarchy,
   hierarchyEditError,
   seedPlanningHierarchy,
+  type PlanningHierarchySource,
 } from "@/lib/planning-hierarchy-edit";
 import { SearchSelectModal } from "@/components/ui/search-select-modal";
 import { ComboboxCreate } from "@/components/ui/combobox-create";
@@ -30,7 +31,7 @@ import {
 } from "./catalog-name-dialog";
 
 interface Props {
-  line: PlanningLine;
+  line: PlanningHierarchySource;
   onSaved: () => void | Promise<void>;
   approvedSave?: (
     hierarchy: PlanningLineHierarchyInput,
