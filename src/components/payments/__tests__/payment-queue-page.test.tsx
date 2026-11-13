@@ -2,7 +2,9 @@ import {
   GIOF_BULK_ASSIGNMENT_MODE,
   GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_LEASE_STATE,
+  GIOF_WORK_POOL,
 } from "@/types/giof-work";
+import { useGiofBulkSelfAssignment } from "@/hooks/use-giof-work";
 import {
   fireEvent,
   act,
@@ -1979,6 +1981,95 @@ describe("payment pending queue action", () => {
     expect(screen.getByText("Responsable")).toBeInTheDocument();
     expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
     expect(mocks.acquireLease).not.toHaveBeenCalled();
+  });
+
+  describe("Asignarme in the payment queue", () => {
+    function queueWith(rows: PaymentRequest[], refetch = vi.fn().mockResolvedValue(undefined)) {
+      mocks.usePaymentQueue.mockReturnValue({
+        requests: rows,
+        total: rows.length,
+        page: 1,
+        limit: 20,
+        isLoading: false,
+        isRefreshing: false,
+        error: null,
+        refetch,
+        summary: { count: rows.length, payable_amount_by_currency: {}, status_counts: {} },
+      });
+      return refetch;
+    }
+    function unassignedRow(): PaymentRequest {
+      const row = pendingSourceRequest();
+      row.status = REQUEST_STATUS.APPROVED;
+      row.payment = undefined;
+      row.payment_id = undefined;
+      row.giof_work = {
+        ...row.giof_work!,
+        assigneeId: null,
+        assignmentState: GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED,
+        assignmentVersion: "11",
+        leaseState: GIOF_WORK_LEASE_STATE.NONE,
+        canAssign: true,
+        canAcquire: false,
+        canEdit: false,
+        readOnly: true,
+      };
+      return row;
+    }
+
+    it("lets a Gestor assign the selected unassigned payments to themselves", async () => {
+      const refetch = queueWith([unassignedRow()]);
+      const user = userEvent.setup();
+      render(<PaymentQueuePage />);
+
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeEnabled();
+      expect(screen.getAllByRole("button", { name: "Limpiar" })).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Asignarme seleccionados" }));
+      await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
+
+      expect(mocks.bulkSelfAssign).toHaveBeenCalledExactlyOnceWith([
+        { requestId: "request-1", expectedAssignmentVersion: 11 },
+      ]);
+      expect(mocks.acquireLease).not.toHaveBeenCalled();
+      const options = vi.mocked(useGiofBulkSelfAssignment).mock.calls.at(-1)![0];
+      expect(options.pool).toBe(GIOF_WORK_POOL.PAYMENT);
+      await act(async () => {
+        await options.refetchPoolQueue({ force: true });
+        options.onClearSelection();
+      });
+      expect(refetch).toHaveBeenCalledWith({ force: true });
+      expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" })).not.toBeChecked();
+    });
+
+    it("does not offer Asignarme for work already assigned to the Gestor", async () => {
+      const row = unassignedRow();
+      row.giof_work = {
+        ...row.giof_work!,
+        assigneeId: "user-1",
+        assignmentState: GIOF_WORK_ASSIGNMENT_STATE.SELF,
+        canAcquire: true,
+      };
+      queueWith([row]);
+      const user = userEvent.setup();
+      render(<PaymentQueuePage />);
+
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Asignarme seleccionados" })).not.toBeInTheDocument();
+    });
+
+    it("keeps Manager on the targeted assignment, as the self-assignment route is Gestor only", async () => {
+      roleCode = "GIOF_MANAGER";
+      queueWith([unassignedRow()]);
+      const user = userEvent.setup();
+      render(<PaymentQueuePage />);
+
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Asignarme seleccionados" })).not.toBeInTheDocument();
+      expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
+    });
   });
 
   it("habilita Historial pagado solo por canAssign y mantiene Pagos rechazados sin superficie", () => {

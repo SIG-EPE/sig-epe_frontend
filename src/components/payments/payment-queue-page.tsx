@@ -234,6 +234,10 @@ export function PaymentQueuePage() {
     canManagePayments && isPaymentAssignmentSurface
       ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
       : undefined;
+  // POST /giof-work/assignments/self/bulk accepts every pool but only the
+  // active GIOF_GESTOR role; a Manager assigns themselves through the target bar.
+  const canSelfAssignPayments =
+    bulkAssignmentMode !== undefined && roleCode === ROLE_CODE.GIOF_GESTOR;
   const roleFilterInvalid = canManageAssignments
     ? false
     : canManagePayments
@@ -1105,6 +1109,18 @@ export function PaymentQueuePage() {
                 Marcar pagos seleccionados
               </Button>
             </div>
+          ) : null}
+          {canSelfAssignPayments ? (
+            // Hides itself when no selected row can be self-assigned, and stays
+            // mounted while its confirmation or result is open.
+            <GiofBulkAssignmentBar
+              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+              pool={GIOF_WORK_POOL.PAYMENT}
+              items={selectedAssignmentItems}
+              onClear={() => setSelectedAssignmentIds([])}
+              refetchPoolQueue={(options) => activeQueue.refetch(options)}
+              showClear={false}
+            />
           ) : null}
           {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
           selectedAssignmentItems.length > 0 ? (

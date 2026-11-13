@@ -636,6 +636,8 @@ interface GiofSelfBulkAssignmentBarProps
   mode: typeof GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF;
   refetchPoolQueue: (options?: { force?: boolean }) => Promise<void>;
   refetchClaimable?: (options?: { force?: boolean }) => Promise<void>;
+  /** Hide "Limpiar" when another bar for the same selection already offers it. */
+  showClear?: boolean;
 }
 
 type GiofBulkAssignmentBarProps =
@@ -689,6 +691,7 @@ function GiofSelfBulkAssignmentBar({
   onClear,
   refetchPoolQueue,
   refetchClaimable,
+  showClear = true,
 }: GiofSelfBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
   const summaryRef = useRef<HTMLParagraphElement>(null);
@@ -745,9 +748,11 @@ function GiofSelfBulkAssignmentBar({
     >
       <p className="text-sm">{selectionSummary}</p>
       <div className="flex gap-2">
-        <Button type="button" variant="outline" onClick={onClear}>
-          Limpiar
-        </Button>
+        {showClear && (
+          <Button type="button" variant="outline" onClick={onClear}>
+            Limpiar
+          </Button>
+        )}
         <Button
           type="button"
           onClick={() => setOpen(true)}
