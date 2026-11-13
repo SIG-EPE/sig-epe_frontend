@@ -5,6 +5,10 @@ import { Fragment, type ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
+  TABLE_BOUNDED_SCROLL_CONTAINER,
+  TABLE_STICKY_END_CELL,
+  TABLE_STICKY_END_HEAD,
+  TABLE_STICKY_HEAD,
   Table,
   TableBody,
   TableCell,
@@ -12,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/requests/status-badge";
 import { DriveProjectionState } from "@/components/requests/drive-projection-state";
 import { PaymentAllocationProofCoverage } from "@/components/payments/payment-allocation-proof-coverage";
@@ -217,16 +222,16 @@ export function PaymentQueueTable({
       : false;
 
   return (
-    <div className="overflow-x-auto">
+    <div>
       {(effectiveBulkAssignmentMode && onToggleAllAssignments) || onToggleRequest ? (
         <p className="mb-2 text-xs text-muted-foreground">
           Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. {maxSelectedRequests})
         </p>
       ) : null}
-      <Table>
+      <Table containerClassName={TABLE_BOUNDED_SCROLL_CONTAINER}>
         <TableHeader>
           <TableRow>
-            <TableHead className="sticky left-0 z-20 w-16 min-w-16 border-r bg-background px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1">
+            <TableHead className="sticky top-0 left-0 z-30 w-16 min-w-16 border-r bg-background px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1">
               {effectiveBulkAssignmentMode && onToggleAllAssignments ? (
                 <div className="flex flex-col items-center gap-1">
                   <span>Asignar</span>
@@ -246,7 +251,7 @@ export function PaymentQueueTable({
               ) : null}
             </TableHead>
             {onToggleRequest && (
-              <TableHead className="w-16 min-w-16 bg-background px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1">
+              <TableHead className={cn(TABLE_STICKY_HEAD, "w-16 min-w-16 px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1")}>
                 <div className="flex flex-col items-center gap-1">
                   <span>Pagar</span>
                   <label className="inline-flex size-8 items-center justify-center">
@@ -265,16 +270,16 @@ export function PaymentQueueTable({
                 </div>
               </TableHead>
             )}
-            <TableHead className="min-w-25">Código</TableHead>
-            <TableHead>Tipo</TableHead>
-            <TableHead>A nombre de</TableHead>
-            <TableHead>Área</TableHead>
-            <TableHead className="text-right">Monto</TableHead>
-            <TableHead>Fechas / estado</TableHead>
-            <TableHead className="min-w-40">
+            <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-25")}>Código</TableHead>
+            <TableHead className={TABLE_STICKY_HEAD}>Tipo</TableHead>
+            <TableHead className={TABLE_STICKY_HEAD}>A nombre de</TableHead>
+            <TableHead className={TABLE_STICKY_HEAD}>Área</TableHead>
+            <TableHead className={cn(TABLE_STICKY_HEAD, "text-right")}>Monto</TableHead>
+            <TableHead className={TABLE_STICKY_HEAD}>Fechas / estado</TableHead>
+            <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-40")}>
               Asignación
             </TableHead>
-            <TableHead className="text-right">Acciones</TableHead>
+            <TableHead className={cn(TABLE_STICKY_END_HEAD, "text-right")}>Acciones</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -569,7 +574,7 @@ export function PaymentQueueTable({
                       />
                     </div>
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className={cn(TABLE_STICKY_END_CELL, "text-right")}>
                     <div className="flex flex-col items-end gap-2">
                       {!bankRejected && request.giof_work && refetchPoolQueue && (
                         <GiofOwnershipActions

@@ -1,8 +1,20 @@
 import { cn } from "@/lib/utils";
 
-function Table({ className, ...props }: React.HTMLAttributes<HTMLTableElement>) {
+// Long work queues scroll inside a bounded container so the horizontal
+// scrollbar, the header and the row actions stay on screen.
+const TABLE_BOUNDED_SCROLL_CONTAINER = "max-h-[calc(100dvh-16rem)]";
+const TABLE_STICKY_HEAD = "sticky top-0 z-20 bg-background";
+const TABLE_STICKY_END_HEAD = "sticky top-0 right-0 z-30 border-l bg-background";
+const TABLE_STICKY_END_CELL = "sticky right-0 z-10 border-l bg-background";
+
+interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
+  /** Extra classes for the scroll container, e.g. a max height for sticky headers. */
+  containerClassName?: string;
+}
+
+function Table({ className, containerClassName, ...props }: TableProps) {
   return (
-    <div className="relative w-full overflow-auto">
+    <div className={cn("relative w-full overflow-auto", containerClassName)}>
       <table
         className={cn("w-full caption-bottom text-sm", className)}
         {...props}
@@ -100,6 +112,10 @@ function TableCaption({
 }
 
 export {
+  TABLE_BOUNDED_SCROLL_CONTAINER,
+  TABLE_STICKY_HEAD,
+  TABLE_STICKY_END_HEAD,
+  TABLE_STICKY_END_CELL,
   Table,
   TableHeader,
   TableBody,

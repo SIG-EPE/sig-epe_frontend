@@ -18,6 +18,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  TABLE_BOUNDED_SCROLL_CONTAINER,
+  TABLE_STICKY_END_CELL,
+  TABLE_STICKY_END_HEAD,
+  TABLE_STICKY_HEAD,
   Table,
   TableBody,
   TableCell,
@@ -25,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import {
   Tooltip,
   TooltipContent,
@@ -242,410 +247,413 @@ export function RequestListTable({
       )
     : [];
   const showsAssignmentSelection = effectiveBulkAssignmentMode !== undefined;
+  // GIOF inboxes can hold ~100 rows: keep the header, the horizontal scrollbar
+  // and the row actions on screen. The requester list keeps the page flow.
+  const headClass = operationalContext ? TABLE_STICKY_HEAD : undefined;
+  const actionsHeadClass = operationalContext ? TABLE_STICKY_END_HEAD : undefined;
+  const actionsCellClass = operationalContext ? TABLE_STICKY_END_CELL : undefined;
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {showsAssignmentSelection && (
-                <TableHead className="w-10">
-                  <span className="sr-only">Seleccionar para asignar</span>
-                </TableHead>
-              )}
-              <TableHead>Código</TableHead>
-              <TableHead>Tipo</TableHead>
-              <TableHead className="max-w-48">Registrado por</TableHead>
-              <TableHead className="max-w-56">A nombre de</TableHead>
-              <TableHead>Estado</TableHead>
-               {operationalContext && showAssignment && <TableHead>Asignación</TableHead>}
-              <TableHead>Línea POA</TableHead>
-              <TableHead>Mes</TableHead>
-              <TableHead className="text-right">Monto</TableHead>
-              <TableHead>Fecha y hora</TableHead>
-              <TableHead className="text-right">Acciones</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {showsAssignmentSelection &&
-              onToggleAllAssignments &&
-              assignableRequests.length > 0 && (
-                <TableRow>
-                  <TableCell colSpan={12}>
-                    <label className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Table containerClassName={operationalContext ? TABLE_BOUNDED_SCROLL_CONTAINER : undefined}>
+        <TableHeader>
+          <TableRow>
+            {showsAssignmentSelection && (
+              <TableHead className={cn(headClass, "w-10")}>
+                <span className="sr-only">Seleccionar para asignar</span>
+              </TableHead>
+            )}
+            <TableHead className={headClass}>Código</TableHead>
+            <TableHead className={headClass}>Tipo</TableHead>
+            <TableHead className={cn(headClass, "max-w-48")}>Registrado por</TableHead>
+            <TableHead className={cn(headClass, "max-w-56")}>A nombre de</TableHead>
+            <TableHead className={headClass}>Estado</TableHead>
+             {operationalContext && showAssignment && <TableHead className={headClass}>Asignación</TableHead>}
+            <TableHead className={headClass}>Línea POA</TableHead>
+            <TableHead className={headClass}>Mes</TableHead>
+            <TableHead className={cn(headClass, "text-right")}>Monto</TableHead>
+            <TableHead className={headClass}>Fecha y hora</TableHead>
+            <TableHead className={cn(actionsHeadClass, "text-right")}>Acciones</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {showsAssignmentSelection &&
+            onToggleAllAssignments &&
+            assignableRequests.length > 0 && (
+              <TableRow>
+                <TableCell colSpan={12}>
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={assignableRequests.every((request) =>
+                        selectedAssignmentIds.includes(request.id),
+                      )}
+                      onChange={(event) =>
+                        onToggleAllAssignments(event.target.checked)
+                      }
+                    />
+                    Seleccionar los trabajos asignables visibles
+                  </label>
+                </TableCell>
+              </TableRow>
+            )}
+          {requests.map((request) => {
+            const defaultActions = getRequestListActions(
+              roleCode,
+              request.status,
+              request.id,
+              request.requester_id,
+              currentUserId,
+            );
+            const canOperate = canOperateAssignedGiofWork(
+              request.giof_work,
+              currentUserId,
+            );
+            const actions =
+              operationalContext && isGiofOperationalRole(roleCode) && request.giof_work
+                ? [
+                    {
+                      kind: "detail" as const,
+                      label: canOperate ? "Procesar" : "Ver",
+                      href: `${ROUTES.REQUESTS}/${request.id}${canOperate ? "?mode=process" : ""}` as Route,
+                      testId: "request-detail-link",
+                    },
+                  ]
+                : defaultActions.map((action) =>
+                    !operationalContext && action.label === "Gestionar"
+                      ? { ...action, label: "Ver detalle" }
+                      : action,
+                  );
+            const detailContext = operationalContext ? "operational" : "personal";
+            const driveFolderUrl = getSafeDocumentUrl(
+              request.drive_folder_url,
+            );
+            const documentsCount =
+              request.documents_count ?? request.documents?.length ?? 0;
+            const hasDocuments = documentsCount > 0;
+            const documentsHref =
+              `${ROUTES.REQUESTS}/${request.id}?context=${detailContext}#documents` as Route;
+            const timelineDate = getRequestTimelineDate(request);
+            const timelineLabel = getRequestTimelineLabel(request);
+            const createdBy = getPaymentRequestCreatorDisplayName(request);
+            const registeredParty = getRegisteredPartyDisplay(request);
+            const registeredPartyDocument =
+              getRegisteredPartyDocumentLabel(request);
+            const documentsChecklist =
+              request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
+                ? getRequiredDocumentChecklist(
+                    request.request_type,
+                    request.documents ?? [],
+                  )
+                : null;
+
+            const allocationCount =
+              request.allocation_count ?? request.allocations?.length ?? 0;
+            const poaLines = getRequestPoaLines(request);
+            const firstPoaLine = poaLines[0]?.label ?? "—";
+            const poaSummary =
+              allocationCount > 1
+                ? `${allocationCount} líneas POA`
+                : firstPoaLine;
+            const conceptLabel = getRequestConceptLabel(request);
+            const poaTooltipText = getRequestPoaTooltipText(
+              poaLines,
+              conceptLabel,
+              request.currency,
+            );
+
+            return (
+              <TableRow key={request.id} data-testid="request-list-row">
+                {showsAssignmentSelection && (
+                  <TableCell>
+                    {request.giof_work ? (
                       <input
                         type="checkbox"
                         className="size-4"
-                        checked={assignableRequests.every((request) =>
-                          selectedAssignmentIds.includes(request.id),
-                        )}
+                        checked={selectedAssignmentIds.includes(request.id)}
+                        disabled={
+                          !isGiofBulkSelectable(
+                            request.giof_work,
+                            effectiveBulkAssignmentMode!,
+                          )
+                        }
+                        title={
+                          isGiofBulkSelectable(
+                            request.giof_work,
+                            effectiveBulkAssignmentMode!,
+                          )
+                            ? "Seleccionar para asignar"
+                            : "No asignable en su estado actual"
+                        }
                         onChange={(event) =>
-                          onToggleAllAssignments(event.target.checked)
+                          onToggleAssignment?.(
+                            request.id,
+                            event.target.checked,
+                          )
+                        }
+                        aria-label={
+                          isGiofBulkSelectable(
+                            request.giof_work,
+                            effectiveBulkAssignmentMode!,
+                          )
+                            ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
+                            : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
                         }
                       />
-                      Seleccionar los trabajos asignables visibles
-                    </label>
+                    ) : null}
                   </TableCell>
-                </TableRow>
-              )}
-            {requests.map((request) => {
-              const defaultActions = getRequestListActions(
-                roleCode,
-                request.status,
-                request.id,
-                request.requester_id,
-                currentUserId,
-              );
-              const canOperate = canOperateAssignedGiofWork(
-                request.giof_work,
-                currentUserId,
-              );
-              const actions =
-                operationalContext && isGiofOperationalRole(roleCode) && request.giof_work
-                  ? [
-                      {
-                        kind: "detail" as const,
-                        label: canOperate ? "Procesar" : "Ver",
-                        href: `${ROUTES.REQUESTS}/${request.id}${canOperate ? "?mode=process" : ""}` as Route,
-                        testId: "request-detail-link",
-                      },
-                    ]
-                  : defaultActions.map((action) =>
-                      !operationalContext && action.label === "Gestionar"
-                        ? { ...action, label: "Ver detalle" }
-                        : action,
-                    );
-              const detailContext = operationalContext ? "operational" : "personal";
-              const driveFolderUrl = getSafeDocumentUrl(
-                request.drive_folder_url,
-              );
-              const documentsCount =
-                request.documents_count ?? request.documents?.length ?? 0;
-              const hasDocuments = documentsCount > 0;
-              const documentsHref =
-                `${ROUTES.REQUESTS}/${request.id}?context=${detailContext}#documents` as Route;
-              const timelineDate = getRequestTimelineDate(request);
-              const timelineLabel = getRequestTimelineLabel(request);
-              const createdBy = getPaymentRequestCreatorDisplayName(request);
-              const registeredParty = getRegisteredPartyDisplay(request);
-              const registeredPartyDocument =
-                getRegisteredPartyDocumentLabel(request);
-              const documentsChecklist =
-                request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
-                  ? getRequiredDocumentChecklist(
-                      request.request_type,
-                      request.documents ?? [],
-                    )
-                  : null;
-
-              const allocationCount =
-                request.allocation_count ?? request.allocations?.length ?? 0;
-              const poaLines = getRequestPoaLines(request);
-              const firstPoaLine = poaLines[0]?.label ?? "—";
-              const poaSummary =
-                allocationCount > 1
-                  ? `${allocationCount} líneas POA`
-                  : firstPoaLine;
-              const conceptLabel = getRequestConceptLabel(request);
-              const poaTooltipText = getRequestPoaTooltipText(
-                poaLines,
-                conceptLabel,
-                request.currency,
-              );
-
-              return (
-                <TableRow key={request.id} data-testid="request-list-row">
-                  {showsAssignmentSelection && (
-                    <TableCell>
-                      {request.giof_work ? (
-                        <input
-                          type="checkbox"
-                          className="size-4"
-                          checked={selectedAssignmentIds.includes(request.id)}
-                          disabled={
-                            !isGiofBulkSelectable(
-                              request.giof_work,
-                              effectiveBulkAssignmentMode!,
-                            )
-                          }
-                          title={
-                            isGiofBulkSelectable(
-                              request.giof_work,
-                              effectiveBulkAssignmentMode!,
-                            )
-                              ? "Seleccionar para asignar"
-                              : "No asignable en su estado actual"
-                          }
-                          onChange={(event) =>
-                            onToggleAssignment?.(
-                              request.id,
-                              event.target.checked,
-                            )
-                          }
-                          aria-label={
-                            isGiofBulkSelectable(
-                              request.giof_work,
-                              effectiveBulkAssignmentMode!,
-                            )
-                              ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
-                              : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
-                          }
-                        />
-                      ) : null}
-                    </TableCell>
-                  )}
-                  <TableCell className="font-medium whitespace-nowrap">
-                    {request.request_code ?? request.sequential_number ?? "—"}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {REQUEST_TYPE_LABELS[request.request_type]}
-                  </TableCell>
-                  <TableCell className="max-w-48 truncate">
-                    {createdBy}
-                  </TableCell>
-                  <TableCell className="max-w-56">
-                    <div className="flex flex-col">
-                      <span className="truncate font-medium">
-                        {registeredParty}
+                )}
+                <TableCell className="font-medium whitespace-nowrap">
+                  {request.request_code ?? request.sequential_number ?? "—"}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  {REQUEST_TYPE_LABELS[request.request_type]}
+                </TableCell>
+                <TableCell className="max-w-48 truncate">
+                  {createdBy}
+                </TableCell>
+                <TableCell className="max-w-56">
+                  <div className="flex flex-col">
+                    <span className="truncate font-medium">
+                      {registeredParty}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {registeredPartyDocument}
+                    </span>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col gap-1">
+                    <StatusBadge
+                      status={request.status}
+                      context={request}
+                      surface={statusSurface}
+                    />
+                    {request.payment ? (
+                      <DriveProjectionState
+                        payment={request.payment}
+                        compact
+                      />
+                    ) : null}
+                    {documentsChecklist && (
+                      <span className="text-xs text-muted-foreground">
+                        {documentsChecklist.isComplete
+                          ? "Sustentos completos"
+                          : "Faltan documentos"}
                       </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {registeredPartyDocument}
-                      </span>
-                    </div>
-                  </TableCell>
+                    )}
+                  </div>
+                </TableCell>
+                {operationalContext && showAssignment && (
                   <TableCell>
-                    <div className="flex flex-col gap-1">
-                      <StatusBadge
-                        status={request.status}
-                        context={request}
-                        surface={statusSurface}
-                      />
-                      {request.payment ? (
-                        <DriveProjectionState
-                          payment={request.payment}
-                          compact
-                        />
-                      ) : null}
-                      {documentsChecklist && (
-                        <span className="text-xs text-muted-foreground">
-                          {documentsChecklist.isComplete
-                            ? "Sustentos completos"
-                            : "Faltan documentos"}
-                        </span>
-                      )}
-                    </div>
+                    <GiofWorkStatus
+                      requestId={request.id}
+                      work={request.giof_work}
+                      currentUserId={currentUserId}
+                      isManager={canManageGiofAssignments(roleCode)}
+                    />
                   </TableCell>
-                  {operationalContext && showAssignment && (
-                    <TableCell>
-                      <GiofWorkStatus
-                        requestId={request.id}
-                        work={request.giof_work}
-                        currentUserId={currentUserId}
-                        isManager={canManageGiofAssignments(roleCode)}
-                      />
-                    </TableCell>
-                  )}
-                  <TableCell className="min-w-64 max-w-md align-top">
-                    <div className="space-y-1 text-sm">
-                      {allocationCount > 1 ? (
-                        <details
-                          className="group"
-                          data-testid="request-poa-details"
-                        >
-                          <RequestPoaTooltip
-                            poaLines={poaLines}
-                            conceptLabel={conceptLabel}
-                            currency={request.currency}
-                          >
-                            <summary
-                              tabIndex={0}
-                              className="cursor-pointer rounded-sm font-medium leading-snug text-foreground outline-none marker:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                              title={poaTooltipText}
-                              aria-label={`Ver líneas POA y concepto completos: ${poaTooltipText}`}
-                              data-testid="request-poa-tooltip-trigger"
-                            >
-                              {poaSummary} · {firstPoaLine}
-                            </summary>
-                          </RequestPoaTooltip>
-                          <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                            {poaLines.map((line, index) => (
-                              <li key={line.key}>
-                                <span className="font-medium text-foreground">
-                                  {index + 1}. {line.label}
-                                </span>
-                                {line.amount !== null ? (
-                                  <span>
-                                    {" "}
-                                    ·{" "}
-                                    {formatRequestCurrency(
-                                      line.amount,
-                                      request.currency,
-                                    )}
-                                  </span>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      ) : (
+                )}
+                <TableCell className="min-w-64 max-w-md align-top">
+                  <div className="space-y-1 text-sm">
+                    {allocationCount > 1 ? (
+                      <details
+                        className="group"
+                        data-testid="request-poa-details"
+                      >
                         <RequestPoaTooltip
                           poaLines={poaLines}
                           conceptLabel={conceptLabel}
                           currency={request.currency}
                         >
-                          <p
+                          <summary
                             tabIndex={0}
-                            className="rounded-sm font-medium leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                            className="cursor-pointer rounded-sm font-medium leading-snug text-foreground outline-none marker:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                             title={poaTooltipText}
-                            aria-label={`Ver línea POA y concepto completos: ${poaTooltipText}`}
+                            aria-label={`Ver líneas POA y concepto completos: ${poaTooltipText}`}
                             data-testid="request-poa-tooltip-trigger"
                           >
-                            {poaSummary}
-                          </p>
+                            {poaSummary} · {firstPoaLine}
+                          </summary>
                         </RequestPoaTooltip>
-                      )}
-                      {conceptLabel ? (
+                        <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                          {poaLines.map((line, index) => (
+                            <li key={line.key}>
+                              <span className="font-medium text-foreground">
+                                {index + 1}. {line.label}
+                              </span>
+                              {line.amount !== null ? (
+                                <span>
+                                  {" "}
+                                  ·{" "}
+                                  {formatRequestCurrency(
+                                    line.amount,
+                                    request.currency,
+                                  )}
+                                </span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : (
+                      <RequestPoaTooltip
+                        poaLines={poaLines}
+                        conceptLabel={conceptLabel}
+                        currency={request.currency}
+                      >
                         <p
-                          className="line-clamp-2 leading-snug text-muted-foreground"
-                          title={conceptLabel}
+                          tabIndex={0}
+                          className="rounded-sm font-medium leading-snug text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                          title={poaTooltipText}
+                          aria-label={`Ver línea POA y concepto completos: ${poaTooltipText}`}
+                          data-testid="request-poa-tooltip-trigger"
                         >
-                          Concepto: {conceptLabel}
+                          {poaSummary}
                         </p>
-                      ) : null}
-                    </div>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {getRequestMonthLabel(request.budget_month)}
-                  </TableCell>
-                  <TableCell className="text-right font-medium">
-                    {formatRequestCurrency(
-                      Number(request.requested_amount),
-                      request.currency,
+                      </RequestPoaTooltip>
                     )}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <div className="flex flex-col">
-                      <span>{formatRequestDateTime(timelineDate)}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {timelineLabel}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      {operationalContext && showAssignment &&
-                        request.giof_work &&
-                        refetchPoolQueue && (
-                          <GiofOwnershipActions
-                            requestId={request.id}
-                            label={request.request_code ?? "Solicitud"}
-                            work={request.giof_work}
-                            roleCode={roleCode}
-                            currentUserId={currentUserId}
-                            refetchPoolQueue={refetchPoolQueue}
-                          />
-                        )}
-                      {hasDocuments ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          asChild
-                          title="Ver documentos"
-                        >
-                          <Link
-                            href={documentsHref}
-                            data-testid="request-documents-link"
-                            aria-label="Ver documentos"
-                          >
-                            <FileText className="h-4 w-4" />
-                          </Link>
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          disabled
-                          title="Sin documentos"
-                          aria-label="Sin documentos"
-                          data-testid="request-documents-disabled"
+                    {conceptLabel ? (
+                      <p
+                        className="line-clamp-2 leading-snug text-muted-foreground"
+                        title={conceptLabel}
+                      >
+                        Concepto: {conceptLabel}
+                      </p>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  {getRequestMonthLabel(request.budget_month)}
+                </TableCell>
+                <TableCell className="text-right font-medium">
+                  {formatRequestCurrency(
+                    Number(request.requested_amount),
+                    request.currency,
+                  )}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <div className="flex flex-col">
+                    <span>{formatRequestDateTime(timelineDate)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {timelineLabel}
+                    </span>
+                  </div>
+                </TableCell>
+                <TableCell className={cn(actionsCellClass, "text-right")}>
+                  <div className="flex justify-end gap-1">
+                    {operationalContext && showAssignment &&
+                      request.giof_work &&
+                      refetchPoolQueue && (
+                        <GiofOwnershipActions
+                          requestId={request.id}
+                          label={request.request_code ?? "Solicitud"}
+                          work={request.giof_work}
+                          roleCode={roleCode}
+                          currentUserId={currentUserId}
+                          refetchPoolQueue={refetchPoolQueue}
+                        />
+                      )}
+                    {hasDocuments ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        asChild
+                        title="Ver documentos"
+                      >
+                        <Link
+                          href={documentsHref}
+                          data-testid="request-documents-link"
+                          aria-label="Ver documentos"
                         >
                           <FileText className="h-4 w-4" />
-                        </Button>
-                      )}
-                      {driveFolderUrl && (
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        disabled
+                        title="Sin documentos"
+                        aria-label="Sin documentos"
+                        data-testid="request-documents-disabled"
+                      >
+                        <FileText className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {driveFolderUrl && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        asChild
+                        title="Abrir carpeta Drive"
+                      >
+                        <a
+                          href={driveFolderUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="request-drive-folder-link"
+                          aria-label="Abrir carpeta Drive"
+                        >
+                          <FolderOpen className="h-4 w-4" />
+                        </a>
+                      </Button>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
                         <Button
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8"
-                          asChild
-                          title="Abrir carpeta Drive"
+                          data-testid="request-action-menu-trigger"
+                          aria-label="Más acciones de solicitud"
+                          title="Más acciones de solicitud"
                         >
-                          <a
-                            href={driveFolderUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            data-testid="request-drive-folder-link"
-                            aria-label="Abrir carpeta Drive"
-                          >
-                            <FolderOpen className="h-4 w-4" />
-                          </a>
+                          <MoreHorizontal className="h-4 w-4" />
                         </Button>
-                      )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            data-testid="request-action-menu-trigger"
-                            aria-label="Más acciones de solicitud"
-                            title="Más acciones de solicitud"
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuLabel>Acciones</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {actions.map((action) => (
+                          <DropdownMenuItem
+                            key={`${request.id}-${action.kind}`}
+                            asChild
                           >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuLabel>Acciones</DropdownMenuLabel>
-                          <DropdownMenuSeparator />
-                          {actions.map((action) => (
-                            <DropdownMenuItem
-                              key={`${request.id}-${action.kind}`}
-                              asChild
+                            <Link
+                              href={action.kind === "detail"
+                                ? `${action.href}${action.href.includes("?") ? "&" : "?"}context=${detailContext}` as Route
+                                : action.href}
+                              data-testid={action.testId}
                             >
+                              {action.label}
+                            </Link>
+                          </DropdownMenuItem>
+                        ))}
+                        {operationalContext && (roleCode === ROLE_CODE.GIOF_MANAGER ||
+                          roleCode === ROLE_CODE.GIOF_GESTOR) &&
+                          request.status !== REQUEST_STATUS.DRAFT && (
+                            <DropdownMenuItem asChild>
                               <Link
-                                href={action.kind === "detail"
-                                  ? `${action.href}${action.href.includes("?") ? "&" : "?"}context=${detailContext}` as Route
-                                  : action.href}
-                                data-testid={action.testId}
+                                href={`${ROUTES.REQUESTS}/${request.id}?context=operational&manageExtra=1#documents` as Route}
                               >
-                                {action.label}
+                                Gestionar documentos extra
                               </Link>
                             </DropdownMenuItem>
-                          ))}
-                          {operationalContext && (roleCode === ROLE_CODE.GIOF_MANAGER ||
-                            roleCode === ROLE_CODE.GIOF_GESTOR) &&
-                            request.status !== REQUEST_STATUS.DRAFT && (
-                              <DropdownMenuItem asChild>
-                                <Link
-                                  href={`${ROUTES.REQUESTS}/${request.id}?context=operational&manageExtra=1#documents` as Route}
-                                >
-                                  Gestionar documentos extra
-                                </Link>
-                              </DropdownMenuItem>
-                            )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
+                          )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </TooltipProvider>
   );
 }
