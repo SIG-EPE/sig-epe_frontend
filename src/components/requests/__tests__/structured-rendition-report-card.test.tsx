@@ -512,6 +512,24 @@ describe("StructuredRenditionReportCard", () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s non-owner reader gets the read-only business view and no management action", async role => {
+    const actor = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...actor, id: "oversight-1", role: { code: role, name: role } } });
+    mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
+    mocks.documents = [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })];
+    vi.mocked(api.get).mockResolvedValue({ kind: "business-workbook", version: 1, projectionVersion: 1, sourceRevision: "a".repeat(64), warnings: [], documentId: "generated-current", filename: "informe.xlsx",
+      sheets: ["Resumen", "Filas", "Totales POA", "Devoluciones"].map((name, i) => ({ id: String(i), name, rowCount: 0, columns: [], rows: [], merges: [] })) });
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="reader" readOnly />);
+    expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+    for (const name of [/Generar informe|Regenerar informe/, "Excluir del informe", "Editar", "Quitar", "Editar en paso 2", "Guardar devolución"])
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver informe" }));
+    expect(await screen.findByRole("tab", { name: "Resumen" })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith("/requests/request-1/documents/generated-current/preview?format=business-workbook", { signal: expect.any(AbortSignal), cache: "no-store" });
+    expect(api.post).not.toHaveBeenCalled(); expect(api.patch).not.toHaveBeenCalled();
+    expect(mocks.generateReport).not.toHaveBeenCalled(); expect(mocks.deleteRow).not.toHaveBeenCalled();
+  });
+
   it("personal GIOF owner uses business view, not role-only external navigation", async () => {
     const actor = useAuthStore.getState().user!;
     useAuthStore.setState({ user: { ...actor, role: { code: "GIOF_GESTOR", name: "GIOF" } } });

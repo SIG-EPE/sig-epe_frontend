@@ -2123,7 +2123,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
               && !generatedDocument.deleted_at && generatedDocument.storage_provider === "DRIVE"
               && generatedDocument.upload_status === "PERMANENT" && !authLoading && typeof actor?.id === "string" && actor.id.length > 0 ? (
               <>
-                {presentationContext === "requester" && actor.id === request.requester_id ?
+                {presentationContext === "requester" && actor.id === request.requester_id || presentationContext === "reader" ?
                 <GeneratedReportWorkbookPreview key={JSON.stringify([session, actor.id, actor.role?.code, request.requester_id, request.id])} requestId={request.id} documentId={generatedDocument.id} business
                   expectedSourceRevision={generatedDocument.sha256_hash}
                   artifactVersion={JSON.stringify([report?.exported_at, reportValidationFrame, generatedDocument.metadata_json, refreshSignal, actions.isLoading, generationReadPending])}

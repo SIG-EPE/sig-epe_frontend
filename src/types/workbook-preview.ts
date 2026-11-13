@@ -27,7 +27,8 @@ export interface WorkbookPreviewDto {
   readonly filename: string; readonly sheets: readonly WorkbookSheet[];
 }
 
-export const REPORT_PRESENTATION_CONTEXT = { REQUESTER: 'requester', GIOF: 'giof' } as const;
+/** requester: owner preview; giof: operational Drive link; reader: read-only preview for oversight roles. */
+export const REPORT_PRESENTATION_CONTEXT = { REQUESTER: 'requester', GIOF: 'giof', READER: 'reader' } as const;
 export type ReportPresentationContext = typeof REPORT_PRESENTATION_CONTEXT[keyof typeof REPORT_PRESENTATION_CONTEXT];
 export const BUSINESS_WARNING = { NO_ORIGIN_LABELS: 'NO_ORIGIN_LABELS', SOURCE_VALUE_UNAVAILABLE: 'SOURCE_VALUE_UNAVAILABLE' } as const;
 export type BusinessWarning = typeof BUSINESS_WARNING[keyof typeof BUSINESS_WARNING];

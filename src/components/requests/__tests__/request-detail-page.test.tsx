@@ -313,8 +313,12 @@ describe("RequestDetailPage contrato DETAIL y flujo de lectura", () => {
     // The URL can only narrow the audience: a requester never gets the GIOF Drive link.
     ["SOLICITANTE_EPE", "context=operational", "user-1", "requester"],
     ["SOLICITANTE_EPE", "mode=process", "user-1", "requester"],
-    ["ADMIN_SISTEMA", "context=operational", "another-owner", undefined],
-    ["AUDITOR_DIRECCION", "", "another-owner", undefined],
+    // Oversight roles only read: never the GIOF management audience, whatever the URL says.
+    ["ADMIN_SISTEMA", "context=operational", "another-owner", "reader"],
+    ["ADMIN_SISTEMA", "", "another-owner", "reader"],
+    ["AUDITOR_DIRECCION", "", "another-owner", "reader"],
+    ["AUDITOR_DIRECCION", "context=operational", "another-owner", "reader"],
+    ["SOLICITANTE_EPE", "context=operational", "another-owner", undefined],
   ])("propagates actual report audience: %s %s %s", (role, query, owner, expected) => {
     mocks.role = role; mocks.query = query;
     loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, requester_id: owner }));

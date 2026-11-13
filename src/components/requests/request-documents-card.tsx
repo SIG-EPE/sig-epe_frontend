@@ -152,6 +152,7 @@ import { isRenditionCollectionReady } from "@/lib/rendition-resource-availabilit
 import { RequestPoaSelect } from "./request-poa-select";
 import { AuthorizedDocumentPreview } from "./authorized-document-preview";
 import type { ApiDownloadResult } from "@/lib/api-client";
+import type { ReportPresentationContext } from "@/types/workbook-preview";
 
 import { coherentReceiptSource } from "@/lib/receipt-source-confirmation";
 
@@ -159,7 +160,8 @@ interface RequestDocumentsCardProps {
   receiptSourceTarget?: import("@/types/requests").ReceiptSourceTarget | null;
   onReceiptSourceTargetConsumed?: () => void;
   request: RequestReadRequest;
-  presentationContext?: "requester" | "giof";
+  /** Only "giof" exposes report Drive links here; "requester" and "reader" use the report card's preview. */
+  presentationContext?: ReportPresentationContext;
   // Permite inyectar el transporte autorizado en pruebas del visor.
   currentDocumentPreviewLoader?: (requestId: string, documentId: string, signal: AbortSignal) => Promise<ApiDownloadResult>;
   guidanceAllocations?: RequestAllocation[];

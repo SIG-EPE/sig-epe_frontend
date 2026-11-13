@@ -1,4 +1,5 @@
 import { ROLE_CODE, type RoleCode } from "@/lib/constants";
+import { REPORT_PRESENTATION_CONTEXT, type ReportPresentationContext } from "@/types/workbook-preview";
 import {
   GIOF_WORK_ASSIGNMENT_STATE,
   type GiofWorkMetadata,
@@ -72,16 +73,19 @@ export function isGiofOperationalRole(roleCode?: string | null): roleCode is Rol
 }
 
 /**
- * Who a generated report is presented to: "giof" shows the Drive link, "requester" the read-only preview.
+ * Who a generated report is presented to: "giof" shows the operational Drive link, "requester" the owner's
+ * preview and "reader" a read-only preview for oversight roles (admin, auditor) that never manage anything.
  * The role decides; `context`/`mode` from the URL can only narrow a GIOF actor, never widen another role.
  */
 export function getReportPresentationContext(roleCode: string | null | undefined, { isOwner, context, mode }: {
   isOwner: boolean; context: string | null; mode: string | null;
-}): "giof" | "requester" | undefined {
+}): ReportPresentationContext | undefined {
   const personal = context === "personal";
   const operational = !personal && (context === "operational" || mode === "process");
-  if (isGiofOperationalRole(roleCode) && !personal && (operational || !isOwner)) return "giof";
-  return isOwner ? "requester" : undefined;
+  if (isGiofOperationalRole(roleCode) && !personal && (operational || !isOwner)) return REPORT_PRESENTATION_CONTEXT.GIOF;
+  if (isOwner) return REPORT_PRESENTATION_CONTEXT.REQUESTER;
+  return roleCode === ROLE_CODE.ADMIN_SISTEMA || roleCode === ROLE_CODE.AUDITOR_DIRECCION
+    ? REPORT_PRESENTATION_CONTEXT.READER : undefined;
 }
 
 export function isGiofManagerRole(roleCode?: string | null): boolean {

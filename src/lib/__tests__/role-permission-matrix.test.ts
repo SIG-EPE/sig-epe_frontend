@@ -10,12 +10,30 @@ import {
   ROLE_CAPABILITY,
   canManageGiofAssignments,
   canRetryGiofWork,
+  getReportPresentationContext,
   hasRoleCapability,
   isGiofManagerRole,
 } from "@/lib/role-capabilities";
 import { REQUEST_STATUS, REQUEST_TYPE, type PaymentRequest } from "@/types/requests";
 
 const ALL_ROLES = Object.values(ROLE_CODE);
+
+/** Generated-report audience: only GIOF manages, oversight roles only read, owners keep their preview. */
+const GIOF_REPORT_ROLES: readonly RoleCode[] = [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER];
+const READ_ONLY_REPORT_ROLES: readonly RoleCode[] = [ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION];
+const URL_CONTEXTS = [
+  { label: "sin contexto", context: null, mode: null },
+  { label: "context=operational", context: "operational", mode: null },
+  { label: "mode=process", context: null, mode: "process" },
+  { label: "context=personal", context: "personal", mode: null },
+] as const;
+function expectedReportAudience(role: RoleCode, isOwner: boolean, url: typeof URL_CONTEXTS[number]) {
+  const personal = url.context === "personal";
+  const operational = !personal && (url.context === "operational" || url.mode === "process");
+  if (GIOF_REPORT_ROLES.includes(role) && !personal && (operational || !isOwner)) return "giof";
+  if (isOwner) return "requester";
+  return READ_ONLY_REPORT_ROLES.includes(role) ? "reader" : undefined;
+}
 
 const ROUTE_MATRIX: ReadonlyArray<{
   path: string;
@@ -114,5 +132,25 @@ describe("role permission matrix", () => {
       expect(canManageRequestDocuments(role, REQUEST_STATUS.SUBMITTED, readOnlyRequest, "operator-1")).toBe(false);
     }
     expect(canManageRequestDocuments(ROLE_CODE.SOLICITANTE_EPE, REQUEST_STATUS.SUBMITTED, request, "operator-1")).toBe(false);
+  });
+});
+
+describe("report audience invariants", () => {
+  it.each(ALL_ROLES.flatMap(role => [true, false].flatMap(isOwner => URL_CONTEXTS.map(url => ({ role, isOwner, url })))))(
+    "$role owner=$isOwner $url.label",
+    ({ role, isOwner, url }) => {
+      expect(getReportPresentationContext(role, { isOwner, context: url.context, mode: url.mode })).toBe(expectedReportAudience(role, isOwner, url));
+    },
+  );
+
+  it("only GIOF_GESTOR and GIOF_MANAGER ever receive the GIOF management audience", () => {
+    const giofRoles = ALL_ROLES.filter(role => [true, false].some(isOwner => URL_CONTEXTS.some(url =>
+      getReportPresentationContext(role, { isOwner, context: url.context, mode: url.mode }) === "giof")));
+    expect(giofRoles.sort()).toEqual([...GIOF_REPORT_ROLES].sort());
+  });
+
+  it.each(READ_ONLY_REPORT_ROLES)("%s non-owner arriving from History with context=operational only reads", role => {
+    expect(getReportPresentationContext(role, { isOwner: false, context: "operational", mode: null })).toBe("reader");
+    expect(getReportPresentationContext(role, { isOwner: false, context: null, mode: "process" })).toBe("reader");
   });
 });
