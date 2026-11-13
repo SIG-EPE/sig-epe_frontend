@@ -250,6 +250,45 @@ describe("RejectApprovedPaymentModal", () => {
     expect(complete).toHaveBeenCalledExactlyOnceWith({ id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" });
   });
 
+  async function submitRejection(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(await screen.findByRole("textbox", { name: /motivo/i }), "Cuenta cerrada");
+    await user.type(screen.getByRole("textbox", { name: /escribe rechazar/i }), "RECHAZAR");
+    await user.click(screen.getByRole("button", { name: "Rechazar pago" }));
+  }
+
+  it("sin captura del lease cierra una sola vez como rechazo confirmado", async () => {
+    const user = userEvent.setup();
+    mocks.rejectApprovedPayment.mockResolvedValue({ id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" });
+    const props = renderModal();
+    await submitRejection(user);
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false, true));
+    expect(props.onOpenChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("si la captura no coincide y falla el refresco, cierra una sola vez sin marcar el lease como consumido", async () => {
+    const user = userEvent.setup();
+    mocks.rejectApprovedPayment.mockResolvedValue({ id: "request-1", status: REQUEST_STATUS.REJECTED, response: "receipt" });
+    const complete = vi.fn(() => false);
+    const props = renderModal({ captureCommittedCompletion: () => complete, onSuccess: vi.fn().mockRejectedValue(new Error("queue unavailable")) });
+    await submitRejection(user);
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false, false));
+    expect(props.onOpenChange).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mocks.toastWarning).toHaveBeenCalledWith("El rechazo se guardó, pero no pudimos actualizar la lista. Actualiza la bandeja.");
+  });
+
+  it("un POST fallido no consume el lease ni cierra el modal", async () => {
+    const user = userEvent.setup();
+    mocks.rejectApprovedPayment.mockRejectedValue(new Error("Rechazo no disponible"));
+    const complete = vi.fn(() => true);
+    const props = renderModal({ captureCommittedCompletion: () => complete });
+    await submitRejection(user);
+    await waitFor(() => expect(props.onFailureRefresh).toHaveBeenCalledTimes(1));
+    expect(complete).not.toHaveBeenCalled();
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it.each(["post", "refresh"] as const)("suprime avisos y callbacks antiguos si cambia la sesión durante %s", async (stage) => {
     const user = userEvent.setup();
     let resolve!: () => void;
