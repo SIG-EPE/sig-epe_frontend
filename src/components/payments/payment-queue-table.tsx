@@ -56,6 +56,8 @@ import {
 import { isGiofLeaseCurrent } from "@/lib/giof-work-lease-session";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
+  GIOF_WORK_ASSIGNMENT_STATE,
+  GIOF_WORK_LEASE_STATE,
   GIOF_WORK_POOL,
   type GiofBulkAssignmentMode,
   type GiofWorkLease,
@@ -106,7 +108,9 @@ function PaymentSelectionCheckbox({
     <input
       {...props}
       type="checkbox"
-      className="size-4"
+      // Native disabled blocks the toggle; the not-allowed cursor and the
+      // reason in title still show on hover (pointer events stay on).
+      className="size-4 disabled:cursor-not-allowed"
       checked={checked === true}
       aria-checked={checked === "indeterminate" ? "mixed" : checked}
       ref={(input) => {
@@ -117,32 +121,60 @@ function PaymentSelectionCheckbox({
   );
 }
 
-export function isBulkPaymentSelectable(
+export const BULK_PAYMENT_UNAVAILABLE_REASON = {
+  NOT_PENDING: "Esta solicitud ya no está pendiente de pago.",
+  NOT_AVAILABLE: "No disponible para pago en este momento. Actualiza la cola.",
+  NOT_ASSIGNED: "Asígnate esta solicitud para pagarla.",
+  IN_USE: "En uso por otra persona.",
+  UNSUPPORTED_CURRENCY: "Moneda no soportada: actualiza la solicitud.",
+} as const;
+
+/**
+ * Why a row cannot be selected for bulk payment, or null when it can. It only
+ * explains the rule; who may pay is still decided by the assignment, the
+ * server work access and the lease.
+ */
+export function getBulkPaymentUnavailableReason(
   request: PaymentRequest,
   currentUserId?: string | null,
-): boolean {
+): string | null {
   const work = request.giof_work;
   if (
     request.status !== REQUEST_STATUS.APPROVED ||
     request.payment ||
-    request.payment_id ||
-    !work ||
-    work.pool !== GIOF_WORK_POOL.PAYMENT ||
-    !currentUserId
+    request.payment_id
   )
-    return false;
-  if (
-    !canOperateAssignedGiofWork(work, currentUserId) ||
-    (request.currency !== "USD" && request.currency !== "PEN")
-  )
-    return false;
+    return BULK_PAYMENT_UNAVAILABLE_REASON.NOT_PENDING;
+  if (!work || work.pool !== GIOF_WORK_POOL.PAYMENT || !currentUserId)
+    return BULK_PAYMENT_UNAVAILABLE_REASON.NOT_AVAILABLE;
   const foreignLeaseIsActive = Boolean(
     work.lease?.ownerId &&
     work.lease.ownerId !== currentUserId &&
     work.lease.expiresAt &&
     new Date(work.lease.expiresAt).getTime() > Date.now(),
   );
-  return !foreignLeaseIsActive;
+  if (!canOperateAssignedGiofWork(work, currentUserId)) {
+    const assignedToCurrentUser =
+      work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.SELF ||
+      work.assigneeId === currentUserId;
+    if (!assignedToCurrentUser)
+      return BULK_PAYMENT_UNAVAILABLE_REASON.NOT_ASSIGNED;
+    return foreignLeaseIsActive ||
+      work.leaseState === GIOF_WORK_LEASE_STATE.ACTIVE_OTHER
+      ? BULK_PAYMENT_UNAVAILABLE_REASON.IN_USE
+      : BULK_PAYMENT_UNAVAILABLE_REASON.NOT_AVAILABLE;
+  }
+  if (request.currency !== "USD" && request.currency !== "PEN")
+    return BULK_PAYMENT_UNAVAILABLE_REASON.UNSUPPORTED_CURRENCY;
+  if (foreignLeaseIsActive) return BULK_PAYMENT_UNAVAILABLE_REASON.IN_USE;
+  return null;
+}
+
+export function isBulkPaymentSelectable(
+  request: PaymentRequest,
+  currentUserId?: string | null,
+): boolean {
+  return getBulkPaymentUnavailableReason(request, currentUserId) === null;
 }
 
 export function PaymentQueueTable({
@@ -303,6 +335,10 @@ export function PaymentQueueTable({
                 },
               ),
             );
+            const paymentUnavailableReason = getBulkPaymentUnavailableReason(
+              request,
+              currentUserId,
+            );
             const allocationCount =
               request.allocation_count ?? request.allocations?.length ?? 0;
             const hasAllocations = allocationCount > 0;
@@ -394,7 +430,29 @@ export function PaymentQueueTable({
                   </TableCell>
                   {onToggleRequest && (
                     <TableCell className="w-16 min-w-16 bg-background px-1 text-center [&:has([role=checkbox])]:pr-1">
-                      {isBulkPaymentSelectable(request, currentUserId) ? (
+                      {paymentUnavailableReason ? (
+                        // Shown disabled instead of hidden, so the reason is visible.
+                        <label
+                          className="inline-flex size-8 cursor-not-allowed items-center justify-center"
+                          title={paymentUnavailableReason}
+                        >
+                          <PaymentSelectionCheckbox
+                            checked={false}
+                            disabled
+                            onCheckedChange={() => undefined}
+                            title={paymentUnavailableReason}
+                            aria-label={`Seleccionar ${request.request_code ?? request.sequential_number ?? request.id} para pago masivo`}
+                            aria-describedby={`payment-unavailable-${request.id}`}
+                            data-testid="payment-row-checkbox-unavailable"
+                          />
+                          <span
+                            id={`payment-unavailable-${request.id}`}
+                            className="sr-only"
+                          >
+                            {paymentUnavailableReason}
+                          </span>
+                        </label>
+                      ) : (
                         <label className="inline-flex size-8 items-center justify-center">
                           <PaymentSelectionCheckbox
                             checked={selectedRequestIds.includes(request.id)}
@@ -415,7 +473,7 @@ export function PaymentQueueTable({
                             data-testid="payment-row-checkbox"
                           />
                         </label>
-                      ) : null}
+                      )}
                     </TableCell>
                   )}
                   <TableCell className="font-medium whitespace-nowrap">

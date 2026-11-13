@@ -246,20 +246,28 @@ export function GiofWorkStatus({
       work.lease.expiresAt &&
       new Date(work.lease.expiresAt) > new Date()),
   );
-  const assigneeLabel =
+  const isUnassigned =
     work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED ||
-    work.assigneeId === null
-      ? "Sin asignar"
-      : work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.SELF ||
-          work.assigneeId === currentUserId
-        ? "Asignada a ti"
-        : !isManager && hasActiveForeignLease
-          ? "En proceso por otra persona"
-          : !isManager
-            ? "Asignado a otra persona · No está siendo procesado"
-            : work.assigneeName
-              ? `Asignada a ${work.assigneeName}`
-              : "Asignada a otra persona";
+    work.assigneeId === null;
+  const isOwnWork =
+    !isUnassigned &&
+    (work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.SELF ||
+      work.assigneeId === currentUserId);
+  // "Solo lectura" means the viewer cannot operate the work until it is
+  // assigned to them. The assignee only lacks an open session, which opens
+  // on its own when they act, so the badge is not shown to them.
+  const showReadOnly = work.readOnly && !isOwnWork;
+  const assigneeLabel = isUnassigned
+    ? "Sin asignar"
+    : isOwnWork
+      ? "Asignada a ti"
+      : !isManager && hasActiveForeignLease
+        ? "En proceso por otra persona"
+        : !isManager
+          ? "Asignado a otra persona · No está siendo procesado"
+          : work.assigneeName
+            ? `Asignada a ${work.assigneeName}`
+            : "Asignada a otra persona";
   const activeLease = Boolean(
     work.leaseState === GIOF_WORK_LEASE_STATE.ACTIVE_SELF ||
     work.leaseState === GIOF_WORK_LEASE_STATE.ACTIVE_OTHER ||
@@ -283,12 +291,7 @@ export function GiofWorkStatus({
       data-testid="giof-work-status"
     >
       <Badge
-        variant={
-          work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED ||
-          work.assigneeId === null
-            ? "outline"
-            : "secondary"
-        }
+        variant={isUnassigned ? "outline" : "secondary"}
         aria-label={`Asignación GIOF: ${assigneeLabel}`}
       >
         {assigneeLabel}
@@ -298,8 +301,12 @@ export function GiofWorkStatus({
           En uso
         </Badge>
       )}
-      {work.readOnly && (
-        <Badge variant="outline" aria-label="Asignación GIOF: Solo lectura">
+      {showReadOnly && (
+        <Badge
+          variant="outline"
+          aria-label="Asignación GIOF: Solo lectura"
+          title="Solo consulta: asígnate este trabajo para operarlo."
+        >
           Solo lectura
         </Badge>
       )}

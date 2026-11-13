@@ -176,10 +176,43 @@ describe("controles GIOF", () => {
     );
     expect(screen.getByText("Asignada a ti")).toBeInTheDocument();
     expect(screen.queryByText("v2")).not.toBeInTheDocument();
-    expect(screen.getByText("Solo lectura")).toBeInTheDocument();
+    // The assignee can act: a closed session is not "read only" for them.
+    expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Ver historial de asignación" }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["unassigned", { assigneeId: null, assigneeName: null }, false],
+    ["assigned to someone else", { assigneeId: "user-2" }, false],
+    ["assigned to someone else, seen by a manager", { assigneeId: "user-2" }, true],
+  ])("marks %s work as Solo lectura and explains what to do", (_case, override, isManager) => {
+    render(
+      <GiofWorkStatus
+        requestId="request-1"
+        work={{ ...work, ...override }}
+        currentUserId="user-1"
+        isManager={isManager}
+      />,
+    );
+    const badge = screen.getByRole("generic", { name: "Asignación GIOF: Solo lectura" });
+    expect(badge).toHaveTextContent("Solo lectura");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Solo consulta: asígnate este trabajo para operarlo.",
+    );
+  });
+
+  it("hides Solo lectura when the work is open for editing", () => {
+    render(
+      <GiofWorkStatus
+        requestId="request-1"
+        work={{ ...work, assigneeId: "user-2", readOnly: false }}
+        currentUserId="user-1"
+      />,
+    );
+    expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
   });
 
   it("oculta la identidad ajena al Gestor y conserva el nombre para Manager", () => {
@@ -246,7 +279,7 @@ describe("controles GIOF", () => {
             expiresAt: "2999-08-28T10:05:00.000Z",
           },
         }}
-        currentUserId="user-1"
+        currentUserId="user-3"
       />,
     );
 

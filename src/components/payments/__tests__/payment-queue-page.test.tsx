@@ -2208,16 +2208,18 @@ describe("payment pending queue action", () => {
         name: "Seleccionar SOL-51 para pago masivo",
       }),
     ).toBeDisabled();
-    expect(
-      screen.queryByRole("checkbox", {
-        name: /SOL-FOREIGN-ASSIGNEE para pago masivo/,
-      }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("checkbox", {
-        name: /SOL-FOREIGN-LEASE para pago masivo/,
-      }),
-    ).not.toBeInTheDocument();
+    // Foreign rows stay excluded from selection; the box is shown disabled
+    // with the reason instead of being hidden.
+    for (const code of ["SOL-FOREIGN-ASSIGNEE", "SOL-FOREIGN-LEASE"]) {
+      const checkbox = screen.getByRole("checkbox", {
+        name: `Seleccionar ${code} para pago masivo`,
+      });
+      expect(checkbox).toBeDisabled();
+      expect(checkbox).toHaveAccessibleDescription(
+        "Asígnate esta solicitud para pagarla.",
+      );
+    }
+    expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(51);
     expect(screen.getByText("Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. 50)")).toBeInTheDocument();
   });
 

@@ -86,6 +86,128 @@ function renderQueue(requests: PaymentRequest[] = [makeRequest()]) {
   );
 }
 
+describe("Pagar checkbox", () => {
+  const otherLease = {
+    ownerId: "giof-2",
+    heartbeatAt: null,
+    expiresAt: "2999-01-01T00:00:00.000Z",
+  };
+
+  it.each([
+    [
+      "unassigned",
+      { assigneeId: null, assigneeName: null, assignmentState: "UNASSIGNED" as const },
+      {},
+      "Asígnate esta solicitud para pagarla.",
+    ],
+    [
+      "assigned to someone else",
+      { assigneeId: "giof-2", assigneeName: "Gestor Dos", assignmentState: "OTHER" as const },
+      {},
+      "Asígnate esta solicitud para pagarla.",
+    ],
+    [
+      "in use by someone else",
+      { lease: otherLease },
+      {},
+      "En uso por otra persona.",
+    ],
+    [
+      "in use and not acquirable",
+      { lease: otherLease, leaseState: "ACTIVE_OTHER" as const, canAcquire: false },
+      {},
+      "En uso por otra persona.",
+    ],
+    [
+      "in an unsupported currency",
+      {},
+      { currency: null },
+      "Moneda no soportada: actualiza la solicitud.",
+    ],
+    [
+      "already registered",
+      {},
+      { payment_id: "payment-1" },
+      "Esta solicitud ya no está pendiente de pago.",
+    ],
+  ])("shows a disabled Pagar box with the reason when %s", (_case, work, request, reason) => {
+    renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })]);
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Seleccionar SOL-1 para pago masivo",
+    });
+    expect(checkbox).toBeDisabled();
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveAttribute("title", reason);
+    expect(checkbox).toHaveAccessibleDescription(reason);
+    expect(checkbox).toHaveClass("disabled:cursor-not-allowed");
+    expect(checkbox.closest("label")).toHaveAttribute("title", reason);
+    expect(screen.queryByTestId("payment-row-checkbox")).not.toBeInTheDocument();
+  });
+
+  it("keeps an assigned, free row selectable without a reason", () => {
+    const onToggleRequest = vi.fn();
+    render(
+      <PaymentQueueTable
+        requests={[makeRequest()]}
+        isLoading={false}
+        onRegisterPayment={vi.fn()}
+        currentUserId="giof-1"
+        selectedRequestIds={[]}
+        onToggleRequest={onToggleRequest}
+        onToggleAll={vi.fn()}
+      />,
+    );
+    const checkbox = screen.getByTestId("payment-row-checkbox");
+    expect(checkbox).toBeEnabled();
+    expect(checkbox).not.toHaveAttribute("title");
+    checkbox.click();
+    expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
+  });
+
+  it("does not let a disabled Pagar box toggle the selection", () => {
+    const onToggleRequest = vi.fn();
+    render(
+      <PaymentQueueTable
+        requests={[
+          makeRequest({
+            giof_work: { ...ownWork, assigneeId: null, assignmentState: "UNASSIGNED" },
+          }),
+        ]}
+        isLoading={false}
+        onRegisterPayment={vi.fn()}
+        currentUserId="giof-1"
+        selectedRequestIds={[]}
+        onToggleRequest={onToggleRequest}
+        onToggleAll={vi.fn()}
+      />,
+    );
+    screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para pago masivo" }).click();
+    expect(onToggleRequest).not.toHaveBeenCalled();
+    expect(screen.getByTestId("payment-select-all-checkbox")).toBeDisabled();
+  });
+});
+
+describe("Solo lectura badge in the payment queue", () => {
+  it("is shown to someone who is not the assignee and explains it", () => {
+    renderQueue([
+      makeRequest({
+        giof_work: { ...ownWork, assigneeId: null, assigneeName: null, assignmentState: "UNASSIGNED" },
+      }),
+    ]);
+    const badge = screen.getByLabelText("Asignación GIOF: Solo lectura");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Solo consulta: asígnate este trabajo para operarlo.",
+    );
+  });
+
+  it("is hidden for the assignee, who can pay without opening a session first", () => {
+    renderQueue();
+    expect(screen.getByText("Asignada a ti")).toBeInTheDocument();
+    expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
+  });
+});
+
 describe("payment queue table layout", () => {
   it("scrolls inside a bounded container so the horizontal bar stays visible", () => {
     renderQueue();
