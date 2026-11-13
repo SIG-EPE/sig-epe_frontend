@@ -248,18 +248,22 @@ export function OrgUnitExecutionDashboard() {
   const rows = data?.rows ?? [];
   const topRows = rows.slice(0, 8);
   const kpis = data?.kpis;
+  const totalsComplete = data?.totals.totals_complete === true;
+  const kpisComplete = totalsComplete && (!kpis || kpis.totals_complete === true);
+  const executed = data ? moneyDecimalToNumber(data.totals.executed_decimal, kpis?.period_executed ?? data.totals.executed) : null;
   const monthLabel = formatMonthLabel(Number(appliedFilters?.selected_month ?? draftFilters.selectedMonth)).toLowerCase();
   const chartData = topRows.map((row) => ({
-    name: truncateChartLabel(row.name, 28),
+    name: `${truncateChartLabel(row.name, 28)}${row.totals_complete === true ? "" : " · Por verificar"}`,
     fullName: row.name,
     Programado: moneyDecimalToNumber(row.monthly_programmed_decimal, row.programmed),
-    Ejecutado: moneyDecimalToNumber(row.executed_decimal, row.executed),
+    Ejecutado: row.totals_complete === true ? moneyDecimalToNumber(row.executed_decimal, row.executed) : null,
+    "Gasto conocido (parcial)": row.totals_complete !== true && moneyDecimalToNumber(row.executed_decimal, row.executed) !== 0 ? moneyDecimalToNumber(row.executed_decimal, row.executed) : null,
   }));
   const varianceData = (data?.no_ejecutado_rows ?? rows).slice(0, 8).map((row) => ({
-    name: truncateChartLabel(row.name, 28),
+    name: `${truncateChartLabel(row.name, 28)}${row.totals_complete === true ? "" : " · Por verificar"}`,
     fullName: row.name,
-    "No ejecutado": "not_executed" in row ? row.not_executed : row.variance === null ? null : Math.max(row.variance, 0),
-    Excedente: "excedente" in row ? row.excedente : row.variance === null ? null : Math.max(-row.variance, 0),
+    "No ejecutado": row.totals_complete !== true ? null : "not_executed" in row ? row.not_executed : row.variance === null ? null : Math.max(row.variance, 0),
+    Excedente: row.totals_complete !== true ? null : "excedente" in row ? row.excedente : row.variance === null ? null : Math.max(-row.variance, 0),
   }));
 
   return (
@@ -321,6 +325,9 @@ export function OrgUnitExecutionDashboard() {
       {optionsRefreshing && <p className="text-xs text-muted-foreground">Actualizando filtros disponibles...</p>}
       {isRefreshing && data && <p className="text-xs text-muted-foreground">Actualizando análisis en segundo plano...</p>}
       {data?.warnings.map((warning) => <Alert key={warning.code}><AlertDescription>{warning.message}</AlertDescription></Alert>)}
+      {data && (!kpisComplete || rows.some((row) => row.totals_complete !== true) || data.monthly.some((month) => month.totals_complete !== true)) && (
+        <Alert role="status"><AlertDescription>Por verificar: los totales financieros no están completos. El gasto conocido es parcial; los saldos y porcentajes pendientes no están certificados.</AlertDescription></Alert>
+      )}
       {data?.source_statistics && (
         <Alert>
           <AlertDescription>
@@ -342,10 +349,10 @@ export function OrgUnitExecutionDashboard() {
             <KpiCard title="Presupuesto anual" value={formatMoneyStrict(kpis?.annual_programmed ?? data.totals.programmed)} description="Presupuesto total del año fiscal" Icon={Wallet} />
              <KpiCard title={`Presupuesto hasta ${monthLabel}`} value={formatMoneyStrict(moneyDecimalToNumber(data.totals.monthly_programmed_decimal, kpis ? kpis.period_programmed : data.totals.programmed))} description="Programado de enero al mes seleccionado" Icon={Calculator} />
             <KpiCard title="Costo generado" value={formatMoneyStrict(moneyDecimalToNumber(data.totals.generated_cost_decimal, null))} description="Precio unitario por cantidad; no es programación mensual" Icon={Calculator} />
-            <KpiCard title={`Ejecutado hasta ${monthLabel}`} value={formatMoneyStrict(moneyDecimalToNumber(data.totals.executed_decimal, kpis?.period_executed ?? data.totals.executed))} description="Pagado o rendido según POA" Icon={CheckCircle2} />
-            <KpiCard title="% ejecutado" value={formatPercentStrict(kpis?.execution_rate ?? data.totals.execution_rate)} description="Ejecutado / programado del periodo" Icon={BarChart3} />
-             <KpiCard title="No ejecutado" value={formatMoneyStrict(kpis ? kpis.not_executed : data.totals.variance === null ? null : Math.max(data.totals.variance, 0))} description={`Pendiente hasta ${monthLabel}`} Icon={Calculator} />
-             <KpiCard title="Excedente" value={formatMoneyStrict(kpis ? kpis.excedente : data.totals.variance === null ? null : Math.max(-data.totals.variance, 0))} description="Sobre-ejecución del periodo" Icon={BarChart3} />
+            <KpiCard title={kpisComplete ? `Ejecutado hasta ${monthLabel}` : "Gasto conocido (parcial)"} value={kpisComplete || executed !== 0 ? formatMoneyStrict(executed) : "Por verificar"} description={kpisComplete ? "Pagado o rendido según POA" : "Por verificar · valoración incompleta"} Icon={CheckCircle2} />
+            <KpiCard title="% ejecutado" value={kpisComplete ? formatPercentStrict(kpis?.execution_rate ?? data.totals.execution_rate) : "—"} description={kpisComplete ? "Ejecutado / programado del periodo" : "Por verificar"} Icon={BarChart3} />
+             <KpiCard title="No ejecutado" value={kpisComplete ? formatMoneyStrict(kpis ? kpis.not_executed : data.totals.variance === null ? null : Math.max(data.totals.variance, 0)) : "Por verificar"} description={`Pendiente hasta ${monthLabel}`} Icon={Calculator} />
+             <KpiCard title="Excedente" value={kpisComplete ? formatMoneyStrict(kpis ? kpis.excedente : data.totals.variance === null ? null : Math.max(-data.totals.variance, 0)) : "Por verificar"} description="Sobre-ejecución del periodo" Icon={BarChart3} />
             <KpiCard title="Presupuesto meses restantes" value={formatMoneyStrict(kpis ? kpis.remaining_programmed : null)} description={`Posterior a ${monthLabel}`} Icon={Wallet} />
             <KpiCard title="Semántica" value="POA" description="Ejecución poa_spent_v1" Icon={CheckCircle2} />
           </div>
@@ -365,6 +372,7 @@ export function OrgUnitExecutionDashboard() {
                   <DashboardLegend />
                   <Bar dataKey="Programado" fill={CHART_COLORS.redSoft} radius={[0, 4, 4, 0]} />
                   <Bar dataKey="Ejecutado" fill={CHART_COLORS.primary} radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="Gasto conocido (parcial)" fill={CHART_COLORS.amber} radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ChartContainer>
             </CardContent>
@@ -411,12 +419,13 @@ export function OrgUnitExecutionDashboard() {
                           <td className="max-w-96 py-2 pr-3 font-medium">
                             {row.has_children && nextLevel(activeLevel) ? <button className="text-left text-primary hover:underline" onClick={() => drillDown(row)}>{row.name}</button> : row.name}
                             {row.code && <div className="text-xs font-normal text-muted-foreground">{row.code}</div>}
+                            {row.totals_complete !== true && <div className="text-xs font-normal text-muted-foreground">Por verificar{row.unresolved_count === undefined ? "" : ` · ${row.unresolved_count} pendientes`}</div>}
                           </td>
                           <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(moneyDecimalToNumber(row.monthly_programmed_decimal, row.programmed))}</td>
-                          <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed))}</td>
-                          <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(row.variance)}</td>
-                           <td className="py-2 pr-3 text-right tabular-nums">{row.variance === null ? "Sin dato" : row.variance >= 0 ? `No ejecutado ${formatMoneyStrict(row.variance)}` : `Excedente ${formatMoneyStrict(Math.abs(row.variance))}`}</td>
-                          <td className="py-2 text-right tabular-nums">{formatPercentStrict(row.execution_rate)}</td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{row.totals_complete === true ? formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed)) : moneyDecimalToNumber(row.executed_decimal, row.executed) !== 0 ? <>Gasto conocido (parcial)<br />{formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed))}</> : "Por verificar"}</td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{row.totals_complete === true ? formatMoneyStrict(row.variance) : "Por verificar"}</td>
+                           <td className="py-2 pr-3 text-right tabular-nums">{row.totals_complete !== true ? "Por verificar" : row.variance === null ? "Sin dato" : row.variance >= 0 ? `No ejecutado ${formatMoneyStrict(row.variance)}` : `Excedente ${formatMoneyStrict(Math.abs(row.variance))}`}</td>
+                          <td className="py-2 text-right tabular-nums">{row.totals_complete === true ? formatPercentStrict(row.execution_rate) : "—"}</td>
                         </tr>
                       ))}
                     </tbody>

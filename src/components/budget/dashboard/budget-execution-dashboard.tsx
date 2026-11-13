@@ -57,6 +57,7 @@ function RefreshingNotice() {
 
 function hasAnyBudgetData(data: BudgetDashboardExecution): boolean {
   return (
+    data.totals.totals_complete !== true ||
     data.totals.allocated !== 0 ||
     data.totals.committed !== 0 ||
     data.totals.executed !== 0 ||
@@ -95,13 +96,15 @@ function KpiCard({
 }
 
 function BudgetKpis({ data }: { data: BudgetDashboardExecution }) {
+  const complete = data.totals.totals_complete === true;
+  const executed = moneyDecimalToNumber(data.totals.executed_decimal, data.totals.executed);
   const metrics = [
     { title: "Asignado", value: formatMoneyStrict(data.totals.allocated), description: "Aportes y presupuesto disponible", Icon: Banknote },
     { title: "Costo generado", value: formatMoneyStrict(Number(data.totals.generated_cost_decimal ?? data.totals.committed)), description: "Precio unitario por cantidad; no es programación mensual", Icon: Clock3 },
-    { title: "Pagado", value: formatMoneyStrict(moneyDecimalToNumber(data.totals.executed_decimal, data.totals.executed)), description: "Ejecución pagada", Icon: CheckCircle2 },
+    { title: complete ? "Pagado" : "Gasto conocido (parcial)", value: complete || executed !== 0 ? formatMoneyStrict(executed) : "Por verificar", description: complete ? "Ejecución pagada" : "Importes pendientes de valoración", Icon: complete ? CheckCircle2 : AlertCircle },
     { title: "Rendido", value: formatMoneyStrict(data.totals.rendered), description: data.totals.rendered === null ? "Sin dato estructurado" : "Gasto rendido", Icon: LineChartIcon },
-    { title: "Disponible", value: formatMoneyStrict(data.totals.available), description: "Asignado menos compromiso y ejecución", Icon: Wallet },
-    { title: "% ejecución", value: formatPercentStrict(data.totals.execution_rate), description: data.totals.execution_rate === null ? "No aplica sin asignado" : "Pagado / asignado", Icon: AlertCircle },
+    { title: "Disponible", value: complete ? formatMoneyStrict(data.totals.available) : "Por verificar", description: "Asignado menos compromiso y ejecución", Icon: Wallet },
+    { title: "% ejecución", value: complete ? formatPercentStrict(data.totals.execution_rate) : "—", description: !complete ? "Por verificar" : data.totals.execution_rate === null ? "No aplica sin asignado" : "Pagado / asignado", Icon: AlertCircle },
   ];
 
   return (
@@ -117,7 +120,8 @@ function MonthlyChart({ data }: { data: BudgetDashboardExecution }) {
   const chartData = data.series.map((item) => ({
     month: formatMonthLabel(item.month),
     "Programado mensual": Number(item.monthly_programmed_decimal ?? item.planned),
-    Pagado: moneyDecimalToNumber(item.executed_decimal, item.executed),
+    Pagado: item.execution_provenance?.totals_complete === true ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
+    "Gasto conocido (parcial)": item.execution_provenance?.totals_complete !== true && moneyDecimalToNumber(item.executed_decimal, item.executed) !== 0 ? moneyDecimalToNumber(item.executed_decimal, item.executed) : null,
     Rendido: chartNumberOrNull(item.rendered),
   }));
 
@@ -135,7 +139,8 @@ function MonthlyChart({ data }: { data: BudgetDashboardExecution }) {
             <DashboardTooltip valueFormat="money" />
             <DashboardLegend />
             <Line type="monotone" dataKey="Programado mensual" stroke={CHART_COLORS.redSoft} strokeWidth={2} dot={false} connectNulls={false} />
-            <Line type="monotone" dataKey="Pagado" stroke={CHART_COLORS.primary} strokeWidth={2} dot={false} />
+            <Line type="monotone" dataKey="Pagado" stroke={CHART_COLORS.primary} strokeWidth={2} dot={false} connectNulls={false} />
+            <Line type="monotone" dataKey="Gasto conocido (parcial)" stroke={CHART_COLORS.primary} strokeWidth={2} strokeDasharray="4 4" connectNulls={false} />
             <Line type="monotone" dataKey="Rendido" stroke={CHART_COLORS.green} strokeWidth={2} dot={false} connectNulls={false} />
           </LineChart>
         </ChartContainer>
@@ -144,9 +149,11 @@ function MonthlyChart({ data }: { data: BudgetDashboardExecution }) {
   );
 }
 
-function getTopBreakdownRows(rows: BudgetDashboardBreakdownItem[], limit = 6) {
-  const sortedRows = [...rows].sort((first, second) =>
-    Number(second.executed_decimal ?? second.executed) - Number(first.executed_decimal ?? first.executed));
+export function getTopBreakdownRows(rows: BudgetDashboardBreakdownItem[], limit = 6): BudgetDashboardBreakdownItem[] {
+  // Sin valoración completa no existe un ranking financiero comparable.
+  const sortedRows = rows.every((row) => row.totals_complete === true)
+    ? [...rows].sort((first, second) => Number(second.executed_decimal ?? second.executed) - Number(first.executed_decimal ?? first.executed))
+    : [...rows];
   const topRows = sortedRows.slice(0, limit);
   const remainingRows = sortedRows.slice(limit);
 
@@ -160,6 +167,11 @@ function getTopBreakdownRows(rows: BudgetDashboardBreakdownItem[], limit = 6) {
   const executedDecimal = sumMoneyDecimals(remainingRows.map((row) => row.executed_decimal ?? String(row.executed)));
   const renderedValues = remainingRows.map((row) => row.rendered).filter((value): value is number => value !== null);
   const rendered = renderedValues.length === 0 ? null : renderedValues.reduce((total, value) => total + value, 0);
+  const totalsComplete = remainingRows.every((row) => row.totals_complete === true);
+  // Cada fila pertenece a una categoría disjunta de este mismo desglose.
+  const unresolvedCount = remainingRows.every((row) => row.unresolved_count !== undefined)
+    ? remainingRows.reduce((total, row) => total + row.unresolved_count!, 0)
+    : undefined;
 
   return [
     ...topRows,
@@ -173,18 +185,22 @@ function getTopBreakdownRows(rows: BudgetDashboardBreakdownItem[], limit = 6) {
       executed,
       executed_decimal: executedDecimal,
       rendered,
-      execution_rate: planned === 0 ? null : executed / planned,
+      totals_complete: totalsComplete,
+      unresolved_count: unresolvedCount,
+      execution_rate: !totalsComplete || planned === 0 ? null : executed / planned,
     },
   ];
 }
 
 function BreakdownBars({ title, rows }: { title: string; rows: BudgetDashboardBreakdownItem[] }) {
+  const complete = rows.every((row) => row.totals_complete === true);
   const displayRows = getTopBreakdownRows(rows);
   const chartData = displayRows.map((row) => ({
-    name: truncateChartLabel(getTerritoryDisplayLabel(row), 28),
+    name: `${truncateChartLabel(getTerritoryDisplayLabel(row), 28)}${row.totals_complete === true ? "" : " · Por verificar"}`,
     fullName: getTerritoryDisplayLabel(row),
     "Programado mensual": moneyDecimalToNumber(row.monthly_programmed_decimal, row.planned),
-    Ejecutado: moneyDecimalToNumber(row.executed_decimal, row.executed),
+    Ejecutado: row.totals_complete === true ? moneyDecimalToNumber(row.executed_decimal, row.executed) : null,
+    "Gasto conocido (parcial)": row.totals_complete !== true && moneyDecimalToNumber(row.executed_decimal, row.executed) !== 0 ? moneyDecimalToNumber(row.executed_decimal, row.executed) : null,
   }));
   const chartHeight = Math.max(320, chartData.length * 52 + 96);
 
@@ -193,7 +209,7 @@ function BreakdownBars({ title, rows }: { title: string; rows: BudgetDashboardBr
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         {rows.length > 6 && (
-          <p className="text-sm text-muted-foreground">Se muestran los principales por ejecución; el resto se agrupa en Otros.</p>
+          <p className="text-sm text-muted-foreground">{complete ? "Se muestran los principales por ejecución; el resto se agrupa en Otros." : "Sin ranking por ejecución: hay importes por verificar. El resto se agrupa en Otros."}</p>
         )}
       </CardHeader>
       <CardContent>
@@ -206,6 +222,7 @@ function BreakdownBars({ title, rows }: { title: string; rows: BudgetDashboardBr
             <DashboardLegend />
             <Bar dataKey="Programado mensual" fill={CHART_COLORS.redSoft} radius={[0, 4, 4, 0]} />
             <Bar dataKey="Ejecutado" fill={CHART_COLORS.primary} radius={[0, 4, 4, 0]} />
+            <Bar dataKey="Gasto conocido (parcial)" fill={CHART_COLORS.primary} fillOpacity={0.55} radius={[0, 4, 4, 0]} />
           </BarChart>
         </ChartContainer>
       </CardContent>
@@ -253,6 +270,11 @@ function TerritoryTable({ rows }: { rows: BudgetDashboardBreakdownItem[] }) {
                                 {badgeLabel}
                               </span>
                             )}
+                            {row.totals_complete !== true && (
+                              <span className="rounded-full border border-border px-2 py-0.5">
+                                Por verificar{row.unresolved_count === undefined ? "" : ` · ${formatNumberStrict(row.unresolved_count)} pendientes`}
+                              </span>
+                            )}
                             {row.territory_ubigeo_code && <span>UBIGEO {row.territory_ubigeo_code}</span>}
                             {row.territory_code && !row.territory_ubigeo_code && <span>{row.territory_code}</span>}
                           </span>
@@ -270,9 +292,13 @@ function TerritoryTable({ rows }: { rows: BudgetDashboardBreakdownItem[] }) {
                         </div>
                       </td>
                       <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(moneyDecimalToNumber(row.monthly_programmed_decimal, row.planned))}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed))}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">{row.totals_complete === true
+                        ? formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed))
+                        : moneyDecimalToNumber(row.executed_decimal, row.executed) !== 0
+                          ? <>{formatMoneyStrict(moneyDecimalToNumber(row.executed_decimal, row.executed))}<span className="block text-xs text-muted-foreground">Gasto conocido (parcial)</span></>
+                          : "Por verificar"}</td>
                       <td className="py-2 pr-3 text-right tabular-nums">{formatMoneyStrict(row.rendered)}</td>
-                      <td className="py-2 text-right tabular-nums">{formatPercentStrict(row.execution_rate)}</td>
+                      <td className="py-2 text-right tabular-nums">{row.totals_complete === true ? formatPercentStrict(row.execution_rate) : "—"}</td>
                     </tr>
                   );
                 })}
@@ -324,7 +350,12 @@ export function BudgetExecutionDashboard() {
   }
 
   const hasData = hasAnyBudgetData(data);
+  const incomplete = data.totals.totals_complete !== true ||
+    [data.breakdowns.by_category, data.breakdowns.by_program, data.breakdowns.by_territory]
+      .some((rows) => rows.some((row) => row.totals_complete !== true)) ||
+    data.series.some((item) => item.execution_provenance?.totals_complete !== true);
   const displayAlerts = data.alerts
+    .filter((alert) => !incomplete || (alert.code !== "UNDER_EXECUTION" && alert.code !== "OVER_EXECUTION"))
     .filter((alert) => alert.severity !== "info")
     .map((alert) => ({ alert, message: getBudgetDashboardAlertMessage(alert) }))
     .filter((item): item is { alert: BudgetDashboardAlert; message: string } => item.message !== null);
@@ -332,7 +363,12 @@ export function BudgetExecutionDashboard() {
   return (
     <div className="space-y-6">
       {isRefreshing && <RefreshingNotice />}
-      {!hasData && (
+      {incomplete && (
+        <Alert role="status">
+          <AlertDescription>Hay importes pendientes de valoración; los totales financieros no están completos.</AlertDescription>
+        </Alert>
+      )}
+      {!hasData && !incomplete && (
         <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
           Sin datos para los filtros seleccionados
         </div>

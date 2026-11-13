@@ -68,8 +68,10 @@ const dashboardData: OrgUnitExecutionDashboardData = {
   execution_semantics: "poa_spent_v1",
   applied_filters: { fiscal_year_id: "fy-1", fiscal_year: 2026, selected_month: 7, month_from: 1, month_to: 7, level: "area", parent_id: null },
   current_filters: { fiscal_year_id: "fy-1", fiscal_year: 2026, selected_month: 7, month_from: 1, month_to: 7, level: "area", parent_id: null },
-  totals: { programmed: 155060.41999999998, monthly_programmed_decimal: "155060.42", generated_cost_decimal: "160000.42", executed: 80.00000000001, executed_decimal: "80", variance: 20, execution_rate: 0.8, currency: "PEN" },
+  totals: { totals_complete: true, unresolved_count: 0, programmed: 155060.41999999998, monthly_programmed_decimal: "155060.42", generated_cost_decimal: "160000.42", executed: 80.00000000001, executed_decimal: "80", variance: 20, execution_rate: 0.8, currency: "PEN" },
   kpis: {
+    totals_complete: true,
+    unresolved_count: 0,
     annual_programmed: 180,
     period_programmed: 100,
     period_executed: 80,
@@ -80,18 +82,18 @@ const dashboardData: OrgUnitExecutionDashboardData = {
     execution_rate: 0.8,
     currency: "PEN",
   },
-  rows: [{ id: "org-1", code: "GIOF", name: "GIOF", level: "area", parent_id: null, has_children: true, programmed: 100, executed: 80, variance: 20, execution_rate: 0.8, currency: "PEN" }],
-  no_ejecutado_rows: [{ id: "org-1", code: "GIOF", name: "GIOF", level: "area", parent_id: null, has_children: true, programmed: 100, executed: 80, variance: 20, execution_rate: 0.8, currency: "PEN", not_executed: 20, excedente: 0 }],
-  monthly: [{ month: 7, programmed: 100, executed: 80 }],
+  rows: [{ totals_complete: true, unresolved_count: 0, id: "org-1", code: "GIOF", name: "GIOF", level: "area", parent_id: null, has_children: true, programmed: 100, executed: 80, variance: 20, execution_rate: 0.8, currency: "PEN" }],
+  no_ejecutado_rows: [{ totals_complete: true, unresolved_count: 0, id: "org-1", code: "GIOF", name: "GIOF", level: "area", parent_id: null, has_children: true, programmed: 100, executed: 80, variance: 20, execution_rate: 0.8, currency: "PEN", not_executed: 20, excedente: 0 }],
+  monthly: [{ totals_complete: true, unresolved_count: 0, month: 7, programmed: 100, executed: 80 }],
   breadcrumbs: [],
   warnings: [{ code: "FUNDING_SOURCE_ALLOCATION_MISSING", message: "Hay líneas con múltiples fuentes sin monto ni porcentaje asignado." }],
 };
 
 const dashboardDataForOrgTwo: OrgUnitExecutionDashboardData = {
   ...dashboardData,
-  totals: { programmed: 200, executed: 50, variance: 150, execution_rate: 0.25, currency: "PEN" },
+  totals: { totals_complete: true, unresolved_count: 0, programmed: 200, executed: 50, variance: 150, execution_rate: 0.25, currency: "PEN" },
   kpis: { ...dashboardData.kpis!, annual_programmed: 260, period_programmed: 200, period_executed: 50, execution_rate: 0.25 },
-  rows: [{ id: "org-2", code: "DIR", name: "Dirección", level: "area", parent_id: null, has_children: false, programmed: 200, executed: 50, variance: 150, execution_rate: 0.25, currency: "PEN" }],
+  rows: [{ totals_complete: true, unresolved_count: 0, id: "org-2", code: "DIR", name: "Dirección", level: "area", parent_id: null, has_children: false, programmed: 200, executed: 50, variance: 150, execution_rate: 0.25, currency: "PEN" }],
   no_ejecutado_rows: [],
   warnings: [],
 };
@@ -162,8 +164,10 @@ describe("OrgUnitExecutionDashboard", () => {
       data: filters ? {
         ...dashboardData,
         semantics_version: "poa-source-months-v1",
-        totals: { programmed: null, executed: 0, variance: null, execution_rate: null, currency: "PEN" },
+        totals: { totals_complete: true, unresolved_count: 0, programmed: null, executed: 0, variance: null, execution_rate: null, currency: "PEN" },
         kpis: {
+          totals_complete: true,
+          unresolved_count: 0,
           annual_programmed: null,
           period_programmed: null,
           period_executed: 0,

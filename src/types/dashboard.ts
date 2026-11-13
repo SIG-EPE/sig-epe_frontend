@@ -24,6 +24,9 @@ export interface BudgetDashboardExecutionFilters {
 }
 
 export interface BudgetDashboardTotals {
+  // Opcionales para servidores anteriores: ausencia significa no verificado.
+  unresolved_count?: number;
+  totals_complete?: boolean;
   allocated: number;
   committed: number;
   executed: number;
@@ -62,6 +65,8 @@ export interface PoaSourceStatisticsResponse {
 }
 
 export interface BudgetDashboardBreakdownItem {
+  unresolved_count?: number;
+  totals_complete?: boolean;
   id: string | null;
   label: string;
   territory_code?: string | null;
@@ -159,6 +164,8 @@ export interface OrgUnitExecutionAppliedFilters {
 }
 
 export interface OrgUnitExecutionKpis {
+  unresolved_count?: number;
+  totals_complete?: boolean;
   annual_programmed: number | null;
   period_programmed: number | null;
   period_executed: number;
@@ -171,6 +178,10 @@ export interface OrgUnitExecutionKpis {
 }
 
 export interface OrgUnitExecutionTotals {
+  // Ausencia de metadatos en servidores anteriores significa no verificado.
+  unresolved_count?: number;
+  totals_complete?: boolean;
+  accounting_currency?: "PEN";
   programmed: number | null;
   monthly_programmed_decimal?: string | null;
   generated_cost_decimal?: string;
@@ -218,6 +229,9 @@ export interface OrgUnitExecutionBreadcrumb {
 }
 
 export interface OrgUnitExecutionMonthly {
+  unresolved_count?: number;
+  totals_complete?: boolean;
+  accounting_currency?: "PEN";
   month: number;
   programmed: number | null;
   executed: number;
