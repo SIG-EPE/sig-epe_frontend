@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiRequestError } from "@/lib/api-client";
 import type { ReviewActionResponse, ReviewActionResult, ReviewActionReceipt } from "@/types/requests";
+import type { SaveConfirmReceiptInput, SaveConfirmReceiptResult } from "@/types/requests";
 export { useBudgetPreview } from "@/hooks/use-request-currency";
 import {
   useCachedResource,
@@ -100,6 +101,7 @@ function appendIfPresent(
 export interface RequestResourceRefetchOptions {
   background?: boolean;
   force?: boolean;
+  throwOnError?: boolean;
 }
 
 export interface RequestResourceState<T> {
@@ -125,6 +127,14 @@ export class RenditionActionTimeoutError extends Error {
       "La operación superó el tiempo de espera y su resultado es incierto.",
     );
     this.name = "RenditionActionTimeoutError";
+  }
+}
+
+// Una respuesta perdida no demuestra que el servidor haya revertido la generación.
+export class RenditionGenerationTransportError extends RenditionActionTimeoutError {
+  constructor() {
+    super();
+    this.message = "Se perdió la respuesta de generación y el resultado es incierto. Sincroniza el informe antes de continuar.";
   }
 }
 
@@ -914,6 +924,7 @@ export function useRequestDocuments(
   const enabled = options?.enabled ?? true;
   const [documents, setDocuments] = useState<RequestDocument[]>([]);
   const hasLoadedDocumentsRef = useRef(false);
+  const fetchedDocumentsIdentityRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const loadedIdentityRef = useRef<string | null>(null);
@@ -929,6 +940,9 @@ export function useRequestDocuments(
   useAuthStore((state) => state.sessionExpiresAt);
   const session = getQueryCacheAuthNamespace();
   const identity = stableSerialize([session, requestId, enabled]);
+  const currentIdentityRef = useRef(identity);
+  currentIdentityRef.current = identity;
+  const confirmedWritePendingRef = useRef(false);
 
   const refetch = useCallback(
     async (options?: RequestResourceRefetchOptions) => {
@@ -950,13 +964,18 @@ export function useRequestDocuments(
         );
         if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
         setDocuments(result);
+        fetchedDocumentsIdentityRef.current = identity;
+        confirmedWritePendingRef.current = false;
         loadedIdentityRef.current = identity;
         hasLoadedDocumentsRef.current = true;
       } catch (e) {
         if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
-        setError(
-          e instanceof Error ? e : new Error("Error al cargar documentos"),
-        );
+        const failure = e instanceof Error ? e : new Error("Error al cargar documentos");
+        setError(confirmedWritePendingRef.current
+          ? new Error(`Archivo guardado; sincronización pendiente. Reintenta la lectura sin volver a adjuntar. ${failure.message}`)
+          : failure);
+        // Los callers de cargas necesitan distinguir commit de sincronización; el refetch legacy conserva su contrato.
+        if (options?.throwOnError) throw failure;
       } finally {
         if (generation !== generationRef.current) return;
         if (abortControllerRef.current === controller) abortControllerRef.current = null;
@@ -970,6 +989,7 @@ export function useRequestDocuments(
   useEffect(() => {
     setDocuments([]);
     hasLoadedDocumentsRef.current = false;
+    confirmedWritePendingRef.current = false;
     setError(null);
     if (!requestId || !enabled || authIsLoading || !accessToken) {
       setIsInitialLoading(false);
@@ -985,17 +1005,18 @@ export function useRequestDocuments(
   }, [accessToken, authIsLoading, enabled, refetch, requestId, identity]);
 
   const upsertDocument = (document: RequestDocument): void => {
-    if (session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
+    if (currentIdentityRef.current !== identity || document.payment_request_id !== requestId || session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
     generationRef.current += 1;
     abortControllerRef.current?.abort();
     loadedIdentityRef.current = identity;
     hasLoadedDocumentsRef.current = true;
+    confirmedWritePendingRef.current = true;
     setDocuments((current) => upsertById(current, document));
     setIsInitialLoading(false);
     setIsRefreshing(false);
   };
   const removeDocument = (documentId: string): void => {
-    if (session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
+    if (currentIdentityRef.current !== identity || session !== getQueryCacheAuthNamespace() || !accessToken || !enabled) return;
     generationRef.current += 1;
     abortControllerRef.current?.abort();
     setDocuments((current) =>
@@ -1007,6 +1028,7 @@ export function useRequestDocuments(
 
   return {
     documents: accessToken && enabled && loadedIdentityRef.current === identity ? documents : [],
+    hasFetched: Boolean(accessToken && enabled && !authIsLoading && !confirmedWritePendingRef.current && fetchedDocumentsIdentityRef.current === identity && loadedIdentityRef.current === identity),
     data: accessToken && enabled && loadedIdentityRef.current === identity ? documents : [],
     isInitialLoading,
     isRefreshing,
@@ -1159,6 +1181,7 @@ export function useRequestReceiptReviews(
   const enabled = options?.enabled ?? true;
   const [receipts, setReceipts] = useState<RequestReceiptReview[]>([]);
   const hasLoadedReceiptsRef = useRef(false);
+  const fetchedReceiptsIdentityRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const loadedIdentityRef = useRef<string | null>(null);
@@ -1195,6 +1218,7 @@ export function useRequestReceiptReviews(
         );
         if (generation !== generationRef.current || controller.signal.aborted || session !== getQueryCacheAuthNamespace()) return;
         setReceipts(result);
+        fetchedReceiptsIdentityRef.current = identity;
         loadedIdentityRef.current = identity;
         hasLoadedReceiptsRef.current = true;
       } catch (e) {
@@ -1252,6 +1276,7 @@ export function useRequestReceiptReviews(
 
   return {
     receipts: accessToken && enabled && loadedIdentityRef.current === identity ? receipts : [],
+    hasFetched: Boolean(accessToken && enabled && !authIsLoading && fetchedReceiptsIdentityRef.current === identity && loadedIdentityRef.current === identity),
     data: accessToken && enabled && loadedIdentityRef.current === identity ? receipts : [],
     isInitialLoading,
     isRefreshing,
@@ -1273,23 +1298,48 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
 
   const authIsLoading = useAuthStore((state) => state.isLoading);
   const accessToken = useAuthStore((state) => state.accessToken);
+  useAuthStore((state) => state.user);
+  useAuthStore((state) => state.sessionExpiresAt);
+  const session = getQueryCacheAuthNamespace();
+  const reportIdentity = `${session}:${requestId}:${enabled}:${Boolean(accessToken)}`;
+  const reportIdentityRef = useRef({ key: reportIdentity });
+  const loadedReportIdentityRef = useRef<string | null>(null);
+  if (reportIdentityRef.current.key !== reportIdentity) reportIdentityRef.current = { key: reportIdentity };
+  const reportReadSequence = useRef(0);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setReport(null);
+    loadedReportIdentityRef.current = null;
+    hasLoadedReportRef.current = false;
+    setError(null);
+    return () => { reportReadSequence.current += 1; reportAbortRef.current?.abort(); };
+  }, [reportIdentity]);
 
   const fetchReport = useCallback(
     async (options?: RequestResourceRefetchOptions, throwOnError = false) => {
-      if (!requestId || !enabled || authIsLoading || !accessToken) return;
+      if (!requestId || !enabled || authIsLoading || !accessToken || session !== getQueryCacheAuthNamespace()
+        || reportIdentityRef.current.key !== reportIdentity) return;
+      const identity = reportIdentityRef.current;
+      const sequence = ++reportReadSequence.current;
+      reportAbortRef.current?.abort();
+      const controller = new AbortController();
+      reportAbortRef.current = controller;
+      const namespace = getQueryCacheAuthNamespace();
+      const current = () => !controller.signal.aborted && reportIdentityRef.current === identity && sequence === reportReadSequence.current && namespace === getQueryCacheAuthNamespace();
       const background =
         options?.background === true || hasLoadedReportRef.current;
       setIsInitialLoading(!background);
       setIsRefreshing(background);
       setError(null);
       try {
-        setReport(
-          await api.get<RequestRenditionReport>(
-            getRenditionReportPath(requestId),
-          ),
-        );
+        const fresh = await api.get<RequestRenditionReport>(getRenditionReportPath(requestId), { signal: controller.signal });
+        if (!current()) return;
+        setReport(fresh);
+        loadedReportIdentityRef.current = identity.key;
         hasLoadedReportRef.current = true;
+        return fresh;
       } catch (e) {
+        if (!current()) return;
         const nextError =
           e instanceof Error
             ? e
@@ -1297,15 +1347,17 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
         setError(nextError);
         if (throwOnError) throw nextError;
       } finally {
-        setIsInitialLoading(false);
-        setIsRefreshing(false);
+        if (current()) {
+          setIsInitialLoading(false);
+          setIsRefreshing(false);
+        }
       }
     },
-    [accessToken, authIsLoading, enabled, requestId],
+    [accessToken, authIsLoading, enabled, requestId, session, reportIdentity],
   );
 
   const refetch = useCallback(
-    (options?: RequestResourceRefetchOptions) => fetchReport(options),
+    async (options?: RequestResourceRefetchOptions): Promise<void> => { await fetchReport(options); },
     [fetchReport],
   );
 
@@ -1325,19 +1377,32 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
     }
     if (authIsLoading || !accessToken) return;
     void refetch();
-  }, [accessToken, authIsLoading, enabled, refetch, requestId]);
+  }, [accessToken, authIsLoading, enabled, refetch, requestId, reportIdentity]);
 
+  const canUpdateReport = () => Boolean(accessToken && enabled && session === getQueryCacheAuthNamespace()
+    && reportIdentityRef.current.key === reportIdentity);
+  const cancelReportRead = () => {
+    reportReadSequence.current += 1; reportAbortRef.current?.abort();
+    setIsInitialLoading(false); setIsRefreshing(false);
+  };
   const replaceReport = (nextReport: RequestRenditionReport): void => {
+    if (!canUpdateReport()) return;
+    cancelReportRead();
+    loadedReportIdentityRef.current = reportIdentity;
     hasLoadedReportRef.current = true;
     setReport(nextReport);
   };
   const upsertReportRow = (row: RequestRenditionRow): void => {
+    if (!canUpdateReport() || loadedReportIdentityRef.current !== reportIdentity) return;
+    cancelReportRead();
     hasLoadedReportRef.current = true;
     setReport((current) =>
       current ? { ...current, rows: upsertById(current.rows, row) } : current,
     );
   };
   const removeReportRow = (rowId: string): void => {
+    if (!canUpdateReport() || loadedReportIdentityRef.current !== reportIdentity) return;
+    cancelReportRead();
     setReport((current) =>
       current
         ? { ...current, rows: current.rows.filter((row) => row.id !== rowId) }
@@ -1346,8 +1411,8 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
   };
 
   return {
-    report,
-    data: report,
+    report: loadedReportIdentityRef.current === reportIdentity && accessToken && enabled ? report : null,
+    data: loadedReportIdentityRef.current === reportIdentity && accessToken && enabled ? report : null,
     isInitialLoading,
     isRefreshing,
     isLoading: isInitialLoading,
@@ -1492,13 +1557,18 @@ export function useRequestRenditionReportActions() {
         }
       }),
     generateReport: (requestId: string) =>
-      runWithTimeout("Error al generar informe de rendición", (signal) =>
-        api.post<RequestRenditionGenerateResponse>(
+      runWithTimeout("Error al generar informe de rendición", async (signal) => {
+        try {
+          return await api.post<RequestRenditionGenerateResponse>(
           `${getRenditionReportPath(requestId)}/generate`,
           undefined,
           { signal },
-        ),
-      ),
+          );
+        } catch (error) {
+          if (error instanceof TypeError) throw new RenditionGenerationTransportError();
+          throw error;
+        }
+      }),
     upsertLineReturn: (
       requestId: string,
       allocationId: string,
@@ -1584,7 +1654,17 @@ export function useUpdateRequestReceiptReview() {
     }
   };
 
-  return { updateReceiptReview, isLoading, error };
+  const saveAndConfirmReceipt = async (requestId: string, receiptId: string, input: SaveConfirmReceiptInput, signal: AbortSignal): Promise<SaveConfirmReceiptResult> => {
+    signal.throwIfAborted();
+    const result = await api.post<SaveConfirmReceiptResult>(
+      `/requests/${encodeURIComponent(requestId)}/receipts/${encodeURIComponent(receiptId)}/save-and-confirm`,
+      input, { signal, retryUnauthorized: false },
+    );
+    signal.throwIfAborted();
+    invalidateRequestCaches();
+    return result;
+  };
+  return { updateReceiptReview, saveAndConfirmReceipt, isLoading, error };
 }
 
 export function useResolveRequestReceiptDuplicate() {

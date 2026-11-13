@@ -1397,8 +1397,16 @@ describe("request hook URL helpers", () => {
     act(() => {
       documentsResult.current.upsertDocument({
         id: "doc-1",
+        payment_request_id: "request-1",
         document_category: "REQUEST_SUPPORT",
-      } as never);
+        original_filename: "sustento.pdf",
+        safe_filename: "sustento.pdf",
+        mime_type: "application/pdf",
+        size_bytes: 4,
+        storage_provider: "DRIVE",
+        upload_status: "PERMANENT",
+        created_at: "2026-10-20T00:00:00Z",
+      });
       receiptsResult.current.upsertReceipt({
         id: "receipt-review-1",
         receipt: { id: "receipt-1" },

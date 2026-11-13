@@ -2842,6 +2842,7 @@ describe("RequestDocumentsCard", () => {
       allocations: [makeAllocation()] });
     const resource = {
       receipts: [makeReceiptReview()], data: [makeReceiptReview()],
+      hasFetched: true,
       isInitialLoading: false, isRefreshing: false, isLoading: false, error: null,
       refetch: vi.fn().mockResolvedValue(undefined), upsertReceipt: vi.fn(),
     };

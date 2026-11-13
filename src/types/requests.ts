@@ -1391,6 +1391,7 @@ export type RequestReceiptClassificationReason =
   (typeof REQUEST_RECEIPT_CLASSIFICATION_REASON)[keyof typeof REQUEST_RECEIPT_CLASSIFICATION_REASON];
 
 export interface RequestReceiptReview {
+  source_confirmation?: ReceiptSourceConfirmation;
   duplicate_classification_reason?: RequestReceiptClassificationReason | null;
   receipt: RequestReceipt;
   latest_extraction: RequestReceiptExtractionSummary | null;
@@ -1578,6 +1579,8 @@ export interface UpsertRenditionLineReturnInput {
 
 export interface UpdateRequestReceiptReviewInput {
   request_allocation_id?: string;
+  receipt_type?: RequestReceiptType;
+  issuer_document_type?: string;
   issuer_document_number?: string;
   issuer_name?: string;
   series?: string;
@@ -1585,6 +1588,39 @@ export interface UpdateRequestReceiptReviewInput {
   issue_date?: string;
   amount?: number;
   currency?: RequestCurrency;
+}
+
+export const RECEIPT_SOURCE_CLASSIFICATION = {
+  COHERENT_INCLUDED: "COHERENT_INCLUDED", NOT_INCLUDED: "NOT_INCLUDED",
+  REPAIR_REQUIRED: "REPAIR_REQUIRED", UNAVAILABLE: "UNAVAILABLE",
+} as const;
+export interface ReceiptSourceConfirmation {
+  classification: (typeof RECEIPT_SOURCE_CLASSIFICATION)[keyof typeof RECEIPT_SOURCE_CLASSIFICATION];
+  request_id: string;
+  receipt_id: string;
+  document_id: string | null;
+  report_id: string | null;
+  row_id: string | null;
+  expectation: string | null;
+  access: "READ";
+  can_save_confirm: boolean;
+  guarded_reason: string | null;
+}
+export interface ReceiptSourceTarget {
+  requestId: string;
+  documentId: string;
+  receiptId: string;
+  intent: "EDIT_FISCAL";
+}
+export type ReceiptFiscalCorrections = Omit<UpdateRequestReceiptReviewInput, "request_allocation_id">;
+export interface SaveConfirmReceiptInput {
+  expectation: string;
+  corrections: ReceiptFiscalCorrections;
+}
+export interface SaveConfirmReceiptResult {
+  receipt_id: string;
+  row_id: string;
+  report_id: string;
 }
 
 export interface RequiredDocumentChecklistItem {
