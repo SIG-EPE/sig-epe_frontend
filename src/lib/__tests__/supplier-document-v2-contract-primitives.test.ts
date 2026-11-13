@@ -42,7 +42,7 @@ describe("supplier document v2 frontend contract primitives", () => {
     expect(sworn).toBe("SWORN_DECLARATION");
     expect(visibleOptions).not.toContain(mobility);
     expect(visibleOptions).not.toContain(sworn);
-    expect(visibleOptions).toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
+    expect(visibleOptions).not.toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
     expect(visibleOptions).toContain(REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF);
   });
 

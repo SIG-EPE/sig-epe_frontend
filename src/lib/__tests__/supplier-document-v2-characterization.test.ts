@@ -60,13 +60,13 @@ describe("supplier document v2 frontend baseline characterization", () => {
 
     expect(optionValues).toEqual(
       expect.arrayContaining([
-        REQUEST_DOCUMENT_CATEGORY.RECEIPT,
         REQUEST_DOCUMENT_CATEGORY.INVOICE,
         REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
         REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
         REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
       ]),
     );
+    expect(optionValues).not.toContain(REQUEST_DOCUMENT_CATEGORY.RECEIPT);
 
     const checklist = getRequiredDocumentChecklist(
       REQUEST_TYPE.SUPPLIER_PAYMENT,

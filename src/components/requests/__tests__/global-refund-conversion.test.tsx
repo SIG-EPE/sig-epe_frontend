@@ -187,11 +187,11 @@ describe("C2c actual UI and shared hook conversion network boundary", () => {
 
 describe("C2c additive DTO and canonical source fail-closed guards", () => {
   it("round-trips authorized details and accepts null/absent additive facts for ordinary G2 reads only", () => {
-    expect(parseGlobalRefundRead(legacy())).toEqual(legacy());
+    expect(parseGlobalRefundRead(legacy())).toEqual({ ...legacy(), current_outcome: null });
     expect(parseGlobalRefundRead({ ...emptyRefund(), legacy_snapshot_fingerprint: null })).toMatchObject({ legacy_snapshot_fingerprint: null });
-    expect(parseGlobalRefundRead(emptyRefund())).toEqual(emptyRefund());
+    expect(parseGlobalRefundRead(emptyRefund())).toEqual({ ...emptyRefund(), current_outcome: null });
     const old = { ...legacy(), legacy_snapshot_fingerprint: undefined, legacy_references: [{ id: "legacy-0" }, { id: "legacy-1" }] };
-    expect(parseGlobalRefundRead(old)).toEqual(old); expect(legacyRefundDetails(old)).toBeNull();
+    expect(parseGlobalRefundRead(old)).toEqual({ ...old, current_outcome: null }); expect(legacyRefundDetails(old)).toBeNull();
   });
   it("rejects malformed additive fields; exact original source/execution linkage cannot be derived from POA names", () => {
     for (const patch of [{ legacy_snapshot_fingerprint: "not-a-hash" }, { legacy_references: [{ ...legacy().legacy_references[0], amount: "1e2" }] },
