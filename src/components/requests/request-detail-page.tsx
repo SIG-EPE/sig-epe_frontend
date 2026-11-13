@@ -951,7 +951,7 @@ export function RequestDetailPage() {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Historial de estados</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Historial de la solicitud</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <RequestStatusHistory items={request.statusHistory ?? []} />
         </CardContent>

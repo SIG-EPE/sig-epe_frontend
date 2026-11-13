@@ -6,8 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   REQUEST_STEPPER_STATE,
   formatRequestDateTime,
-  getRequestStatusStepperItems,
 } from "@/lib/requests";
+import { getPresentedRequestStatusStepperItems } from "@/lib/request-history-presentation";
 import { REQUEST_STATUS_SURFACE } from "@/lib/request-status-vocabulary";
 import { cn } from "@/lib/utils";
 import { REQUEST_STATUS, REQUEST_TYPE, type PaymentRequest, type RequestStatus } from "@/types/requests";
@@ -23,9 +23,9 @@ function getStepTone(status: RequestStatus, isBranch: boolean): string {
 }
 
 function getStepIcon(status: RequestStatus, state: string, isBranch: boolean) {
+  if (state === REQUEST_STEPPER_STATE.COMPLETED) return Check;
   if (status === REQUEST_STATUS.REJECTED || status === REQUEST_STATUS.VOIDED) return X;
   if (isBranch) return Ban;
-  if (state === REQUEST_STEPPER_STATE.COMPLETED) return Check;
   if (state === REQUEST_STEPPER_STATE.CURRENT) return Clock;
   return Circle;
 }
@@ -34,7 +34,7 @@ export function RequestStatusStepper({ request }: RequestStatusStepperProps) {
   const statusSurface = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
     ? REQUEST_STATUS_SURFACE.RENDITION_LIFECYCLE
     : REQUEST_STATUS_SURFACE.DETAIL;
-  const steps = getRequestStatusStepperItems(request.status, request.statusHistory, {
+  const steps = getPresentedRequestStatusStepperItems(request.status, request.statusHistory, {
     created_at: request.created_at,
     submitted_at: request.submitted_at,
     observed_at: request.observed_at,
@@ -51,7 +51,7 @@ export function RequestStatusStepper({ request }: RequestStatusStepperProps) {
       <CardContent>
         <div className="flex flex-col gap-4 md:flex-row md:items-start md:gap-0" aria-label="Avance de estado de la solicitud">
           {steps.map((step, index) => {
-            const tone = getStepTone(step.status, step.isBranch);
+            const tone = getStepTone(step.status, step.isBranch && step.state !== REQUEST_STEPPER_STATE.COMPLETED);
             const Icon = getStepIcon(step.status, step.state, step.isBranch);
             const connectorComplete = step.state === REQUEST_STEPPER_STATE.COMPLETED;
 
@@ -93,7 +93,7 @@ export function RequestStatusStepper({ request }: RequestStatusStepperProps) {
                     {step.label}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {step.state === REQUEST_STEPPER_STATE.CURRENT ? "Estado actual" : step.state === REQUEST_STEPPER_STATE.COMPLETED ? "Completado" : "Pendiente"}
+                    {step.state === REQUEST_STEPPER_STATE.CURRENT ? "Estado actual" : step.state === REQUEST_STEPPER_STATE.COMPLETED ? step.status === REQUEST_STATUS.OBSERVED ? "Observación atendida" : "Completado" : "Pendiente"}
                   </p>
                   {step.date && <p className="mt-1 text-xs text-muted-foreground">{formatRequestDateTime(step.date)}</p>}
                 </div>
