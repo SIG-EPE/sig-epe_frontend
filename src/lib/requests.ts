@@ -159,6 +159,17 @@ export function downloadRequestBusinessWorkbook(requestId: string, documentId: s
   return api.workbookBlob(`/requests/${encodeURIComponent(requestId)}/documents/${encodeURIComponent(documentId)}/preview?format=business-workbook-download`, sourceRevision, { signal });
 }
 
+export function getRequestDocumentPreviewBlob(
+  requestId: string,
+  documentId: string,
+  signal: AbortSignal,
+): Promise<ApiDownloadResult> {
+  return api.documentBlob(
+    `/requests/${encodeURIComponent(requestId)}/documents/${encodeURIComponent(documentId)}/preview`,
+    { signal },
+  );
+}
+
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null;
 }
