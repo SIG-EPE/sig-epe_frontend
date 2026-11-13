@@ -1,14 +1,22 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { RenditionsTable } from "@/components/renditions/renditions-table";
+import { ROLE_CODE } from "@/lib/constants";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
   GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_LEASE_STATE,
 } from "@/types/giof-work";
 import { RENDITION_DEADLINE_STATE, RENDITION_STATUS, REQUEST_STATUS, type RenditionInboxRow } from "@/types/requests";
+
+const ownership = vi.hoisted(() => ({ release: vi.fn().mockResolvedValue({ changed: true }), clearError: vi.fn() }));
+vi.mock("@/hooks/use-giof-work", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/use-giof-work")>(),
+  useGiofAssignees: () => ({ data: [], isLoading: false, error: null }),
+  useGiofOwnershipCommands: () => ({ ...ownership, isSubmitting: false, error: null }),
+}));
 
 function makeRendition(overrides: Partial<RenditionInboxRow> = {}): RenditionInboxRow {
   return {
@@ -45,6 +53,32 @@ function makeRendition(overrides: Partial<RenditionInboxRow> = {}): RenditionInb
 }
 
 describe("RenditionsTable", () => {
+  it("mantiene acciones separadas y uniformes, lectura y liberación del settlement asignado", async () => {
+    const user = userEvent.setup();
+    const work = { requestId: "settlement-1", pool: "REXAN" as const, assigneeId: "actor", assignmentState: GIOF_WORK_ASSIGNMENT_STATE.SELF, assignmentVersion: "7", canAssign: true, canAcquire: false, canEdit: false, readOnly: true };
+    const { container } = render(<RenditionsTable
+      renditions={[
+        makeRendition({ giof_work: work }),
+        makeRendition({ advance_id: "unassigned", settlement_request_id: "settlement-2", giof_work: { ...work, requestId: "settlement-2", assigneeId: null, assignmentState: GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED } }),
+        makeRendition({ advance_id: "observed", settlement_status: REQUEST_STATUS.OBSERVED }),
+        makeRendition({ advance_id: "completed", settlement_status: REQUEST_STATUS.CLOSED, rendition_status: RENDITION_STATUS.SETTLED }),
+      ]}
+      isLoading={false} currentUserId="actor" roleCode={ROLE_CODE.GIOF_GESTOR} refetchPoolQueue={vi.fn()}
+    />);
+    expect(screen.getByRole("columnheader", { name: "Acciones" })).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\bREXAN\b/);
+    for (const row of screen.getAllByTestId("rendition-row")) {
+      const link = within(row).getByRole("link", { name: "Ver" });
+      expect(link).toHaveClass("w-full", "min-h-9", "whitespace-normal");
+      expect(link.parentElement).toHaveClass("flex-col", "gap-2", "min-w-40", "w-full", "[&_button]:w-full", "[&_button]:min-h-9");
+      expect(link).toHaveAttribute("href", expect.stringContaining("?context=operational"));
+      expect(within(row).queryByRole("button", { name: "Procesar" })).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("button", { name: "Liberar trabajo" }));
+    await user.click(screen.getByRole("button", { name: "Confirmar liberación" }));
+    await waitFor(() => expect(ownership.release).toHaveBeenCalledExactlyOnceWith({ requestId: "settlement-1", pool: "REXAN", expectedAssignmentVersion: 7 }));
+  });
+
   it("permite al Gestor seleccionar solo REXAN elegibles", async () => {
     const user = userEvent.setup();
     const onToggleAssignment = vi.fn();
@@ -148,7 +182,7 @@ describe("RenditionsTable", () => {
     expect(screen.queryByRole("columnheader", { name: "Días" })).not.toBeInTheDocument();
     expect(screen.getByRole("cell", { name: /Plazo: .*10 may\. 2026.*Vencida hace 5 días/i })).toBeInTheDocument();
     expect(screen.getByText("Vencida hace 5 días")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Ver REXAN" })).toHaveAttribute("href", "/requests/settlement-1?context=operational");
+    expect(screen.getByRole("link", { name: "Ver" })).toHaveAttribute("href", "/requests/settlement-1?context=operational");
   });
 
   it("separa el estado derivado del lifecycle de rendición y conserva fallback legacy legible", () => {

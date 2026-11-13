@@ -405,8 +405,8 @@ describe("RenditionsInboxPage", () => {
     },
   );
 
-  it("oculta REXAN claimable para roles no operativos", () => {
-    roleCode = "ADMIN_SISTEMA";
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("mantiene lectura sin operaciones GIOF para %s", (role) => {
+    roleCode = role;
     render(<RenditionsInboxPage />);
     expect(
       screen.queryByTestId("giof-claimable-REXAN"),
@@ -414,6 +414,11 @@ describe("RenditionsInboxPage", () => {
     expect(
       screen.queryByRole("combobox", { name: "Alcance de trabajo GIOF" }),
     ).not.toBeInTheDocument();
+    expect(useRenditionsInbox).toHaveBeenCalledWith(
+      expect.objectContaining({ work_scope: undefined, assignee_id: undefined }),
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
 
   it("activa solo la tarjeta exacta para pendientes y no duplica próximas", () => {

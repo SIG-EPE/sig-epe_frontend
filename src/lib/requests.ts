@@ -1443,7 +1443,7 @@ export function getRenditionAction(
 ): { label: string; href: Route } {
   if (row.settlement_request_id) {
     return {
-      label: "Ver REXAN",
+      label: "Ver",
       href: `${ROUTES.REQUESTS}/${row.settlement_request_id}` as Route,
     };
   }

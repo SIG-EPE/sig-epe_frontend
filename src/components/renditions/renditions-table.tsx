@@ -109,7 +109,7 @@ export function RenditionsTable({
             <TableHead>Plazo</TableHead>
             <TableHead>Estado</TableHead>
             <TableHead>Asignación</TableHead>
-            <TableHead className="text-right">REXAN / acción</TableHead>
+            <TableHead>Acciones</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -186,7 +186,7 @@ export function RenditionsTable({
                             effectiveBulkAssignmentMode!,
                           )
                             ? "Seleccionar para asignar"
-                            : "Rendición finalizada: no tiene seguimiento REXAN pendiente"
+                            : "Rendición finalizada: no tiene seguimiento pendiente"
                         }
                         onChange={(event) =>
                           onToggleAssignment?.(
@@ -299,34 +299,37 @@ export function RenditionsTable({
                     />
                   )}
                 </TableCell>
-                <TableCell className="text-right">
-                  {row.giof_work?.requestId && refetchPoolQueue && (
-                    <GiofOwnershipActions
-                      requestId={row.giof_work.requestId}
-                      label={primaryRequestCode}
-                      work={row.giof_work}
-                      roleCode={roleCode}
-                      currentUserId={currentUserId}
-                      refetchPoolQueue={refetchPoolQueue}
-                    />
-                  )}
-                  <Button
-                    asChild
-                    size="sm"
-                    variant={row.settlement_request_id ? "default" : "outline"}
-                  >
-                    <Link
-                      href={
-                        row.settlement_request_id && canOperate
-                          ? `${action.href}?mode=process`
-                          : `${action.href}?context=operational`
-                      }
+                <TableCell>
+                  <div className="flex min-w-40 w-full flex-col gap-2 [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:whitespace-normal [&_button]:py-2">
+                    {row.giof_work?.requestId && refetchPoolQueue && (
+                      <GiofOwnershipActions
+                        requestId={row.giof_work.requestId}
+                        label={primaryRequestCode}
+                        work={row.giof_work}
+                        roleCode={roleCode}
+                        currentUserId={currentUserId}
+                        refetchPoolQueue={refetchPoolQueue}
+                      />
+                    )}
+                    <Button
+                      asChild
+                      size="sm"
+                      className="h-auto min-h-9 w-full whitespace-normal py-2 text-center"
+                      variant={row.settlement_request_id ? "default" : "outline"}
                     >
-                      {row.settlement_request_id && row.giof_work && !canOperate
-                        ? "Ver"
-                        : action.label}
-                    </Link>
-                  </Button>
+                      <Link
+                        href={
+                          row.settlement_request_id && canOperate
+                            ? `${action.href}?mode=process`
+                            : `${action.href}?context=operational`
+                        }
+                      >
+                        {row.settlement_request_id && row.giof_work && !canOperate
+                          ? "Ver"
+                          : action.label}
+                      </Link>
+                    </Button>
+                  </div>
                 </TableCell>
               </TableRow>
             );
