@@ -33,6 +33,8 @@ import {
   getRequestErrorStep,
   isMonthlyFxReferenceRequiredError,
   MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+  getOtherDocumentTitleFromFileName,
+  validateOtherDocumentDisplayName,
   getMissingDocumentMessagesFromError,
   canManageRequestDocuments,
   canStartAdvanceSettlement,
@@ -689,6 +691,29 @@ describe("requests helpers", () => {
     expect(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT).toBe(
       "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual; luego vuelve a registrar el pago.",
     );
+  });
+
+  it.each([
+    ["Correo de sustento.pdf", "Correo de sustento"],
+    ["RENDICIÓN_Informe final.v2.pdf", "RENDICIÓN_Informe final.v2"],
+    ['Informe "final" <v2>/anexo.pdf', "Informe final v2 anexo"],
+    ["  espacios   dobles  .png", "espacios dobles"],
+    ["sin-extension", "sin-extension"],
+    ["informe..pdf", "informe"],
+    ["ab.pdf", "Documento ab"],
+    ["CON.pdf", "Documento CON"],
+    ["<>.pdf", "Documento extra"],
+    [".pdf", "Documento extra"],
+  ])("derives a valid OTHER title from the file name %j", (fileName, expected) => {
+    const title = getOtherDocumentTitleFromFileName(fileName);
+    expect(title).toBe(expected);
+    expect(validateOtherDocumentDisplayName(title)).toBeNull();
+  });
+
+  it("trims a long file name to the OTHER title limit and keeps it valid", () => {
+    const title = getOtherDocumentTitleFromFileName(`${"Á".repeat(80)} ${"b".repeat(80)}.pdf`);
+    expect(Array.from(title)).toHaveLength(120);
+    expect(validateOtherDocumentDisplayName(title)).toBeNull();
   });
 
   it("mantiene el fallback documental y no inventa pasos para errores desconocidos", () => {

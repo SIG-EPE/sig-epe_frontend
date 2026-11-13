@@ -116,6 +116,7 @@ describe("RequestExtraDocumentsModal", () => {
     for (const label of ["Constancia de pago", "Constancia de devolución", "Informe de rendición"]) expect(screen.queryByRole("option", { name: label })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
     fireEvent.change(files, { target: { files: [new File(["pdf"], "one.pdf", { type: "application/pdf" }), new File(["pdf"], "two.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(screen.getByLabelText("Título de one.pdf"), { target: { value: "" } });
     expect(screen.getByRole("button", { name: "Agregar a la cola" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Título de one.pdf"), { target: { value: "Evidencia uno" } });
     fireEvent.change(screen.getByLabelText("Título de two.pdf"), { target: { value: "Evidencia dos" } });
@@ -124,6 +125,109 @@ describe("RequestExtraDocumentsModal", () => {
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
     expect(mocks.upload.mock.calls[0][1]).toMatchObject({ document_category: "OTHER", display_name: "Evidencia uno", idempotency_key: expect.any(String) });
   });
+  describe("file selection feedback", () => {
+    const pdf = (name: string, lastModified = 1, content = "pdf") => new File([content], name, { type: "application/pdf", lastModified });
+    const choose = (...files: File[]) => fireEvent.change(screen.getByLabelText("Archivos extra"), { target: { files } });
+    const queueItems = () => within(screen.getByRole("list", { name: "Cola de documentos extra" })).queryAllByRole("listitem");
+
+    it("ignores a file already selected or queued and says so", () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      choose(pdf("correo.pdf"));
+      choose(pdf("correo.pdf"));
+      expect(screen.getAllByLabelText("Título de correo.pdf")).toHaveLength(1);
+      expect(screen.getByText("Ya seleccionaste correo.pdf.")).toHaveAttribute("role", "status");
+      fireEvent.click(screen.getByRole("button", { name: "Agregar a la cola" }));
+      expect(queueItems()).toHaveLength(1);
+      choose(pdf("correo.pdf"), pdf("otro.pdf"));
+      expect(screen.queryByLabelText("Título de correo.pdf")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Título de otro.pdf")).toBeInTheDocument();
+      expect(screen.getByText("Ya seleccionaste correo.pdf.")).toBeInTheDocument();
+      // A different file with the same name is not a duplicate.
+      choose(pdf("correo.pdf", 2));
+      expect(screen.getByLabelText("Título de correo.pdf")).toBeInTheDocument();
+      expect(screen.queryByText(/Ya seleccionaste/)).not.toBeInTheDocument();
+    });
+
+    it("ignores a re-selected file for categories that queue directly", () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "EVIDENCE" } });
+      choose(pdf("foto.pdf"));
+      choose(pdf("foto.pdf"));
+      expect(queueItems()).toHaveLength(1);
+      expect(screen.getByText("Ya seleccionaste foto.pdf.")).toBeInTheDocument();
+    });
+
+    it("tells how many files are selected because the native input is reset", () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      expect(screen.queryByText(/archivos? seleccionados?/)).not.toBeInTheDocument();
+      choose(pdf("uno.pdf"));
+      expect(screen.getByText("1 archivo seleccionado")).toBeInTheDocument();
+      choose(pdf("dos.pdf"));
+      expect(screen.getByText("2 archivos seleccionados")).toBeInTheDocument();
+      expect(screen.getByLabelText("Archivos extra")).toHaveAccessibleDescription(/2 archivos seleccionados/);
+    });
+
+    it("prefills an editable, valid title from the file name and sends it", async () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      choose(pdf('RENDICIÓN "correo" <final>.pdf'));
+      const title = screen.getByLabelText('Título de RENDICIÓN "correo" <final>.pdf');
+      expect(title).toHaveValue("RENDICIÓN correo final");
+      expect(title).not.toHaveAttribute("aria-invalid", "true");
+      fireEvent.change(title, { target: { value: "Correo de sustento" } });
+      fireEvent.click(screen.getByRole("button", { name: "Agregar a la cola" }));
+      fireEvent.click(screen.getByRole("button", { name: "Subir documentos extra" }));
+      await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+      expect(mocks.upload.mock.calls[0][1]).toMatchObject({ document_category: "OTHER", display_name: "Correo de sustento" });
+    });
+
+    it("shows each title error with aria and the reason next to the disabled add button", () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      choose(pdf("correo.pdf"));
+      const title = screen.getByLabelText("Título de correo.pdf");
+      fireEvent.change(title, { target: { value: "ab" } });
+      expect(title).toHaveAttribute("aria-invalid", "true");
+      expect(title).toHaveAccessibleDescription("Ingresa un nombre de 3 a 120 caracteres.");
+      fireEvent.change(title, { target: { value: "Anexo <privado>" } });
+      expect(title).toHaveAccessibleDescription("Usa letras o números; no incluyas /, \\, <, >, comillas ni saltos de línea.");
+      const add = screen.getByRole("button", { name: "Agregar a la cola" });
+      expect(add).toBeDisabled();
+      expect(add).toHaveAccessibleDescription("Corrige los nombres marcados para agregarlos a la cola.");
+      fireEvent.change(title, { target: { value: "Anexo privado" } });
+      expect(title).not.toHaveAttribute("aria-invalid", "true");
+      expect(add).toBeEnabled();
+      expect(screen.queryByText("Corrige los nombres marcados para agregarlos a la cola.")).not.toBeInTheDocument();
+    });
+
+    it("removes a selection with a short Quitar button that names the full file", () => {
+      const longName = `RENDICIÓN_${"anexo ".repeat(20)}final.pdf`;
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      choose(pdf(longName), pdf("otro.pdf"));
+      const remove = screen.getByRole("button", { name: `Quitar ${longName}` });
+      expect(remove).toHaveTextContent(/^Quitar$/);
+      expect(remove).toHaveAttribute("title", `Quitar ${longName}`);
+      expect(screen.getByTitle(longName)).toHaveClass("truncate");
+      expect(screen.queryByRole("button", { name: /Retirar selección/ })).not.toBeInTheDocument();
+      fireEvent.click(remove);
+      expect(screen.queryByLabelText(`Título de ${longName}`)).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Título de otro.pdf")).toHaveValue("otro");
+    });
+
+    it("offers the upload button only when something is queued", () => {
+      renderModal(); open();
+      expect(screen.queryByRole("button", { name: "Subir documentos extra" })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
+      choose(pdf("correo.pdf"));
+      expect(screen.queryByRole("button", { name: "Subir documentos extra" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Agregar a la cola" }));
+      expect(screen.getByRole("button", { name: "Subir documentos extra" })).toBeEnabled();
+    });
+  });
+
   it("offers safe view for all documents but delete only persisted EXTRA, with two cancellable confirmations", async () => {
     renderModal(); open();
     expect(screen.getAllByRole("link", { name: /Ver / })).toHaveLength(2);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ import { ROLE_CODE } from "@/lib/constants";
 import { getExtraDocumentMutationContext } from "@/lib/request-extra-document-context";
 import { invalidateRequestDomain } from "@/lib/query-tags";
 import { REQUEST_DOCUMENT_UPLOAD_FILE_STATE } from "@/lib/request-document-upload-queue";
-import { deleteExtraRequestDocument, getApiErrorMessage, getRequestDocumentAccept, getRequestDocumentAcceptedFormatsLabel, getRequestDocumentBusinessDisplayName, isRetryableRequestDocumentUploadError, REQUEST_DOCUMENT_CATEGORY_OPTIONS, validateOtherDocumentDisplayName } from "@/lib/requests";
+import { deleteExtraRequestDocument, getApiErrorMessage, getOtherDocumentTitleFromFileName, getRequestDocumentAccept, getRequestDocumentAcceptedFormatsLabel, getRequestDocumentBusinessDisplayName, isRetryableRequestDocumentUploadError, REQUEST_DOCUMENT_CATEGORY_OPTIONS, validateOtherDocumentDisplayName } from "@/lib/requests";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
 import { useAuthStore } from "@/stores/auth-store";
 import { REQUEST_DOCUMENT_CATEGORY, type ExtraRequestDocumentMutationContext, type PaymentRequest, type RequestDocument, type RequestDocumentCategory, type UploadRequestDocumentInput } from "@/types/requests";
@@ -48,11 +48,23 @@ interface ExtraDocumentsSessionProps extends RequestExtraDocumentsModalProps {
   role?: string;
   onClose: () => void;
 }
-interface FileDraft { file: File; title: string }
+interface FileDraft { id: string; file: File; title: string }
+
+// The native input is reset after each pick, so the same file can be picked again.
+function getFileIdentity(file: File): string {
+  return `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
+}
+
+function formatSelectedFileCount(count: number): string {
+  return count === 1 ? "1 archivo seleccionado" : `${count} archivos seleccionados`;
+}
 
 function ExtraDocumentsSession({ request, documents, context, actorId, role, unavailable, refreshing, onRefresh, onClose }: ExtraDocumentsSessionProps) {
   const [category, setCategory] = useState<RequestDocumentCategory | "">("");
   const [drafts, setDrafts] = useState<FileDraft[]>([]);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
+  const draftSequence = useRef(0);
+  const fieldId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmedOnce, setConfirmedOnce] = useState(false);
   const [discard, setDiscard] = useState(false);
@@ -183,7 +195,30 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
     }
   }
   const options = REQUEST_DOCUMENT_CATEGORY_OPTIONS.filter((option) => option.value !== REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF && option.value !== REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF && option.value !== REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT);
-  const invalidTitles = category === REQUEST_DOCUMENT_CATEGORY.OTHER && drafts.some((draft) => !draft.title.trim() || Boolean(validateOtherDocumentDisplayName(draft.title)));
+  const titleErrors = new Map(drafts.map((draft) => [draft.id, validateOtherDocumentDisplayName(draft.title)]));
+  const invalidTitles = category === REQUEST_DOCUMENT_CATEGORY.OTHER && drafts.some((draft) => Boolean(titleErrors.get(draft.id)));
+  const selectedFileCount = drafts.length + queue.items.length;
+  const hasQueuedItems = queue.items.some((item) => item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.QUEUED);
+  const fileCountId = `${fieldId}-file-count`;
+  const addBlockedReasonId = `${fieldId}-add-blocked`;
+
+  function selectFiles(picked: File[]) {
+    const known = new Set([...drafts.map((draft) => draft.file), ...queue.items.map((item) => item.file)].map(getFileIdentity));
+    const fresh: File[] = [];
+    const repeated: string[] = [];
+    for (const file of picked) {
+      const identity = getFileIdentity(file);
+      if (known.has(identity)) { repeated.push(file.name); continue; }
+      known.add(identity);
+      fresh.push(file);
+    }
+    setDuplicateNotice(repeated.length ? `Ya seleccionaste ${repeated.join(", ")}.` : null);
+    if (fresh.length === 0) return;
+    if (category !== REQUEST_DOCUMENT_CATEGORY.OTHER) { queue.enqueue(fresh, { category: category as RequestDocumentCategory }); return; }
+    const slots = Math.max(0, 20 - queue.items.length - drafts.length);
+    if (fresh.length > slots) toast.error("La cola admite un máximo de 20 archivos.");
+    setDrafts((current) => [...current, ...fresh.slice(0, slots).map((file) => ({ id: `draft-${++draftSequence.current}`, file, title: getOtherDocumentTitleFromFileName(file.name) }))]);
+  }
 
   return <Dialog open onOpenChange={(value) => { if (!value) close(); }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" closeDisabled={busy}>
@@ -196,24 +231,34 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
       </> : <>
         <div className="space-y-3">
           <label htmlFor="extra-category">Categoría extra</label>
-          <select id="extra-category" className="w-full rounded-md border bg-background p-2" value={category} disabled={busy || !canMutate || drafts.length > 0 || queue.isNavigationBlocked} onChange={(event) => { queue.reset(); setCategory(event.target.value as RequestDocumentCategory | ""); }}>
+          <select id="extra-category" className="w-full rounded-md border bg-background p-2" value={category} disabled={busy || !canMutate || drafts.length > 0 || queue.isNavigationBlocked} onChange={(event) => { queue.reset(); setDuplicateNotice(null); setCategory(event.target.value as RequestDocumentCategory | ""); }}>
             <option value="">Selecciona una categoría</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
           {category && <p className="text-sm text-muted-foreground">Formatos: {getRequestDocumentAcceptedFormatsLabel(category)}. Máximo 20 archivos por cola.</p>}
-          <Input aria-label="Archivos extra" type="file" multiple accept={category ? getRequestDocumentAccept(category) : undefined} disabled={!category || busy || !canMutate} onChange={(event) => {
+          <Input aria-label="Archivos extra" aria-describedby={selectedFileCount > 0 ? fileCountId : undefined} type="file" multiple accept={category ? getRequestDocumentAccept(category) : undefined} disabled={!category || busy || !canMutate} onChange={(event) => {
             const files = Array.from(event.target.files ?? []); event.target.value = "";
-            if (category !== REQUEST_DOCUMENT_CATEGORY.OTHER) { queue.enqueue(files, { category: category as RequestDocumentCategory }); return; }
-            const slots = Math.max(0, 20 - queue.items.length - drafts.length);
-            if (files.length > slots) toast.error("La cola admite un máximo de 20 archivos.");
-            setDrafts((current) => [...current, ...files.slice(0, slots).map((file) => ({ file, title: "" }))]);
+            selectFiles(files);
           }} />
-          {drafts.map((draft, index) => <div key={index} className="space-y-1">
-            <Input aria-label={`Título de ${draft.file.name}`} placeholder="Nombre personalizado obligatorio" value={draft.title} disabled={busy || !canMutate} onChange={(event) => setDrafts((current) => current.map((value, position) => position === index ? { ...value, title: event.target.value } : value))} />
-            <Button variant="outline" disabled={busy} onClick={() => setDrafts((current) => current.filter((_, position) => position !== index))}>Retirar selección {draft.file.name}</Button>
-          </div>)}
-          {drafts.length > 0 && <Button disabled={invalidTitles || busy || !canMutate} onClick={() => { queue.enqueue(drafts.map((draft) => draft.file), { category: REQUEST_DOCUMENT_CATEGORY.OTHER, fileTitles: drafts.map((draft) => draft.title) }); setDrafts([]); }}>Agregar a la cola</Button>}
-          <ul className="space-y-2">{queue.items.map((item) => <SettlementUploadFileRow key={item.id} item={item} disabled={busy || !canMutate} onRetry={queue.retry} onRemove={queue.remove} />)}</ul>
-          <Button disabled={busy || !canMutate || !queue.items.some((item) => item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.QUEUED)} onClick={queue.start}>Subir documentos extra</Button>
+          {selectedFileCount > 0 && <p id={fileCountId} className="text-sm text-muted-foreground">{formatSelectedFileCount(selectedFileCount)}</p>}
+          {duplicateNotice && <p role="status" className="text-sm text-muted-foreground">{duplicateNotice}</p>}
+          {drafts.length > 0 && <ul aria-label="Archivos seleccionados" className="space-y-2">{drafts.map((draft) => {
+            const titleError = titleErrors.get(draft.id);
+            const titleErrorId = `${fieldId}-${draft.id}-title-error`;
+            return <li key={draft.id} className="space-y-1 rounded-md border p-2">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm" title={draft.file.name}>{draft.file.name}</span>
+                <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={busy} aria-label={`Quitar ${draft.file.name}`} title={`Quitar ${draft.file.name}`} onClick={() => setDrafts((current) => current.filter((value) => value.id !== draft.id))}>Quitar</Button>
+              </div>
+              <Input aria-label={`Título de ${draft.file.name}`} placeholder="Nombre personalizado obligatorio" value={draft.title} disabled={busy || !canMutate} aria-invalid={titleError ? true : undefined} aria-describedby={titleError ? titleErrorId : undefined} onChange={(event) => setDrafts((current) => current.map((value) => value.id === draft.id ? { ...value, title: event.target.value } : value))} />
+              {titleError && <p id={titleErrorId} className="text-xs text-destructive">{titleError}</p>}
+            </li>;
+          })}</ul>}
+          {drafts.length > 0 && <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={invalidTitles || busy || !canMutate} aria-describedby={invalidTitles ? addBlockedReasonId : undefined} onClick={() => { queue.enqueue(drafts.map((draft) => draft.file), { category: REQUEST_DOCUMENT_CATEGORY.OTHER, fileTitles: drafts.map((draft) => draft.title) }); setDrafts([]); }}>Agregar a la cola</Button>
+            {invalidTitles && <p id={addBlockedReasonId} className="text-sm text-muted-foreground">Corrige los nombres marcados para agregarlos a la cola.</p>}
+          </div>}
+          <ul aria-label="Cola de documentos extra" className="space-y-2">{queue.items.map((item) => <SettlementUploadFileRow key={item.id} item={item} disabled={busy || !canMutate} onRetry={queue.retry} onRemove={queue.remove} />)}</ul>
+          {hasQueuedItems && <Button disabled={busy || !canMutate} onClick={queue.start}>Subir documentos extra</Button>}
           {queue.isRunning && <Button variant="outline" onClick={() => { queue.pauseAfterCurrent(); abort.current.abort(); setBlocked(true); setError("Carga cancelada. Actualiza y vuelve a abrir: el archivo activo puede haber terminado en el servidor."); }}>Cancelar carga pendiente</Button>}
         </div>
         <div className="space-y-3">{documents.map((document) => {

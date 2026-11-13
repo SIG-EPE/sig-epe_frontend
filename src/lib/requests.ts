@@ -1589,6 +1589,40 @@ export function validateOtherDocumentDisplayName(value: string): string | null {
   return null;
 }
 
+const OTHER_DOCUMENT_TITLE_MAX_LENGTH = 120;
+const OTHER_DOCUMENT_TITLE_FALLBACK = "Documento extra";
+const OTHER_DOCUMENT_TITLE_DISALLOWED_PATTERN =
+  /[^\p{L}\p{N}\p{M}\p{Zs}.,;:()\[\]\-_'&+#%]/gu;
+
+function trimOtherDocumentTitle(value: string): string {
+  return value.replace(/\s+/gu, " ").replace(/[.\s]+$/u, "").trim();
+}
+
+/**
+ * Suggests an OTHER document title from a file name: no extension, only the
+ * characters the title validator accepts, and at most 120 characters. The
+ * result always passes validateOtherDocumentDisplayName.
+ */
+export function getOtherDocumentTitleFromFileName(fileName: string): string {
+  const withoutExtension = fileName.normalize("NFKC").replace(/\.[^.\s]+$/u, "");
+  const cleaned = trimOtherDocumentTitle(
+    withoutExtension.replace(OTHER_DOCUMENT_TITLE_DISALLOWED_PATTERN, " "),
+  );
+  const truncated = trimOtherDocumentTitle(
+    Array.from(cleaned).slice(0, OTHER_DOCUMENT_TITLE_MAX_LENGTH).join(""),
+  );
+  if (!truncated) return OTHER_DOCUMENT_TITLE_FALLBACK;
+  if (validateOtherDocumentDisplayName(truncated) === null) return truncated;
+  const prefixed = trimOtherDocumentTitle(
+    Array.from(`Documento ${truncated}`)
+      .slice(0, OTHER_DOCUMENT_TITLE_MAX_LENGTH)
+      .join(""),
+  );
+  return validateOtherDocumentDisplayName(prefixed) === null
+    ? prefixed
+    : OTHER_DOCUMENT_TITLE_FALLBACK;
+}
+
 interface SupplierOtherDocumentMetadata {
   displayName: string | null;
   originalFilename: string;
