@@ -1950,7 +1950,7 @@ const OPERATION_BY_CATEGORY: Partial<
 // Matriz propuesta: NO sustituye el selector actual ni concede permiso de carga.
 const OPERATION_NOTES: Partial<Record<RequestDocumentCategory, string>> = {
   [REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF]:
-    "Operación de pago en APPROVED o PAID por GIOF gestor/manager o admin, sujeta a asignación y controles del servidor; no es una carga genérica.",
+    "Operación de pago en APPROVED o PAID por GIOF gestor/manager, sujeta a asignación y controles del servidor; no es una carga genérica.",
   [REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT]:
     "En la rendición se genera desde la acción de informe, no se adjunta manualmente; en anticipo/reembolso el selector anterior sigue sujeto al servidor.",
   [REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF]:
@@ -1994,7 +1994,7 @@ export const REQUEST_DOCUMENT_PRESENTATION: Record<
           : [],
       roles:
         category === REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF
-          ? [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER, ROLE_CODE.ADMIN_SISTEMA]
+          ? [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER]
           : [],
       note:
         OPERATION_NOTES[category] ??

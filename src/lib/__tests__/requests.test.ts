@@ -569,7 +569,8 @@ describe("requests helpers", () => {
     expect(REQUEST_DOCUMENT_PRESENTATION[REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF]).toMatchObject({
       formats: "PDF, JPG o PNG", scope: "REQUEST", uploadMode: "operational", operation: "payment-execution",
       statuses: [REQUEST_STATUS.APPROVED, REQUEST_STATUS.PAID],
-      roles: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER, ROLE_CODE.ADMIN_SISTEMA],
+      // Payment proofs belong to the GIOF payment operation; admin only reads them.
+      roles: [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER],
     });
     expect(getPlannedRequestDocumentCategories(REQUEST_TYPE.ADVANCE, [REQUEST_DOCUMENT_CATEGORY.PXQ]).find((entry) => entry.category === REQUEST_DOCUMENT_CATEGORY.PXQ)?.placement).toBe("required");
     const reimbursementChoices = getPlannedRequestDocumentCategories(REQUEST_TYPE.REIMBURSEMENT, [REQUEST_DOCUMENT_CATEGORY.RECEIPT]);
