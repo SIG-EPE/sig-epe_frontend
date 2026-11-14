@@ -521,7 +521,7 @@ function getReportValidationFrame(report: RequestRenditionReport | null): string
     report.zero_expense_declaration_valid, report.settlement_report_document_id] : null);
 }
 
-export function StructuredRenditionReportCard({ request, guidanceAllocations = [], refreshSignal = 0, readOnly = false, presentationContext, hideBudgetClassification = false, reportResource, globalRefundResource, documentsResource, receiptsResource, onChanged, onReadinessChange, onLockChange, onManageReturnDocuments, onManageGlobalReturnDocuments, globalRefundDraftStorage, guidedReplacement, onEditReceiptSource }: StructuredRenditionReportCardProps) {
+export function StructuredRenditionReportCard({ request, guidanceAllocations = [], refreshSignal = 0, readOnly: readOnlyProp = false, presentationContext, hideBudgetClassification = false, reportResource, globalRefundResource, documentsResource, receiptsResource, onChanged, onReadinessChange, onLockChange, onManageReturnDocuments, onManageGlobalReturnDocuments, globalRefundDraftStorage, guidedReplacement, onEditReceiptSource }: StructuredRenditionReportCardProps) {
   const internalReportState = useRequestRenditionReport(request.id, !reportResource);
   const internalDocumentsState = useRequestDocuments(request.id, {
     enabled: !documentsResource,
@@ -546,6 +546,10 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const actor = useAuthStore((state) => state.user);
   const authLoading = useAuthStore((state) => state.isLoading);
   const session = useAuthStore(() => getQueryCacheAuthNamespace());
+  // Admin and auditor only read requests they do not own, and the reader audience is always read-only,
+  // whatever the caller passes: no row, manual expense, generation or refund management.
+  const readOnly = readOnlyProp || presentationContext === "reader"
+    || (actor?.role?.code === "ADMIN_SISTEMA" || actor?.role?.code === "AUDITOR_DIRECCION") && actor.id !== request.requester_id;
   const previewContext = JSON.stringify([request.id, session, actor?.id, actor?.role?.code, request.giof_work?.assignmentVersion]);
   const [sourcePreview, setSourcePreview] = useState<{ documentId: string; context: string } | null>(null);
   if (sourcePreview && sourcePreview.context !== previewContext) setSourcePreview(null);

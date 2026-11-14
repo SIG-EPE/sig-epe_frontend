@@ -530,6 +530,45 @@ describe("StructuredRenditionReportCard", () => {
     expect(mocks.generateReport).not.toHaveBeenCalled(); expect(mocks.deleteRow).not.toHaveBeenCalled();
   });
 
+  const MANAGEMENT_CONTROLS = ["Excluir del informe", "Registrar un gasto manual", "Editar en paso 2", "Editar", "Quitar",
+    /^(Generar informe|Regenerar informe|Regenerar informe actualizado|Reintentar generación)$/, "Guardar devolución"];
+  /** A management control may be absent or rendered disabled, never usable. */
+  function expectNoManagementControls() {
+    for (const name of [...MANAGEMENT_CONTROLS, "Comprobar pendientes del informe"])
+      for (const control of screen.queryAllByRole("button", { name })) expect(control).toBeDisabled();
+  }
+
+  it.each([["ADMIN_SISTEMA", "DRAFT"], ["ADMIN_SISTEMA", "EXPORTED"], ["AUDITOR_DIRECCION", "DRAFT"], ["AUDITOR_DIRECCION", "EXPORTED"]])(
+    "%s non-owner with the reader audience gets no management even without readOnly (report %s)", async (role, status) => {
+      const actor = useAuthStore.getState().user!;
+      useAuthStore.setState({ user: { ...actor, id: "oversight-1", role: { code: role, name: role } } });
+      mocks.report = makeReport({ status, settlement_report_document_id: status === "EXPORTED" ? "generated-current" : null } as Partial<RequestRenditionReport>);
+      mocks.documents = [makeDocument(), ...(status === "EXPORTED" ? [makeDocument({ id: "generated-current", document_category: "SETTLEMENT_REPORT", drive_web_url: "https://drive.google.com/file/d/synthetic/view" })] : [])];
+      mocks.receipts = [coherentSourceReceipt()];
+      render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="reader" onEditReceiptSource={vi.fn()} />);
+      await screen.findByText("Compra de materiales");
+      expectNoManagementControls();
+      if (status === "EXPORTED") expect(screen.getByRole("button", { name: "Ver informe" })).toBeEnabled();
+      expect(screen.queryByRole("link", { name: "Ver informe" })).not.toBeInTheDocument();
+      expect(api.post).not.toHaveBeenCalled(); expect(api.patch).not.toHaveBeenCalled();
+    });
+
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s non-owner gets no management even when no audience is passed", async role => {
+    const actor = useAuthStore.getState().user!;
+    useAuthStore.setState({ user: { ...actor, id: "oversight-1", role: { code: role, name: role } } });
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [coherentSourceReceipt()];
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} onEditReceiptSource={vi.fn()} />);
+    await screen.findByText("Compra de materiales");
+    expectNoManagementControls();
+  });
+
+  it("an owner keeps managing its own report rows when the card is editable", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [coherentSourceReceipt()];
+    render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} presentationContext="requester" onEditReceiptSource={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Excluir del informe" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Editar en paso 2" })).toBeEnabled();
+  });
+
   it("personal GIOF owner uses business view, not role-only external navigation", async () => {
     const actor = useAuthStore.getState().user!;
     useAuthStore.setState({ user: { ...actor, role: { code: "GIOF_GESTOR", name: "GIOF" } } });
