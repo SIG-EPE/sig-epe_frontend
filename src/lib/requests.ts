@@ -2428,9 +2428,7 @@ function canAccessAdvanceSettlementCta(
   // rol que crea solicitudes. Admin y auditor solo inician la de su propio anticipo.
   if (isGiofOperationalRole(roleCode)) return true;
   return (
-    (roleCode === ROLE_CODE.SOLICITANTE_EPE ||
-      roleCode === ROLE_CODE.AUDITOR_DIRECCION ||
-      roleCode === ROLE_CODE.ADMIN_SISTEMA) &&
+    isOwnerOnlyRequestRole(roleCode) &&
     Boolean(currentUserId) &&
     request.requester_id === currentUserId
   );
