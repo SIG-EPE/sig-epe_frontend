@@ -72,6 +72,12 @@ export function isGiofOperationalRole(roleCode?: string | null): roleCode is Rol
   return hasRoleCapability(roleCode, ROLE_CAPABILITY.GIOF_OPERATIONAL_EXECUTE);
 }
 
+// Roles que gestionan una solicitud solo como dueños: el solicitante y, en sus
+// solicitudes propias, admin y auditor, con los mismos permisos que el solicitante.
+export function isOwnerOnlyRequestRole(roleCode?: string | null): boolean {
+  return hasRoleCapability(roleCode, ROLE_CAPABILITY.REQUEST_OWN) && !isGiofOperationalRole(roleCode);
+}
+
 /**
  * Who a generated report is presented to: "giof" shows the operational Drive link, "requester" the owner's
  * preview and "reader" a read-only preview for oversight roles (admin, auditor) that never manage anything.

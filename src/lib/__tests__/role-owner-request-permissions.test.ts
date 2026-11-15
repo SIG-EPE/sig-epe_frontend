@@ -19,7 +19,7 @@ import {
 
 /**
  * Role × owner differential matrix (S7): admin and auditor only read requests they do not own,
- * GIOF manages through assignment, and every owner keeps the rules of its own requests.
+ * GIOF manages through assignment, and admin and auditor owners follow the requester owner rule.
  */
 const ROLES = [ROLE_CODE.SOLICITANTE_EPE, ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER,
   ROLE_CODE.AUDITOR_DIRECCION, ROLE_CODE.ADMIN_SISTEMA, null] as const;
@@ -48,7 +48,6 @@ function paidAdvance(owner: boolean, withDraftSettlement: boolean) {
 function expectedDocuments(role: Role, owner: boolean, status: RequestStatus, giofCanEdit: boolean): boolean {
   if (TERMINAL.includes(status)) return false;
   if (owner && (status === REQUEST_STATUS.DRAFT || status === REQUEST_STATUS.OBSERVED)) return true;
-  if (OVERSIGHT.includes(role)) return owner;
   if (GIOF.includes(role)) return giofCanEdit;
   return false;
 }
@@ -56,9 +55,10 @@ function expectedDocumentMessage(role: Role, owner: boolean, status: RequestStat
   if (expectedDocuments(role, owner, status, giofCanEdit)) return null;
   if (TERMINAL.includes(status)) return "La solicitud está en un estado final y sus documentos ya no pueden modificarse.";
   if (OVERSIGHT.includes(role) && !owner) return "Tu rol solo permite consultar los documentos de solicitudes de otras personas.";
-  if (role === ROLE_CODE.SOLICITANTE_EPE) return owner
-    ? "Como solicitante titular, solo puedes modificar documentos en borrador u observación."
-    : "Solo el solicitante titular puede modificar documentos en esta solicitud.";
+  // Admin y auditor dueños siguen la misma regla que el solicitante titular.
+  if (owner && (role === ROLE_CODE.SOLICITANTE_EPE || OVERSIGHT.includes(role)))
+    return "Como solicitante titular, solo puedes modificar documentos en borrador u observación.";
+  if (role === ROLE_CODE.SOLICITANTE_EPE) return "Solo el solicitante titular puede modificar documentos en esta solicitud.";
   if (GIOF.includes(role)) return status === REQUEST_STATUS.OBSERVED
     ? "GIOF solo puede revisar los documentos de una rendición observada; el solicitante titular debe corregirlos."
     : "Para cargar o eliminar documentos, debes tener la asignación y el bloqueo de trabajo GIOF vigentes.";

@@ -18,7 +18,7 @@ import {
   getDateOnlyUtcTime,
 } from "@/lib/business-timezone";
 import { ROLE_CODE, ROUTES } from "@/lib/constants";
-import { isGiofOperationalRole } from "@/lib/role-capabilities";
+import { isGiofOperationalRole, isOwnerOnlyRequestRole } from "@/lib/role-capabilities";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
 import { getSafeOtherDocumentDisplayFilename } from "@/lib/other-document-display-name";
 import {
@@ -3343,8 +3343,9 @@ export function getRequestDocumentPermissionMessage(
   ) {
     return "Solo el solicitante titular puede modificar documentos en esta solicitud.";
   }
+  // Admin y auditor dueños siguen la misma regla que el solicitante titular.
   if (
-    roleCode === ROLE_CODE.SOLICITANTE_EPE &&
+    isOwnerOnlyRequestRole(roleCode) &&
     request.requester_id === currentUserId
   ) {
     return "Como solicitante titular, solo puedes modificar documentos en borrador u observación.";
@@ -4027,10 +4028,9 @@ export function canManageRequestDocuments(
     (status === REQUEST_STATUS.DRAFT || status === REQUEST_STATUS.OBSERVED) &&
     Boolean(currentUserId) &&
     request.requester_id === currentUserId;
+  // Admin y auditor no tienen una regla propia: en sus solicitudes rige la del
+  // dueño (borrador u observación) y las ajenas solo las consultan.
   if (isOwnerEditable) return true;
-  // Admin and auditor manage documents only on their own requests; others they only read.
-  if (isOversightRole(roleCode))
-    return Boolean(currentUserId) && request.requester_id === currentUserId;
   if (isGiofOperationalRole(roleCode))
     return Boolean(request.giof_work?.canEdit);
   return false;

@@ -1,6 +1,7 @@
 import { api, ApiRequestError } from "@/lib/api-client";
 import { globalRefundReportSource, parseGlobalRefundRead, patchGlobalRefund, readGlobalRefund } from "@/lib/global-refund";
 import { canWriteRefundEvidence, eligibleRefundProof } from "@/lib/global-refund-draft";
+import { isOwnerOnlyRequestRole } from "@/lib/role-capabilities";
 import type { GlobalRefundCurrentRead, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
 import type { RequestDocument, RequestRenditionReport, SettlementContextResponse } from "@/types/requests";
 
@@ -97,7 +98,8 @@ function assertContext(io: RetirementIO, expected: RetirementContext, signal: Ab
   signal.throwIfAborted();
   const c = io.currentContext();
   if (!c.actorId || !c.requestId || !c.epoch || !c.canWrite || !["DRAFT", "OBSERVED"].includes(c.status)
-    || !((c.role === "ADMIN_SISTEMA" || c.role === "SOLICITANTE_EPE") && c.ownerId === c.actorId)
+    // Solo el dueño retira: el solicitante, o admin y auditor en su propia REXAN.
+    || !(isOwnerOnlyRequestRole(c.role) && c.ownerId === c.actorId)
     || JSON.stringify(c) !== JSON.stringify(expected)) fail("Cambió la autorización o la solicitud; vuelve a confirmar.");
 }
 function eligible(s: RetirementSnapshot, requestId: string): RequestDocument[] {

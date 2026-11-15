@@ -2438,9 +2438,9 @@ describe("requests helpers", () => {
         "admin-1",
       ),
     ).toBe(false);
-    // Their own requests keep today's rule: any non-terminal status.
+    // Sus solicitudes propias siguen la regla del solicitante dueño: solo borrador u observación.
     for (const role of [ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION]) {
-      expect(canManageRequestDocuments(role, REQUEST_STATUS.SUBMITTED, submitted, "user-1")).toBe(true);
+      expect(canManageRequestDocuments(role, REQUEST_STATUS.SUBMITTED, submitted, "user-1")).toBe(false);
       expect(canManageRequestDocuments(role, REQUEST_STATUS.DRAFT, draft, "user-1")).toBe(true);
       expect(getRequestDocumentPermissionMessage(role, REQUEST_STATUS.SUBMITTED, submitted, "oversight-1"))
         .toBe("Tu rol solo permite consultar los documentos de solicitudes de otras personas.");
