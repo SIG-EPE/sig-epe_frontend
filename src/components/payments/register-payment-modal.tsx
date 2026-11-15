@@ -43,7 +43,7 @@ import {
   isGiofOperationalContextError,
   isMonthlyFxReferenceRequiredError,
   isRexanExcessRequest,
-  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+  getMonthlyFxReferenceRequiredMessage,
   toMoneyCents,
   validatePaymentProofFile,
 } from "@/lib/requests";
@@ -220,7 +220,7 @@ export function RegisterPaymentModal({
     } catch (error) {
       setSubmitError(
         isMonthlyFxReferenceRequiredError(error)
-          ? MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT
+          ? getMonthlyFxReferenceRequiredMessage(error.body.message, "PAYMENT")
           : getApiErrorMessage(error),
       );
       if (isGiofOperationalContextError(error)) {

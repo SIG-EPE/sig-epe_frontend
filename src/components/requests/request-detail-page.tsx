@@ -50,7 +50,7 @@ import {
   getRequestMonthLabel,
   getRequestObserverName,
   isMonthlyFxReferenceRequiredError,
-  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+  getMonthlyFxReferenceRequiredMessage,
   normalizeMoneyAmount,
   REQUEST_TYPE_LABELS,
   type PaymentProofDisplayItem,
@@ -547,7 +547,7 @@ export function RequestDetailPage() {
     } catch (reviewError) {
       if (request.fx_policy_version === FX_POLICY_VERSION.MONTHLY_V1 &&
         isMonthlyFxReferenceRequiredError(reviewError)) {
-        setApproveError(MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.APPROVAL);
+        setApproveError(getMonthlyFxReferenceRequiredMessage(reviewError.body.message, "APPROVAL"));
       } else if (
         reviewError instanceof ApiRequestError &&
         reviewError.status === 400 &&

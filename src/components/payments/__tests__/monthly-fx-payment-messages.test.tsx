@@ -47,12 +47,15 @@ const usdRequest = {
   },
 } as PaymentRequest;
 
-function monthlyFxReferenceRequired(): ApiRequestError {
+// El servidor nombra el mes de la fecha efectiva del pago, no el mes actual.
+const SERVER_MESSAGE =
+  "Falta el tipo de cambio referencial de octubre de 2026. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual. Luego vuelve a registrar el pago.";
+
+function monthlyFxReferenceRequired(message: string): ApiRequestError {
   return new ApiRequestError(400, {
     statusCode: 400,
     code: "MONTHLY_FX_REFERENCE_REQUIRED",
-    message:
-      "Manager must configure the monthly FX reference for 2026-11 before PAID.",
+    message,
     error: "Bad Request",
     timestamp: "2026-11-13T00:00:00.000Z",
     path: "/requests/usd-1/payments",
@@ -64,8 +67,11 @@ beforeEach(() => {
 });
 
 describe("missing monthly FX reference while paying", () => {
-  it("tells the single payment who registers the monthly rate and to register the payment again", async () => {
-    mocks.registerPayment.mockRejectedValue(monthlyFxReferenceRequired());
+  it.each([
+    ["shows the server message that names the month of the payment", SERVER_MESSAGE, /octubre de 2026.*GIOF Manager.*Tipo de cambio mensual.*vuelve a registrar el pago/],
+    ["falls back to the Manager guidance when the server sends no message", "", PAYMENT_GUIDANCE],
+  ])("single payment %s", async (_label, message, expected) => {
+    mocks.registerPayment.mockRejectedValue(monthlyFxReferenceRequired(message));
     const user = userEvent.setup();
     render(
       <RegisterPaymentModal
@@ -98,11 +104,13 @@ describe("missing monthly FX reference while paying", () => {
 
     await waitFor(() => expect(mocks.registerPayment).toHaveBeenCalledOnce());
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(PAYMENT_GUIDANCE);
-    expect(alert).not.toHaveTextContent(/Manager must configure/);
+    expect(alert).toHaveTextContent(expected);
   });
 
-  it("shows the Spanish message for a bulk item rejected for a missing monthly rate", async () => {
+  it.each([
+    ["shows the server message that names the month of the payment", SERVER_MESSAGE, /octubre de 2026.*GIOF Manager.*Tipo de cambio mensual.*vuelve a registrar el pago/],
+    ["falls back to the Manager guidance when the server sends no message", "", PAYMENT_GUIDANCE],
+  ])("bulk item rejected for a missing monthly rate %s", async (_label, message, expected) => {
     mocks.bulkMarkPaid.mockImplementation(async (input) => ({
       items: [
         {
@@ -111,8 +119,7 @@ describe("missing monthly FX reference while paying", () => {
           outcome: "FAILED",
           payment_id: null,
           code: "MONTHLY_FX_REFERENCE_REQUIRED",
-          message:
-            "Manager must configure the monthly FX reference for 2026-11 before PAID.",
+          message,
           original: { amount: "100.00", currency: "USD" },
           actual_disbursement: null,
           missing_fields: [],
@@ -146,8 +153,7 @@ describe("missing monthly FX reference while paying", () => {
     await user.click(screen.getByRole("button", { name: "Marcar 1 pagos" }));
 
     const results = await screen.findByRole("list", { name: "Resultados por solicitud" });
-    await waitFor(() => expect(results).toHaveTextContent(PAYMENT_GUIDANCE));
-    expect(results).not.toHaveTextContent(/Manager must configure/);
+    await waitFor(() => expect(results).toHaveTextContent(expected));
   });
 
   it("keeps the backend message for other bulk item codes", async () => {

@@ -38,7 +38,7 @@ import { getPaymentCompletenessPresentation } from "@/lib/payment-completeness";
 import {
   getRequestDisplayCode,
   isMonthlyFxReferenceRequiredCode,
-  MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+  getMonthlyFxReferenceRequiredMessage,
 } from "@/lib/requests";
 import {
   BULK_PAYMENT_RESULT_STATUS,
@@ -407,7 +407,7 @@ export function BulkMarkPaidModal({
                       {result ? (
                         <p>
                           {isMonthlyFxReferenceRequiredCode(result.code)
-                            ? MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE.PAYMENT
+                            ? getMonthlyFxReferenceRequiredMessage(result.message, "PAYMENT")
                             : result.message}{" "}
                           ({result.code})
                         </p>

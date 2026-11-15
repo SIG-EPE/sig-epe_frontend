@@ -3578,11 +3578,24 @@ export function isMonthlyFxReferenceRequiredCode(code: unknown): boolean {
   return code === MONTHLY_FX_REFERENCE_REQUIRED_CODE;
 }
 
-export function isMonthlyFxReferenceRequiredError(error: unknown): boolean {
+export function isMonthlyFxReferenceRequiredError(
+  error: unknown,
+): error is ApiRequestError {
   return (
     error instanceof ApiRequestError &&
     isMonthlyFxReferenceRequiredCode(error.body.code)
   );
+}
+
+// El servidor nombra el mes exigido: al pagar es el de la fecha efectiva del
+// pago, que puede no ser el mes actual. La constante solo cubre respuestas sin texto.
+export function getMonthlyFxReferenceRequiredMessage(
+  serverMessage: unknown,
+  retry: keyof typeof MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE,
+): string {
+  return typeof serverMessage === "string" && serverMessage.trim()
+    ? serverMessage.trim()
+    : MONTHLY_FX_REFERENCE_REQUIRED_MESSAGE[retry];
 }
 
 const REQUEST_ERROR_POLICIES: Readonly<Record<string, RequestErrorPolicy>> = {

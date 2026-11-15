@@ -97,11 +97,11 @@ vi.mock("../structured-rendition-report-card", () => ({
   StructuredRenditionReportCard: () => null,
 }));
 
-function error(status: number, code: string) {
+function error(status: number, code: string, message = "Error de aprobación") {
   return new ApiRequestError(status, {
     statusCode: status,
     code,
-    message: "Error de aprobación",
+    message,
     error: "Error",
     timestamp: "2026-09-28T00:00:00Z",
     path: "/requests/request-1/approve",
@@ -281,16 +281,26 @@ describe("ordinary USD approval manual FX", () => {
     await waitFor(() => expect(mocks.approve).toHaveBeenCalledWith("request-1", { comment: undefined }));
   });
 
-  it("directs monthly missing-reference errors to Manager without a manual fallback", async () => {
+  it("shows the server message that names the missing month, without a manual fallback", async () => {
     mocks.request.fx_policy_version = "MONTHLY_V1";
-    mocks.approve.mockRejectedValue(error(400, "MONTHLY_FX_REFERENCE_REQUIRED"));
+    mocks.approve.mockRejectedValue(error(400, "MONTHLY_FX_REFERENCE_REQUIRED",
+      "Falta el tipo de cambio referencial de octubre de 2026. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual. Luego vuelve a aprobar la solicitud."));
+    openApproval();
+    fireEvent.click(screen.getByRole("button", { name: "Aprobar solicitud" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/octubre de 2026.*GIOF Manager.*Tipo de cambio mensual.*vuelve a aprobar/);
+    expect(screen.queryByRole("button", { name: "Usar referencia manual" })).not.toBeInTheDocument();
+    expect(mocks.approve).toHaveBeenCalledWith("request-1", { comment: undefined });
+  });
+
+  it("falls back to the Manager guidance when the missing-reference error has no message", async () => {
+    mocks.request.fx_policy_version = "MONTHLY_V1";
+    mocks.approve.mockRejectedValue(error(400, "MONTHLY_FX_REFERENCE_REQUIRED", " "));
     openApproval();
     fireEvent.click(screen.getByRole("button", { name: "Aprobar solicitud" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/GIOF Manager.*Tipo de cambio mensual.*vuelve a aprobar/);
-    expect(alert).not.toHaveTextContent(/Manager configure/);
     expect(screen.queryByRole("button", { name: "Usar referencia manual" })).not.toBeInTheDocument();
-    expect(mocks.approve).toHaveBeenCalledWith("request-1", { comment: undefined });
   });
 
   it("requires all four manual fields by default for legacy USD without a toggle", () => {
