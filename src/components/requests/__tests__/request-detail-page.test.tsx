@@ -385,7 +385,7 @@ describe("RequestDetailPage inicio de rendición por rol", () => {
     expect(mocks.startAdvanceSettlement).not.toHaveBeenCalled();
   });
 
-  it.each(["ADMIN_SISTEMA", "SOLICITANTE_EPE"])("%s dueño conserva «Iniciar rendición» en su anticipo", role => {
+  it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION", "SOLICITANTE_EPE"])("%s dueño conserva «Iniciar rendición» en su anticipo", role => {
     mocks.role = role;
     loadRequest(makeRequest({ request_type: REQUEST_TYPE.ADVANCE, status: "PAID", currency: "PEN", requester_id: "user-1" }));
     render(<RequestDetailPage />);

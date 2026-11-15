@@ -85,7 +85,8 @@ describe("role × owner request permissions", () => {
   });
 
   it.each(cases)("advance settlement access for $role owner=$owner", ({ role, owner }) => {
-    const allowed = GIOF.includes(role) || owner && (role === ROLE_CODE.SOLICITANTE_EPE || role === ROLE_CODE.ADMIN_SISTEMA);
+    // Misma regla que el servidor: cualquier rol GIOF, o el dueño con un rol que crea solicitudes.
+    const allowed = GIOF.includes(role) || owner && (role === ROLE_CODE.SOLICITANTE_EPE || OVERSIGHT.includes(role));
     for (const withDraft of [false, true]) {
       const cta = getAdvanceSettlementCta(role, paidAdvance(owner, withDraft), ME);
       if (!allowed) expect(cta).toBeNull();

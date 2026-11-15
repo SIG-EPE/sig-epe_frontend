@@ -2424,10 +2424,13 @@ function canAccessAdvanceSettlementCta(
   request: Pick<PaymentRequest, "requester_id">,
   currentUserId?: string | null,
 ): boolean {
+  // Misma regla que el servidor: cualquier rol operativo GIOF, o el dueño con un
+  // rol que crea solicitudes. Admin y auditor solo inician la de su propio anticipo.
   if (isGiofOperationalRole(roleCode)) return true;
-  // Admin starts a settlement only on its own advance.
   return (
-    (roleCode === ROLE_CODE.SOLICITANTE_EPE || roleCode === ROLE_CODE.ADMIN_SISTEMA) &&
+    (roleCode === ROLE_CODE.SOLICITANTE_EPE ||
+      roleCode === ROLE_CODE.AUDITOR_DIRECCION ||
+      roleCode === ROLE_CODE.ADMIN_SISTEMA) &&
     Boolean(currentUserId) &&
     request.requester_id === currentUserId
   );
