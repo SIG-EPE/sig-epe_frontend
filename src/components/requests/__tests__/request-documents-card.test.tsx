@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1093,6 +1094,8 @@ describe("RequestDocumentsCard", () => {
       screen.queryByLabelText("Archivo de Otros documentos"),
     ).not.toBeInTheDocument();
   });
+  // Estos hooks valen para todos los tests del describe, también los de arriba:
+  // cada test arranca con el solicitante dueño y deja la sesión como la encontró.
   beforeEach(() => {
     vi.clearAllMocks();
     clearQueryCache();
@@ -1120,6 +1123,11 @@ describe("RequestDocumentsCard", () => {
       accessToken: "token",
       isLoading: false,
     });
+  });
+  afterEach(() => {
+    // Primero se desmonta, para que ningún componente vea la sesión vacía.
+    cleanup();
+    useAuthStore.setState(useAuthStore.getInitialState(), true);
   });
 
   it("C2b adjunta una constancia GENERAL REQUEST sin allocation, recibo ni operación bancaria", async () => {
