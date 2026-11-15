@@ -3974,10 +3974,6 @@ export function isGiofOperationalContextError(error: unknown): boolean {
   );
 }
 
-export function isRequesterRole(roleCode?: string | null): boolean {
-  return roleCode === ROLE_CODE.SOLICITANTE_EPE;
-}
-
 export function canReviewRequest(
   roleCode: string | null | undefined,
   status: RequestStatus,
