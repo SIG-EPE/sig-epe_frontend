@@ -204,6 +204,27 @@ describe("controles GIOF", () => {
     );
   });
 
+  it("marks own work as Solo lectura while another person holds its session", () => {
+    render(
+      <GiofWorkStatus
+        requestId="request-1"
+        work={{
+          ...work,
+          assignmentState: GIOF_WORK_ASSIGNMENT_STATE.SELF,
+          leaseState: GIOF_WORK_LEASE_STATE.ACTIVE_OTHER,
+          canAcquire: false,
+        }}
+        currentUserId="user-1"
+      />,
+    );
+    expect(screen.getByText("Asignada a ti")).toBeInTheDocument();
+    const badge = screen.getByRole("generic", { name: "Asignación GIOF: Solo lectura" });
+    expect(badge).toHaveAttribute(
+      "title",
+      expect.stringMatching(/otra persona está operando este trabajo/),
+    );
+  });
+
   it("hides Solo lectura when the work is open for editing", () => {
     render(
       <GiofWorkStatus

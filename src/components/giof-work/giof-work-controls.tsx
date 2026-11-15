@@ -256,7 +256,12 @@ export function GiofWorkStatus({
   // "Solo lectura" means the viewer cannot operate the work until it is
   // assigned to them. The assignee only lacks an open session, which opens
   // on its own when they act, so the badge is not shown to them.
-  const showReadOnly = work.readOnly && !isOwnWork;
+  // Excepción: si otra persona tiene la sesión abierta, el servidor niega
+  // canAcquire y el asignado tampoco puede operar.
+  const showReadOnly = work.readOnly && !(isOwnWork && work.canAcquire);
+  const readOnlyHint = isOwnWork
+    ? "Solo consulta: otra persona está operando este trabajo. Podrás operarlo cuando lo libere."
+    : "Solo consulta: asígnate este trabajo para operarlo.";
   const assigneeLabel = isUnassigned
     ? "Sin asignar"
     : isOwnWork
@@ -305,7 +310,7 @@ export function GiofWorkStatus({
         <Badge
           variant="outline"
           aria-label="Asignación GIOF: Solo lectura"
-          title="Solo consulta: asígnate este trabajo para operarlo."
+          title={readOnlyHint}
         >
           Solo lectura
         </Badge>
