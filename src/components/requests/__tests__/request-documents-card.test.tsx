@@ -1569,12 +1569,12 @@ describe("RequestDocumentsCard", () => {
       user: {
         id: "user-1",
         firstName: "Ada",
-        lastName: "Admin",
-        email: "admin@example.com",
+        lastName: "Gestora",
+        email: "gestora@example.com",
         documentNumber: "00000000",
         onboardingCompleted: true,
         authSource: "LOCAL",
-        role: { code: ROLE_CODE.ADMIN_SISTEMA, name: "Admin" },
+        role: { code: ROLE_CODE.GIOF_GESTOR, name: "GIOF" },
       },
       accessToken: "token",
       isLoading: false,
@@ -1631,12 +1631,12 @@ describe("RequestDocumentsCard", () => {
       user: {
         id: "user-1",
         firstName: "Ada",
-        lastName: "Admin",
-        email: "admin@example.com",
+        lastName: "Gestora",
+        email: "gestora@example.com",
         documentNumber: "00000000",
         onboardingCompleted: true,
         authSource: "LOCAL",
-        role: { code: ROLE_CODE.ADMIN_SISTEMA, name: "Admin" },
+        role: { code: ROLE_CODE.GIOF_GESTOR, name: "GIOF" },
       },
       accessToken: "token",
       isLoading: false,
@@ -1660,6 +1660,37 @@ describe("RequestDocumentsCard", () => {
       await screen.findByRole("button", { name: "Reintentar lectura" }),
     );
     expect(await screen.findByText(/tiempo límite/i)).toBeInTheDocument();
+  });
+
+  // El backend solo acepta el reintento OCR de los roles operativos GIOF; en su
+  // solicitud propia, admin y auditor tienen lo mismo que el solicitante.
+  it.each([
+    { role: ROLE_CODE.GIOF_MANAGER, offered: true },
+    { role: ROLE_CODE.ADMIN_SISTEMA, offered: false },
+    { role: ROLE_CODE.AUDITOR_DIRECCION, offered: false },
+    { role: ROLE_CODE.SOLICITANTE_EPE, offered: false },
+  ])("$role owner is offered «Reintentar lectura»: $offered", async ({ role, offered }) => {
+    const failed = makeReceiptReview();
+    failed.receipt.ocr_status = REQUEST_RECEIPT_OCR_STATUS.FAILED;
+    useAuthStore.setState({
+      user: { ...useAuthStore.getState().user!, role: { code: role, name: role } },
+    });
+    vi.mocked(api.get).mockImplementation(async (path) =>
+      path === "/requests/req-1/receipts" ? [failed] : [],
+    );
+
+    render(
+      <RequestDocumentsCard
+        request={makeRequest()}
+        documents={[
+          makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE }),
+        ]}
+      />,
+    );
+    expect(await screen.findByText("Requiere revisión")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Reintentar lectura" }) !== null,
+    ).toBe(offered);
   });
 
   it("renderiza documentos existentes y permite eliminarlos cuando la solicitud es editable", async () => {

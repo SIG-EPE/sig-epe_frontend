@@ -67,6 +67,7 @@ import {
   useUploadRequestDocument,
 } from "@/hooks/use-requests";
 import { ROLE_CODE } from "@/lib/constants";
+import { isGiofOperationalRole } from "@/lib/role-capabilities";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 import { useUploadNavigationGuard } from "@/hooks/use-upload-navigation-guard";
@@ -2859,8 +2860,8 @@ export function RequestDocumentsCard({
                 {!manualEligible && receiptReview &&
                   !options.readOnly &&
                   canManageActions &&
-                  (roleCode === ROLE_CODE.GIOF_GESTOR ||
-                    roleCode === ROLE_CODE.ADMIN_SISTEMA) &&
+                  // Igual que el backend: solo los roles operativos GIOF.
+                  isGiofOperationalRole(roleCode) &&
                   (receiptReview.receipt.ocr_status ===
                     REQUEST_RECEIPT_OCR_STATUS.FAILED ||
                     receiptReview.receipt.ocr_status ===
