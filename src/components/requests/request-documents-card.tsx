@@ -107,6 +107,7 @@ import {
   REQUEST_DOCUMENT_UPLOAD_SUCCESS_MESSAGE,
   validateRequestDocumentFile,
   validateOtherDocumentDisplayName,
+  getOtherDocumentTitleFromFileName,
 } from "@/lib/requests";
 import { useAuthStore } from "@/stores/auth-store";
 import {
@@ -1973,10 +1974,11 @@ export function RequestDocumentsCard({
     if (category === REQUEST_DOCUMENT_CATEGORY.OTHER) {
       setOtherQueueDrafts((drafts) => [
         ...drafts,
+        // Mismo título precargado y editable que en los documentos extra.
         ...selectedFiles.map((selectedFile) => ({
           id: crypto.randomUUID(),
           file: selectedFile,
-          title: "",
+          title: getOtherDocumentTitleFromFileName(selectedFile.name),
         })),
       ]);
       setValidationError(null);
@@ -4034,7 +4036,7 @@ export function RequestDocumentsCard({
                           </div>
                         );
                       })}
-                      <p className="text-xs text-muted-foreground">Ingresa un título personalizado para cada archivo antes de agregarlo a la cola.</p>
+                      <p className="text-xs text-muted-foreground">Revisa el título de cada archivo antes de agregarlo a la cola. Puedes editarlo.</p>
                        <Button type="button" variant="outline" className="min-h-11" onClick={addOtherDraftsToQueue}>Agregar a la cola</Button>
                     </div>
                   ) : null}

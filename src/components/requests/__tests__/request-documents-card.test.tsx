@@ -594,7 +594,10 @@ describe("RequestDocumentsCard", () => {
     await user.click(screen.getByRole("combobox", { name: /categoría/i }));
     await user.click(screen.getByRole("option", { name: /otro documento/i }));
     fireEvent.change(screen.getByLabelText(/^archivo$/i), { target: { files: [new File(["a"], "uno.pdf", { type: "application/pdf" }), new File(["b"], "dos.pdf", { type: "application/pdf" })] } });
+    // El título viene precargado con el nombre del archivo; se reemplaza.
+    await user.clear(screen.getByRole("textbox", { name: /título.*uno.pdf/i }));
     await user.type(screen.getByRole("textbox", { name: /título.*uno.pdf/i }), "Primer informe");
+    await user.clear(screen.getByRole("textbox", { name: /título.*dos.pdf/i }));
     await user.type(screen.getByRole("textbox", { name: /título.*dos.pdf/i }), "Segundo informe");
     await user.click(screen.getByRole("button", { name: /agregar.*cola/i }));
     await user.click(screen.getByRole("button", { name: /^adjuntar$/i }));
@@ -2662,7 +2665,9 @@ describe("RequestDocumentsCard", () => {
     fireEvent.change(screen.getByLabelText(/^archivo$/i), { target: { files: [new File(["a"], "uno.pdf", { type: "application/pdf" }), new File(["b"], "dos.pdf", { type: "application/pdf" })] } });
     const first = screen.getByRole("textbox", { name: "Título de uno.pdf" });
     const second = screen.getByRole("textbox", { name: "Título de dos.pdf" });
+    await user.clear(first);
     await user.type(first, "../incorrecto");
+    await user.clear(second);
     await user.type(second, "Informe dos");
     const add = screen.getByRole("button", { name: "Agregar a la cola" });
     await user.click(add);
