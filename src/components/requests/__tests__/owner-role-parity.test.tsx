@@ -44,6 +44,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: v
 // solicitante dueño, ni más ni menos; las ajenas solo las consultan.
 const OWNER_ROLES = [ROLE_CODE.SOLICITANTE_EPE, ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION] as const;
 const OVERSIGHT_ROLES = [ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION] as const;
+const GIOF_ROLES = [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER] as const;
 const EDITABLE: readonly RequestStatus[] = [REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED];
 const LOCKED: readonly RequestStatus[] = [REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.APPROVED, REQUEST_STATUS.PAID];
 const OWNER = "owner";
@@ -146,6 +147,19 @@ describe("refund proof retirement for REXAN owners", () => {
 
   it.each(OVERSIGHT_ROLES)("%s non-owner is not offered «Retirar constancias»", async role => {
     actAs("oversight-1", role);
+    await saveExpenseThatNeedsRetirement();
+    expect(screen.queryByRole("button", { name: "Retirar constancias" })).not.toBeInTheDocument();
+  });
+
+  // El backend acepta al dueño de cualquier rol, también GIOF; los no dueños siguen fuera.
+  it.each(GIOF_ROLES)("%s owner is offered «Retirar constancias» on its own REXAN", async role => {
+    actAs(OWNER, role);
+    await saveExpenseThatNeedsRetirement();
+    expect(screen.getByRole("button", { name: "Retirar constancias" })).toBeInTheDocument();
+  });
+
+  it.each(GIOF_ROLES)("%s non-owner is not offered «Retirar constancias»", async role => {
+    actAs("giof-1", role);
     await saveExpenseThatNeedsRetirement();
     expect(screen.queryByRole("button", { name: "Retirar constancias" })).not.toBeInTheDocument();
   });

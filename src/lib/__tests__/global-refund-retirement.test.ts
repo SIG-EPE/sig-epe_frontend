@@ -460,7 +460,7 @@ describe("Step2 retirement client orchestration (no expense writer)", () => {
     const h = harness(); const p = await previewRefundRetirement(h.io, signal()); const session = confirmRefundRetirement(h.io, p, h.consent);
     h.snapshot().refund.evidence_capability!.writable_versions = [];
     expect((await session.run(signal())).phase).toBe("BLOCKED"); expect(h.io.patch).not.toHaveBeenCalled();
-    h.context({ role: "GIOF_GESTOR" }); await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow();
+    h.context({ role: "GIOF_GESTOR", actorId: "giof-1" }); await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow();
     h.context({ role: "SOLICITANTE_EPE", actorId: "other" }); await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow();
   });
   it.each(["ADMIN_SISTEMA", "AUDITOR_DIRECCION"])("%s cannot retire proofs on a REXAN it does not own", async role => {

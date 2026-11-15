@@ -23,6 +23,7 @@ import {
 // solicitante dueño, ni más ni menos; las ajenas solo las consultan.
 const OWNER_ROLES = [ROLE_CODE.SOLICITANTE_EPE, ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION] as const;
 const OVERSIGHT_ROLES = [ROLE_CODE.ADMIN_SISTEMA, ROLE_CODE.AUDITOR_DIRECCION] as const;
+const GIOF_ROLES = [ROLE_CODE.GIOF_GESTOR, ROLE_CODE.GIOF_MANAGER] as const;
 const EDITABLE: readonly RequestStatus[] = [REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED];
 const LOCKED: readonly RequestStatus[] = [REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.APPROVED, REQUEST_STATUS.PAID];
 const TERMINAL: readonly RequestStatus[] = [REQUEST_STATUS.REJECTED, REQUEST_STATUS.CLOSED, REQUEST_STATUS.VOIDED];
@@ -116,8 +117,16 @@ describe("refund proof retirement parity for REXAN owners", () => {
     expect(io.deleteDocument).not.toHaveBeenCalled();
   });
 
-  it("a GIOF owner still cannot retire refund proofs from the requester flow", async () => {
-    const io = retirementHarness({ role: ROLE_CODE.GIOF_GESTOR });
+  // El backend acepta al dueño de cualquier rol (global-refund.service.ts), también GIOF.
+  it.each(GIOF_ROLES)("%s owner can retire the refund proofs of its own REXAN", async role => {
+    const io = retirementHarness({ role });
+    await expect(previewRefundRetirement(io, signal())).resolves.toMatchObject({ documents: [expect.objectContaining({ id: "proof" })] });
+  });
+
+  it.each(GIOF_ROLES)("%s cannot retire refund proofs on a REXAN it does not own", async role => {
+    const io = retirementHarness({ role, actorId: "giof-1" });
     await expect(previewRefundRetirement(io, signal())).rejects.toThrow(RetirementContextError);
+    expect(io.patch).not.toHaveBeenCalled();
+    expect(io.deleteDocument).not.toHaveBeenCalled();
   });
 });

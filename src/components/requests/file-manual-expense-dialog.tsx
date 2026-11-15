@@ -11,7 +11,6 @@ import { ApiRequestError } from "@/lib/api-client";
 import { hasUniqueFileRow, isFileManualEligible, isStrictExpenseDay, strictExpenseAmount } from "@/lib/file-manual-expense";
 import { getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName } from "@/lib/requests";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
-import { isOwnerOnlyRequestRole } from "@/lib/role-capabilities";
 import { useAuthStore } from "@/stores/auth-store";
 import { REQUEST_RENDITION_ROW_TYPE, type CreateManualRenditionRowInput, type RequestDocument, type RequestReadRequest, type RequestReceiptReview, type RequestRenditionReport, type RequestRenditionRow } from "@/types/requests";
 import { RenditionRowFields, type RenditionRowFormState } from "./rendition-row-fields";
@@ -65,8 +64,8 @@ export function FileManualExpenseDialog({ request, document, review, row, locked
   } }).current;
   const authorizedRetirement = retirementAllowed && request.request_type === "ADVANCE_SETTLEMENT"
     && ["DRAFT", "OBSERVED"].includes(request.status)
-    // Solo el dueño retira constancias: el solicitante, o admin y auditor en su propia REXAN.
-    && isOwnerOnlyRequestRole(actor?.role?.code) && actor?.id === request.requester_id;
+    // Solo el dueño retira constancias, con cualquier rol, como exige el backend.
+    && Boolean(actor?.id) && actor?.id === request.requester_id;
   const serverMessage = lastApiError?.body.message;
   const retirementOutcome = lastApiError?.status === 409 && lastApiError.body.code === "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED"
     && typeof serverMessage === "string" ? (
