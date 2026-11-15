@@ -2558,7 +2558,8 @@ export function getRenditionNextStepGuidance(
     };
   }
 
-  if (isGiofOperationalRole(roleCode) || roleCode === ROLE_CODE.ADMIN_SISTEMA) {
+  // Admin y auditor la ven igual que GIOF: solo navega a lecturas que pueden abrir.
+  if (isGiofOperationalRole(roleCode) || isOversightRole(roleCode)) {
     const activeSettlement = getActiveAdvanceSettlement(request);
     return {
       title: "Siguiente paso: espera de rendición del solicitante",

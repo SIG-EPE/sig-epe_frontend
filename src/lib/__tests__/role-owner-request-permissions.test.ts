@@ -100,9 +100,11 @@ describe("role × owner request permissions", () => {
       if (role && owner) {
         expect(guidance?.title).toBe("Siguiente paso: preparar rendición");
         expect(guidance?.action).toBe(withDraft ? RENDITION_NEXT_STEP_ACTION.NAVIGATE : RENDITION_NEXT_STEP_ACTION.START);
-      } else if (GIOF.includes(role) || role === ROLE_CODE.ADMIN_SISTEMA) {
+      } else if (GIOF.includes(role) || OVERSIGHT.includes(role)) {
+        // Admin y auditor la ven igual: solo navega a lecturas que los dos pueden abrir.
         expect(guidance?.title).toBe("Siguiente paso: espera de rendición del solicitante");
         expect(guidance?.action).toBe(RENDITION_NEXT_STEP_ACTION.NAVIGATE);
+        expect(guidance?.href).toBe(withDraft ? "/requests/settlement-1" : "/renditions");
       } else {
         expect(guidance).toBeNull();
       }
