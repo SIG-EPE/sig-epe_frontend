@@ -76,6 +76,7 @@ import {
   isKnownBankCode,
   isOtherBank,
   isRequestStateConflict,
+  DRAFT_CURRENCY_IMMUTABLE_MESSAGE,
   REQUEST_CURRENCY_IMMUTABLE_MESSAGE,
   validateRequestDataForSubmit,
   validateRequestDataForSubmitIssues,
@@ -2201,7 +2202,9 @@ export function RequestForm({
                       </FormControl>
                       <FormDescription className="text-xs">
                         {isCurrencyLocked
-                          ? REQUEST_CURRENCY_IMMUTABLE_MESSAGE
+                          ? (currentRequest ?? initialRequest)?.status === REQUEST_STATUS.DRAFT
+                            ? DRAFT_CURRENCY_IMMUTABLE_MESSAGE
+                            : REQUEST_CURRENCY_IMMUTABLE_MESSAGE
                           : "Cambiar la moneda conserva los montos ingresados. Revisa las líneas POA y comprobantes; el servidor valida las dependencias existentes."}
                       </FormDescription>
                       <FormMessage />

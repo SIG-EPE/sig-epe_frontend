@@ -3564,6 +3564,10 @@ interface RequestErrorPolicy {
 export const REQUEST_CURRENCY_IMMUTABLE_MESSAGE =
   "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, coordina con GIOF el rechazo y crea una nueva solicitud.";
 
+// GIOF no ve los borradores: no hay rechazo que coordinar, basta con no enviarlo.
+export const DRAFT_CURRENCY_IMMUTABLE_MESSAGE =
+  "La moneda no se puede cambiar en una solicitud ya creada. Si la moneda es incorrecta, deja este borrador sin enviar y crea una nueva solicitud.";
+
 const MONTHLY_FX_REFERENCE_REQUIRED_CODE = "MONTHLY_FX_REFERENCE_REQUIRED";
 const MONTHLY_FX_REFERENCE_REQUIRED_PREFIX =
   "Falta el tipo de cambio referencial del mes. Un usuario GIOF Manager debe registrarlo en Catálogos › Tipo de cambio mensual;";
