@@ -12,7 +12,7 @@ import { useUploadNavigationGuard } from "@/hooks/use-upload-navigation-guard";
 import { ROLE_CODE } from "@/lib/constants";
 import { getExtraDocumentMutationContext } from "@/lib/request-extra-document-context";
 import { invalidateRequestDomain } from "@/lib/query-tags";
-import { REQUEST_DOCUMENT_UPLOAD_FILE_STATE } from "@/lib/request-document-upload-queue";
+import { REQUEST_DOCUMENT_UPLOAD_FILE_STATE, type RequestDocumentUploadFileState } from "@/lib/request-document-upload-queue";
 import { deleteExtraRequestDocument, getApiErrorMessage, getOtherDocumentTitleFromFileName, getRequestDocumentAccept, getRequestDocumentAcceptedFormatsLabel, getRequestDocumentBusinessDisplayName, isRetryableRequestDocumentUploadError, REQUEST_DOCUMENT_CATEGORY_OPTIONS, validateOtherDocumentDisplayName } from "@/lib/requests";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
 import { useAuthStore } from "@/stores/auth-store";
@@ -51,6 +51,12 @@ interface ExtraDocumentsSessionProps extends RequestExtraDocumentsModalProps {
 interface FileDraft { id: string; file: File; title: string }
 
 // The native input is reset after each pick, so the same file can be picked again.
+const PENDING_UPLOAD_STATES: ReadonlySet<RequestDocumentUploadFileState> = new Set([
+  REQUEST_DOCUMENT_UPLOAD_FILE_STATE.QUEUED,
+  REQUEST_DOCUMENT_UPLOAD_FILE_STATE.UPLOADING,
+  REQUEST_DOCUMENT_UPLOAD_FILE_STATE.ERROR,
+]);
+
 function getFileIdentity(file: File): string {
   return `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
 }
@@ -197,13 +203,15 @@ function ExtraDocumentsSession({ request, documents, context, actorId, role, una
   const options = REQUEST_DOCUMENT_CATEGORY_OPTIONS.filter((option) => option.value !== REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF && option.value !== REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF && option.value !== REQUEST_DOCUMENT_CATEGORY.SETTLEMENT_REPORT);
   const titleErrors = new Map(drafts.map((draft) => [draft.id, validateOtherDocumentDisplayName(draft.title)]));
   const invalidTitles = category === REQUEST_DOCUMENT_CATEGORY.OTHER && drafts.some((draft) => Boolean(titleErrors.get(draft.id)));
-  const selectedFileCount = drafts.length + queue.items.length;
+  // Lo ya guardado en el servidor deja de ser una selección: no cuenta ni bloquea elegirlo otra vez.
+  const pendingItems = queue.items.filter((item) => PENDING_UPLOAD_STATES.has(item.state));
+  const selectedFileCount = drafts.length + pendingItems.length;
   const hasQueuedItems = queue.items.some((item) => item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.QUEUED);
   const fileCountId = `${fieldId}-file-count`;
   const addBlockedReasonId = `${fieldId}-add-blocked`;
 
   function selectFiles(picked: File[]) {
-    const known = new Set([...drafts.map((draft) => draft.file), ...queue.items.map((item) => item.file)].map(getFileIdentity));
+    const known = new Set([...drafts.map((draft) => draft.file), ...pendingItems.map((item) => item.file)].map(getFileIdentity));
     const fresh: File[] = [];
     const repeated: string[] = [];
     for (const file of picked) {

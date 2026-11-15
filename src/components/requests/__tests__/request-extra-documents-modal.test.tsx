@@ -169,6 +169,21 @@ describe("RequestExtraDocumentsModal", () => {
       expect(screen.getByLabelText("Archivos extra")).toHaveAccessibleDescription(/2 archivos seleccionados/);
     });
 
+    it("counts and de-duplicates only files still pending upload", async () => {
+      renderModal(); open();
+      fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "EVIDENCE" } });
+      choose(pdf("foto.pdf"));
+      expect(screen.getByText("1 archivo seleccionado")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Subir documentos extra" }));
+      await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Subir documentos extra" })).not.toBeInTheDocument());
+      expect(screen.queryByText(/archivos? seleccionados?/)).not.toBeInTheDocument();
+      choose(pdf("foto.pdf"));
+      expect(screen.queryByText(/Ya seleccionaste/)).not.toBeInTheDocument();
+      expect(screen.getByText("1 archivo seleccionado")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Subir documentos extra" })).toBeEnabled();
+    });
+
     it("prefills an editable, valid title from the file name and sends it", async () => {
       renderModal(); open();
       fireEvent.change(screen.getByLabelText("Categoría extra"), { target: { value: "OTHER" } });
