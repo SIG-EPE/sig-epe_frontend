@@ -46,7 +46,10 @@ import {
   getGiofCurrentPageSelection,
   type GiofBulkSelectableWorkItem,
 } from "@/lib/giof-bulk-selection";
-import { isGiofWorkLifecycleEligible } from "@/lib/role-capabilities";
+import {
+  isGiofManagerRole,
+  isGiofWorkLifecycleEligible,
+} from "@/lib/role-capabilities";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   GIOF_CLAIMABLE_ASSIGNMENT_STATE,
@@ -872,19 +875,31 @@ function GiofManagerBulkAssignmentBar({
   onSuccess,
 }: GiofManagerBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
   const [targetId, setTargetId] = useState("");
   const [note, setNote] = useState("");
   const [blockers, setBlockers] = useState<GiofAssignmentBlocker[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const assignees = useGiofAssignees({ enabled: open });
+  const currentUser = useAuthStore((state) => state.user);
+  // La Manager no tiene la autoasignación masiva del Gestor: se asigna desde esta barra.
+  const isManager = isGiofManagerRole(currentUser?.role?.code);
+  const assignees = useGiofAssignees({ enabled: open || isManager });
   const candidates = assignees.data ?? [];
+  // «Asignarme» solo cuando la Manager figura en la misma lista de responsables
+  // que valida el backend (usuarios activos de GIOF).
+  const selfTargetId =
+    isManager &&
+    currentUser?.id &&
+    candidates.some((candidate) => candidate.id === currentUser.id)
+      ? currentUser.id
+      : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !selfOpen) return;
     setBlockers([]);
     setError(null);
-  }, [open]);
+  }, [open, selfOpen]);
 
   useEffect(() => {
     if (open && assignees.error)
@@ -893,8 +908,9 @@ function GiofManagerBulkAssignmentBar({
 
   if (items.length === 0) return null;
 
-  async function submit(): Promise<void> {
-    if (!targetId) {
+  // isSelf: viene de «Asignarme», que no lleva nota.
+  async function submit(target: string | null, isSelf = false): Promise<void> {
+    if (!target) {
       setError("Selecciona un responsable.");
       return;
     }
@@ -909,18 +925,21 @@ function GiofManagerBulkAssignmentBar({
           expectedAssigneeId: item.work.assigneeId ?? null,
           expectedVersion: Number(item.work.assignmentVersion),
         })),
-        targetAssigneeId: targetId,
-        note: note.trim() || undefined,
+        targetAssigneeId: target,
+        note: isSelf ? undefined : note.trim() || undefined,
       });
       if (result.changed === 0 && result.unchanged > 0)
         toast.info(
-          "Todos los trabajos ya estaban asignados al responsable seleccionado.",
+          isSelf
+            ? "Todos los trabajos ya estaban asignados a ti."
+            : "Todos los trabajos ya estaban asignados al responsable seleccionado.",
         );
       else
         toast.success(
-          `${result.changed} trabajo${result.changed === 1 ? "" : "s"} asignado${result.changed === 1 ? "" : "s"}.`,
+          `${result.changed} trabajo${result.changed === 1 ? "" : "s"} asignado${result.changed === 1 ? "" : "s"}${isSelf ? " a ti" : ""}.`,
         );
       setOpen(false);
+      setSelfOpen(false);
       setTargetId("");
       setNote("");
       onClear();
@@ -936,6 +955,49 @@ function GiofManagerBulkAssignmentBar({
     }
   }
 
+  // Lista y avisos compartidos por los dos diálogos de esta barra.
+  const selectedList = (
+    <div className="max-h-40 overflow-y-auto rounded-md border p-2 text-sm">
+      {items.map((item) => (
+        <p key={item.requestId}>{item.label}</p>
+      ))}
+    </div>
+  );
+  const feedback = (
+    <>
+      {error && (
+        <p
+          className="rounded-md border border-destructive/40 p-3 text-sm text-destructive"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+      {blockers.length > 0 && (
+        <div className="space-y-2" data-testid="giof-blocked-items">
+          <p className="text-sm font-medium">Elementos bloqueados</p>
+          {blockers.map((blocker, index) => (
+            <div
+              key={blocker.requestId}
+              className="rounded-md border p-2 text-sm"
+            >
+              <span className="font-medium">
+                {blocker.requestCode ??
+                  items.find((item) => item.requestId === blocker.requestId)
+                    ?.label ??
+                  `Trabajo ${index + 1}`}
+              </span>
+              <span className="text-muted-foreground">
+                {" "}
+                · {getGiofAssignmentBlockerMessage(blocker)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div
       className="mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
@@ -949,6 +1011,15 @@ function GiofManagerBulkAssignmentBar({
         <Button type="button" variant="outline" onClick={onClear}>
           Limpiar
         </Button>
+        {selfTargetId && (
+          <Button
+            type="button"
+            onClick={() => setSelfOpen(true)}
+            disabled={items.length > 50}
+          >
+            Asignarme
+          </Button>
+        )}
         <Button
           type="button"
           onClick={() => setOpen(true)}
@@ -957,6 +1028,44 @@ function GiofManagerBulkAssignmentBar({
           Asignar / reasignar
         </Button>
       </div>
+      <Dialog
+        open={selfOpen}
+        onOpenChange={(nextOpen) => {
+          if (!isSubmitting) setSelfOpen(nextOpen);
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Asignarme trabajo seleccionado</DialogTitle>
+            <DialogDescription>
+              Quedarás como responsable de {items.length} trabajo
+              {items.length === 1 ? "" : "s"}. La operación es todo-o-nada: si
+              alguno está bloqueado, no se asigna ninguno.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {selectedList}
+            {feedback}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSelfOpen(false)}
+              disabled={isSubmitting}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void submit(selfTargetId, true)}
+              disabled={isSubmitting || items.length < 1 || items.length > 50}
+            >
+              {isSubmitting ? "Asignando..." : "Confirmar asignación"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
@@ -1001,42 +1110,8 @@ function GiofManagerBulkAssignmentBar({
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
-            <div className="max-h-40 overflow-y-auto rounded-md border p-2 text-sm">
-              {items.map((item) => (
-                <p key={item.requestId}>{item.label}</p>
-              ))}
-            </div>
-            {error && (
-              <p
-                className="rounded-md border border-destructive/40 p-3 text-sm text-destructive"
-                role="alert"
-              >
-                {error}
-              </p>
-            )}
-            {blockers.length > 0 && (
-              <div className="space-y-2" data-testid="giof-blocked-items">
-                <p className="text-sm font-medium">Elementos bloqueados</p>
-                {blockers.map((blocker, index) => (
-                  <div
-                    key={blocker.requestId}
-                    className="rounded-md border p-2 text-sm"
-                  >
-                    <span className="font-medium">
-                      {blocker.requestCode ??
-                        items.find(
-                          (item) => item.requestId === blocker.requestId,
-                        )?.label ??
-                        `Trabajo ${index + 1}`}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {" "}
-                      · {getGiofAssignmentBlockerMessage(blocker)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+            {selectedList}
+            {feedback}
           </div>
           <DialogFooter>
             <Button
@@ -1049,7 +1124,7 @@ function GiofManagerBulkAssignmentBar({
             </Button>
             <Button
               type="button"
-              onClick={() => void submit()}
+              onClick={() => void submit(targetId)}
               disabled={isSubmitting || items.length < 1 || items.length > 50}
             >
               {isSubmitting ? "Asignando..." : "Confirmar asignación"}

@@ -23,8 +23,22 @@ import {
   type GiofWorkMetadata,
 } from "@/types/giof-work";
 
+const TARGET_GESTOR = {
+  id: "target-gestor",
+  firstName: "Rosa",
+  lastName: "Gestora",
+  role: "GIOF_GESTOR",
+};
+
 const claimUi = vi.hoisted(() => ({
   roleCode: "GIOF_GESTOR",
+  userId: "current-user",
+  assignees: [] as Array<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    role: string;
+  }>,
   error: null as Error | null,
   claim: vi.fn(),
   items: [
@@ -66,14 +80,7 @@ vi.mock("@/hooks/use-giof-work", () => ({
   getGiofConflictMessage: (error: unknown) =>
     error instanceof Error ? error.message : "Error",
   useGiofAssignees: vi.fn(() => ({
-    data: [
-      {
-        id: "target-gestor",
-        firstName: "Rosa",
-        lastName: "Gestora",
-        role: "GIOF_GESTOR",
-      },
-    ],
+    data: claimUi.assignees,
     isLoading: false,
     isInitialLoading: false,
     isRefreshing: false,
@@ -110,8 +117,11 @@ vi.mock("@/hooks/use-giof-work", () => ({
 
 vi.mock("@/stores/auth-store", () => ({
   useAuthStore: (
-    selector: (state: { user: { role: { code: string } } }) => unknown,
-  ) => selector({ user: { role: { code: claimUi.roleCode } } }),
+    selector: (state: {
+      user: { id: string; role: { code: string } };
+    }) => unknown,
+  ) =>
+    selector({ user: { id: claimUi.userId, role: { code: claimUi.roleCode } } }),
 }));
 
 const work: GiofWorkMetadata = {
@@ -140,6 +150,9 @@ beforeAll(() => {
 describe("controles GIOF", () => {
   beforeEach(() => {
     claimUi.roleCode = "GIOF_GESTOR";
+    claimUi.userId = "current-user";
+    claimUi.assignees = [TARGET_GESTOR];
+    vi.mocked(bulkAssignGiofWork).mockReset();
     claimUi.error = null;
     claimUi.items = [
       {
@@ -390,6 +403,146 @@ describe("controles GIOF", () => {
       ],
     });
     expect(payload).not.toHaveProperty("forceTakeover");
+  });
+
+  describe("«Asignarme» de la Manager", () => {
+    const managerSelf = {
+      id: "manager-self",
+      firstName: "Maria",
+      lastName: "Manager",
+      role: "GIOF_MANAGER",
+    };
+    const selection = [
+      {
+        requestId: "request-1",
+        label: "SOL-1",
+        work: {
+          ...work,
+          assigneeId: null,
+          assigneeName: null,
+          assignmentVersion: "3",
+          assignmentState: GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED,
+        },
+      },
+      { requestId: "request-2", label: "SOL-2", work },
+    ];
+
+    function renderManagerBar(onClear = vi.fn(), onSuccess = vi.fn()) {
+      render(
+        <GiofBulkAssignmentBar
+          pool={GIOF_WORK_POOL.PAYMENT}
+          items={selection}
+          onClear={onClear}
+          onSuccess={onSuccess}
+        />,
+      );
+    }
+
+    it("asigna la selección a la propia Manager con las versiones esperadas", async () => {
+      claimUi.roleCode = "GIOF_MANAGER";
+      claimUi.userId = managerSelf.id;
+      claimUi.assignees = [TARGET_GESTOR, managerSelf];
+      vi.mocked(bulkAssignGiofWork).mockResolvedValueOnce({
+        batchId: "batch-self",
+        changed: 2,
+        unchanged: 0,
+      });
+      const onClear = vi.fn();
+      const onSuccess = vi.fn();
+      const user = userEvent.setup();
+      renderManagerBar(onClear, onSuccess);
+
+      await user.click(screen.getByRole("button", { name: "Asignarme" }));
+      expect(
+        screen.getByRole("dialog", { name: "Asignarme trabajo seleccionado" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Responsable")).not.toBeInTheDocument();
+      expect(bulkAssignGiofWork).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
+
+      await waitFor(() => expect(bulkAssignGiofWork).toHaveBeenCalledTimes(1));
+      const payload = vi.mocked(bulkAssignGiofWork).mock.calls[0]?.[0];
+      expect(payload).toEqual({
+        pool: GIOF_WORK_POOL.PAYMENT,
+        targetAssigneeId: "manager-self",
+        items: [
+          { requestId: "request-1", expectedAssigneeId: null, expectedVersion: 3 },
+          { requestId: "request-2", expectedAssigneeId: "user-1", expectedVersion: 2 },
+        ],
+      });
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+      expect(onClear).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByRole("dialog", { name: "Asignarme trabajo seleccionado" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("no lo ofrece a la Manager que no figura entre los responsables asignables", () => {
+      claimUi.roleCode = "GIOF_MANAGER";
+      claimUi.userId = managerSelf.id;
+      claimUi.assignees = [TARGET_GESTOR];
+      renderManagerBar();
+
+      expect(
+        screen.getByRole("button", { name: "Asignar / reasignar" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Asignarme" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("el Gestor conserva «Asignarme seleccionados» y no ve el botón de la Manager", () => {
+      claimUi.roleCode = "GIOF_GESTOR";
+      claimUi.userId = "gestor-self";
+      claimUi.assignees = [
+        TARGET_GESTOR,
+        { ...TARGET_GESTOR, id: "gestor-self", firstName: "Gina" },
+      ];
+      render(
+        <>
+          <GiofBulkAssignmentBar
+            mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+            pool={GIOF_WORK_POOL.PAYMENT}
+            items={selection}
+            onClear={vi.fn()}
+            refetchPoolQueue={vi.fn().mockResolvedValue(undefined)}
+          />
+          <GiofBulkAssignmentBar
+            pool={GIOF_WORK_POOL.PAYMENT}
+            items={selection}
+            onClear={vi.fn()}
+            onSuccess={vi.fn()}
+          />
+        </>,
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Asignarme seleccionados" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Asignar / reasignar" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Asignarme" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("un rol fuera de GIOF no ve «Asignarme» aunque la barra se dibuje", () => {
+      claimUi.roleCode = "ADMIN_SISTEMA";
+      claimUi.userId = "admin-self";
+      claimUi.assignees = [
+        TARGET_GESTOR,
+        { ...TARGET_GESTOR, id: "admin-self", role: "ADMIN_SISTEMA" },
+      ];
+      renderManagerBar();
+
+      expect(
+        screen.queryByRole("button", { name: "Asignarme" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("muestra modo Gestor sin controles de autoridad y explica resultados mixtos", async () => {

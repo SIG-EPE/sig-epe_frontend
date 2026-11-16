@@ -4,7 +4,11 @@ import {
   GIOF_WORK_LEASE_STATE,
   GIOF_WORK_POOL,
 } from "@/types/giof-work";
-import { useGiofBulkSelfAssignment } from "@/hooks/use-giof-work";
+import {
+  bulkAssignGiofWork,
+  useGiofAssignees,
+  useGiofBulkSelfAssignment,
+} from "@/hooks/use-giof-work";
 import {
   fireEvent,
   act,
@@ -2069,6 +2073,43 @@ describe("payment pending queue action", () => {
       expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Asignarme seleccionados" })).not.toBeInTheDocument();
       expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
+    });
+
+    it("lets a Manager assign the selected payments to herself in one click", async () => {
+      roleCode = "GIOF_MANAGER";
+      authUserId = "manager-1";
+      const original = vi.mocked(useGiofAssignees).getMockImplementation();
+      vi.mocked(useGiofAssignees).mockImplementation(() => ({
+        data: [{ id: "manager-1", firstName: "Maria", lastName: "Manager", role: "GIOF_MANAGER" }],
+        isLoading: false,
+        isInitialLoading: false,
+        isRefreshing: false,
+        error: null,
+        refetch: vi.fn(),
+      }));
+      vi.mocked(bulkAssignGiofWork).mockResolvedValueOnce({ batchId: "batch-1", changed: 1, unchanged: 0 });
+      const refetch = queueWith([unassignedRow()]);
+      const user = userEvent.setup();
+      try {
+        render(<PaymentQueuePage />);
+
+        await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+        await user.click(screen.getByRole("button", { name: "Asignarme" }));
+        await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
+
+        await waitFor(() =>
+          expect(bulkAssignGiofWork).toHaveBeenCalledExactlyOnceWith({
+            pool: GIOF_WORK_POOL.PAYMENT,
+            targetAssigneeId: "manager-1",
+            items: [{ requestId: "request-1", expectedAssigneeId: null, expectedVersion: 11 }],
+          }),
+        );
+        await waitFor(() => expect(refetch).toHaveBeenCalled());
+        expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
+        expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" })).not.toBeChecked();
+      } finally {
+        vi.mocked(useGiofAssignees).mockImplementation(original!);
+      }
     });
   });
 
