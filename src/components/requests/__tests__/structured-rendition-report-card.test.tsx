@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { StructuredRenditionReportCard } from "@/components/requests/structured-rendition-report-card";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
-import { emptyRefund, refundProof as baseRefundProof } from "@/test-utils/global-refund";
+import { emptyRefund, noRefundRead, refundProof as baseRefundProof } from "@/test-utils/global-refund";
 import { projectRenditionGuidance, type RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
 import type { GlobalRefundCurrentRead, GlobalRefundRead, PatchGlobalRefundInput } from "@/types/global-refund";
 import { bumpQueryCacheSessionGeneration } from "@/lib/query-cache";
@@ -345,6 +345,13 @@ function bankRead(required = "175.00"): GlobalRefundCurrentRead {
   }] };
 }
 
+/** Lectura real del servidor: EXACT sin registro de devolución; enviar solo con el informe generado. */
+function exactRead(generated = false): GlobalRefundCurrentRead {
+  const bank = bankRead("0.00");
+  return { ...noRefundRead("EXACT", generated), evidence_contract_version: bank.evidence_contract_version, evidence_capability: bank.evidence_capability,
+    sources: bank.sources.map(source => ({ ...source, original_amount: "125.50", original_amount_pen: "125.50" })) };
+}
+
 function prepareBankEditor(required = "175.00") {
   mocks.globalData = bankRead(required);
   mocks.report = makeReport({ status: "OBSERVED", rows: [makeRow({ amount: 125 })],
@@ -472,8 +479,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.receipts = [];
     mocks.report = makeReport();
     mocks.reportError = null;
-    mocks.globalData = { ...bankRead("0.00"), current_outcome: "EXACT", can_finalize: true, can_generate_report: true, can_send: true,
-      sources: bankRead("0.00").sources.map(source => ({ ...source, original_amount: "125.50", original_amount_pen: "125.50" })) };
+    mocks.globalData = exactRead();
     mocks.globalError = null;
     mocks.globalRefetch.mockReset().mockImplementation(async () => mocks.globalData);
     mocks.globalReadAfterWrite.mockReset().mockImplementation(async () => mocks.globalData);
@@ -1194,6 +1200,30 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByText("Informe pendiente de generación")).toBeInTheDocument();
     expect(screen.getByText("Documento generado pendiente")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled();
+  });
+
+  it.each(["EXACT", "EXCESS"] as const)("%s sin registro de devolución habilita «Generar informe» con la lectura real del servidor", outcome => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, settlement_report_document_id: null });
+    mocks.globalData = { ...exactRead(), current_outcome: outcome };
+    expect(mocks.globalData).toMatchObject({ refund_id: null, required: "0.00", status: "NOT_REQUIRED", can_send: false });
+
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+
+    expect(screen.getByText("No requiere devolución")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled();
+  });
+
+  it("una devolución pendiente sin registro mantiene «Generar informe» deshabilitado", () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, settlement_report_document_id: null, rows: [makeRow({ amount: 100 })],
+      total_amount: 100, totals: { total_amount: 100, by_allocation: [], missing_allocations: [] } });
+    // Lectura real del servidor: debe devolver 25.50 y todavía no lo registró.
+    mocks.globalData = { ...exactRead(), current_outcome: "RETURN", required: "25.50", pending: "25.50", status: "PENDING",
+      can_finalize: false, can_generate_report: false, can_send: false, export_blocker: "GLOBAL_REFUND_NOT_READY" };
+
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+
+    expect(screen.queryByText("No requiere devolución")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
   });
 
   it("distingue exceso rendido como advertencia de revisión GIOF sin bloquear generación", () => {
@@ -1963,6 +1993,7 @@ describe("StructuredRenditionReportCard", () => {
 
   it("habilita edición y regeneración cuando la rendición observada conserva un informe generado", () => {
     mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED, settlement_report_document_id: "generated-document" });
+    mocks.globalData = exactRead(true);
 
     render(<StructuredRenditionReportCard request={makeRequest({ status: REQUEST_STATUS.OBSERVED })} />);
 
@@ -2003,6 +2034,7 @@ describe("StructuredRenditionReportCard", () => {
       settlement_report_document_id: "generated-document",
       exported_at: "2026-06-03T00:00:00.000Z",
     });
+    mocks.globalData = exactRead(true);
 
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
