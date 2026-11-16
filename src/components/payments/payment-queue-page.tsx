@@ -173,7 +173,12 @@ export function PaymentQueuePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const user = useAuthStore((state) => state.user);
-  const sessionExpiresAt = useAuthStore((state) => state.sessionExpiresAt);
+  // Todo login trae un token nuevo: suscribirse a él garantiza releer la identidad.
+  useAuthStore((state) => state.accessToken);
+  // Identidad de la sesión: usuario, rol y generación de la caché. Renovar el token
+  // no la cambia (el refresh desliza sessionExpiresAt); un login, un logout u otro
+  // usuario o rol sí.
+  const sessionIdentity = getQueryCacheAuthNamespace();
   const roleCode = user?.role?.code;
   const isGiofManager = isGiofManagerRole(roleCode);
   const canManageAssignments = canManageGiofAssignments(roleCode);
@@ -368,7 +373,7 @@ export function PaymentQueuePage() {
     );
     const currentSnapshot = live ? getCanonicalCompletionSnapshot(live) : null;
     const currentOperationalContext = live
-      ? getPaymentCompletionOperationalContext(live, user?.id, sessionExpiresAt)
+      ? getPaymentCompletionOperationalContext(live, user?.id, sessionIdentity)
       : null;
     if (
       currentSnapshot === completionSnapshot &&
@@ -394,7 +399,7 @@ export function PaymentQueuePage() {
     completionOperationalContext,
     displayedRequests,
     isCompletionModalOpen,
-    sessionExpiresAt,
+    sessionIdentity,
     user?.id,
   ]);
 
@@ -403,17 +408,20 @@ export function PaymentQueuePage() {
       replacePaymentUrl(new URLSearchParams(canonicalQuery));
     }
   }, [canonicalQuery, hasInvalidUrl, rawQuery]);
+  // La corrida guardada debe sobrevivir a una recarga de la pestaña, y la generación
+  // de la caché vuelve a empezar en cada carga: el alcance usa usuario y rol, como el
+  // namespace del store. Una sesión nueva igual borra las corridas (clearAuth/setAuth).
   const bulkRunScope: BulkMarkPaidRunScope | null =
     canManagePayments && user?.id
       ? {
           userId: user.id,
-          sessionId: sessionExpiresAt ?? `${user.id}:${roleCode ?? "sin-rol"}`,
+          sessionId: `${user.id}:${roleCode ?? "sin-rol"}`,
           pageIdentity: viewIdentity || "payments-default",
         }
       : null;
   const recoveryAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => { recoveryAbortRef.current?.abort(); },
-    [user?.id, roleCode, sessionExpiresAt, viewIdentity, bulkOpen]);
+    [user?.id, roleCode, sessionIdentity, viewIdentity, bulkOpen]);
   const resultIdentity = displayedRequests
     .map(
       (request) =>
@@ -731,7 +739,7 @@ export function PaymentQueuePage() {
     const operationalContext = getPaymentCompletionOperationalContext(
       request,
       user?.id,
-      sessionExpiresAt,
+      sessionIdentity,
     );
     if (!operationalContext) {
       toast.error(
@@ -792,7 +800,8 @@ export function PaymentQueuePage() {
         expectedOperationalContext.paymentId !==
           (current.payment?.id ?? current.payment_id) ||
         expectedOperationalContext.userId !== user?.id ||
-        expectedOperationalContext.sessionId !== sessionExpiresAt
+        // Se lee la identidad vigente: un logout o login durante el renew no pasa.
+        expectedOperationalContext.sessionId !== getQueryCacheAuthNamespace()
       ) {
         throw new Error(
           "El contexto del pago cambió. Actualiza la bandeja y vuelve a abrir este trabajo.",

@@ -32,6 +32,7 @@ import {
   savePaymentQueueExport,
 } from "@/lib/payment-queue-export";
 import { ApiRequestError } from "@/lib/api-client";
+import { bumpQueryCacheSessionGeneration } from "@/lib/query-cache";
 import { makeDetail, makeDetailPayment } from "@/components/requests/__tests__/fixtures/detail-fixtures";
 import type { RequestDetail } from "@/types/requests";
 import {
@@ -1854,7 +1855,8 @@ describe("payment pending queue action", () => {
       if (mode === 'unmount') unmount();
       else {
         if (mode === 'role') roleCode = 'ADMIN_SISTEMA';
-        else authSessionExpiresAt = '2099-01-01T00:00:00Z';
+        // Una sesión nueva (re-login) cambia la generación de la caché, no el vencimiento.
+        else bumpQueryCacheSessionGeneration();
         rerender(<PaymentQueuePage />);
       }
       await act(async () => finishes.splice(0).reverse().forEach(finish => finish()));

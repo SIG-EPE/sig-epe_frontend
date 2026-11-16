@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api-client";
 import { ROLE_CODE } from "@/lib/constants";
+import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 import { useAuthStore } from "@/stores/auth-store";
 
 export interface PlanningLineCeilingSnapshot {
@@ -41,16 +42,19 @@ export function usePlanningLineCeiling(
 ) {
   const role = useAuthStore((state) => state.user?.role?.code);
   const userId = useAuthStore((state) => state.user?.id);
-  const sessionExpiresAt = useAuthStore((state) => state.sessionExpiresAt);
+  // Suscribirse a `user` vuelve a leer el namespace cuando el store cambia de sesión.
+  useAuthStore((state) => state.user);
   const authLoading = useAuthStore((state) => state.isLoading);
   const token = useAuthStore((state) => state.accessToken);
+  // El namespace cambia con un login, un logout u otro usuario o rol, no al renovar el token.
+  const session = getQueryCacheAuthNamespace();
   const authorized =
     !authLoading &&
     Boolean(token) &&
     (role === ROLE_CODE.GIOF_MANAGER || role === ROLE_CODE.ADMIN_SISTEMA);
   const key =
     authorized && orgUnitId && fiscalYearId
-      ? JSON.stringify([userId, sessionExpiresAt, orgUnitId, fiscalYearId])
+      ? JSON.stringify([userId, session, orgUnitId, fiscalYearId])
       : "";
   const [state, setState] = useState<CeilingState>({
     key: "",

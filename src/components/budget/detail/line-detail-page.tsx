@@ -146,8 +146,9 @@ export function LineDetailPage() {
   const params = useParams();
   const user = useAuthStore((s) => s.user);
   const authenticated = useAuthStore((s) => Boolean(s.accessToken));
-  const sessionExpiry = useAuthStore((s) => s.sessionExpiresAt);
-  return <LineDetailSession key={`${getQueryCacheAuthNamespace()}:${params.id}:${user?.id}:${user?.role?.code}:${sessionExpiry}:${authenticated}`} id={params.id as string} />;
+  // El namespace ya cambia con un login, un logout u otro usuario o rol; una
+  // renovación del token no debe remontar el detalle ni cerrar sus paneles.
+  return <LineDetailSession key={`${getQueryCacheAuthNamespace()}:${params.id}:${user?.id}:${user?.role?.code}:${authenticated}`} id={params.id as string} />;
 }
 
 function LineDetailSession({ id }: { id: string }) {
