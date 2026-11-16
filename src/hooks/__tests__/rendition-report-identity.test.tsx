@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearQueryCache(); });
 
-it.each(["actor", "role", "session"] as const)("same request: %s change hides retained resources, aborts reads and ignores stale callbacks/responses", async change => {
+it.each(["actor", "role", "relogin"] as const)("same request: %s change hides retained resources, aborts reads and ignores stale callbacks/responses", async change => {
   const pending = deferred<unknown>();
   let generation = "old";
   let delay = false;
@@ -47,9 +47,11 @@ it.each(["actor", "role", "session"] as const)("same request: %s change hides re
   act(() => { reads = Promise.all([old.report.refetchOrThrow(), old.documents.refetch(), old.receipts.refetch()]); });
   const signals = vi.mocked(api.get).mock.calls.slice(-3).map(([, options]) => options?.signal);
   act(() => {
+    // Un login nuevo del mismo actor cierra la sesión anterior antes de guardar la nueva.
+    if (change === "relogin") useAuthStore.getState().clearAuth();
     useAuthStore.getState().setAuth({ ...actor, id: change === "actor" ? "next-owner" : actor.id,
       role: change === "role" ? { name: "Admin", code: "ADMIN_SISTEMA" } : actor.role }, "same-token",
-    { sessionExpiresAt: change === "session" ? "2026-10-24T00:00:00Z" : "2026-10-23T00:00:00Z" });
+    { sessionExpiresAt: change === "relogin" ? "2026-10-24T00:00:00Z" : "2026-10-23T00:00:00Z" });
   });
   expect(view.result.current.report.report).toBeNull();
   expect(view.result.current.report.data).toBeNull();

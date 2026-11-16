@@ -26,17 +26,18 @@ it.each(hooks)("%s: no repite la lectura pendiente ni completada al renovar toke
   const pending = deferred();
   vi.mocked(api.get).mockReturnValueOnce(pending.promise);
   const { result } = renderHook(() => useCollection("request-1"));
-  act(() => useAuthStore.getState().setAuth({ ...user }, "token-b", { sessionExpiresAt: expiry }));
+  // Cada refresh desliza el vencimiento de sesión: sigue siendo la misma sesión.
+  act(() => useAuthStore.getState().setAuth({ ...user }, "token-b", { sessionExpiresAt: "2026-10-27T12:00:00Z" }));
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(vi.mocked(api.get).mock.calls[0][1]?.signal?.aborted).toBe(false);
   await act(async () => pending.resolve([]));
   await waitFor(() => expect(result.current.isInitialLoading).toBe(false));
-  act(() => useAuthStore.getState().setAuth({ ...user }, "token-c", { sessionExpiresAt: expiry }));
+  act(() => useAuthStore.getState().setAuth({ ...user }, "token-c", { sessionExpiresAt: "2026-10-27T12:15:00Z" }));
   expect(api.get).toHaveBeenCalledTimes(1);
 });
 
 for (const useCollection of hooks) {
-  it.each(["user", "role", "session", "logout", "id", "disable", "unmount"])(`${useCollection.name}: cancela y descarta resultados tras %s`, async (mode) => {
+  it.each(["user", "role", "relogin", "logout", "id", "disable", "unmount"])(`${useCollection.name}: cancela y descarta resultados tras %s`, async (mode) => {
     const old = deferred();
     const fresh = deferred();
     vi.mocked(api.get).mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
@@ -48,7 +49,10 @@ for (const useCollection of hooks) {
     act(() => {
       if (mode === "user") useAuthStore.getState().setAuth({ ...user, id: "other" }, "token-a", { sessionExpiresAt: expiry });
       if (mode === "role") useAuthStore.getState().setAuth({ ...user, role: { code: "ADMIN_SISTEMA", name: "Admin" } }, "token-a", { sessionExpiresAt: expiry });
-      if (mode === "session") useAuthStore.getState().setAuth(user, "token-a", { sessionExpiresAt: "2026-10-21T12:00:00Z" });
+      if (mode === "relogin") {
+        useAuthStore.getState().clearAuth();
+        useAuthStore.getState().setAuth(user, "token-a", { sessionExpiresAt: "2026-10-21T12:00:00Z" });
+      }
       if (mode === "logout") useAuthStore.getState().clearAuth();
     });
     if (mode === "id") rerender({ id: "new", enabled: true });
@@ -57,7 +61,7 @@ for (const useCollection of hooks) {
     expect(signal?.aborted).toBe(true);
     await act(async () => old.resolve([{ id: "late-private" }]));
     expect(result.current.data).toEqual([]);
-    if (["user", "role", "session", "logout"].includes(mode)) {
+    if (["user", "role", "relogin", "logout"].includes(mode)) {
       const count = vi.mocked(api.get).mock.calls.length;
       await act(async () => captured());
       expect(api.get).toHaveBeenCalledTimes(count);

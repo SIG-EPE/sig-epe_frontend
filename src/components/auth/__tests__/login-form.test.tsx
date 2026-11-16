@@ -72,6 +72,9 @@ import { LoginForm } from "@/components/auth/login-form";
 import { useAuthStore } from "@/stores/auth-store";
 import type { AuthUser } from "@/types/auth";
 import { resetSsoExchangeStateForTests } from "@/lib/auth/sso-exchange";
+import { BULK_MARK_PAID_RUN_STORAGE_PREFIX } from "@/lib/bulk-mark-paid-run-storage";
+import { bindGiofLeaseCredential, getGiofLeaseCredential } from "@/lib/giof-work-lease-session";
+import { cachedQuery, getQueryCacheAuthNamespace, readCachedQuery } from "@/lib/query-cache";
 
 function renderLoginForm() {
   return render(<LoginForm />);
@@ -461,5 +464,94 @@ describe("LoginForm", () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
     expect(screen.getByRole("button", { name: /ingresar/i })).toBeEnabled();
+  });
+});
+
+describe("LoginForm: un login abre una sesión nueva aunque sea del mismo usuario", () => {
+  const sameUser: AuthUser = {
+    id: "user-1",
+    firstName: "Gestora",
+    lastName: "Prueba",
+    email: "gestora@example.test",
+    documentNumber: "10000001",
+    onboardingCompleted: true,
+    authSource: "LOCAL",
+    role: { code: "GIOF_GESTOR", name: "GIOF Gestor" },
+  };
+  const loginResponse = {
+    accessToken: "access-nuevo-login",
+    accessTokenExpiresAt: "2099-01-01T00:15:00.000Z",
+    sessionExpiresAt: "2099-01-08T00:00:00.000Z",
+    onboardingRequired: false,
+    user: {
+      id: sameUser.id,
+      firstName: sameUser.firstName,
+      lastName: sameUser.lastName,
+      email: sameUser.email,
+      epeDni: sameUser.documentNumber,
+      onboardingCompleted: true,
+      authSource: "LOCAL",
+      roles: [{ code: "GIOF_GESTOR", name: "GIOF Gestor" }],
+    },
+  };
+  const runKey = `${BULK_MARK_PAID_RUN_STORAGE_PREFIX}sesion-previa`;
+
+  async function seedPreviousSession(): Promise<string> {
+    useAuthStore.getState().clearAuth();
+    useAuthStore.getState().setAuth(sameUser, "access-previo", { sessionExpiresAt: "2099-01-07T00:00:00.000Z" });
+    await cachedQuery({ key: ["requests", "mine"], ttlMs: 60_000, queryFn: async () => "lista-previa" });
+    bindGiofLeaseCredential({
+      pool: "PAYMENT",
+      requestId: "request-1",
+      ownerId: sameUser.id,
+      token: "00000000-0000-4000-8000-000000000009",
+      assignmentVersion: "1",
+      ttlSeconds: 300,
+      heartbeatIntervalSeconds: 60,
+      heartbeatAt: null,
+      expiresAt: "2099-01-01T00:05:00.000Z",
+    });
+    sessionStorage.setItem(runKey, "corrida-previa");
+    return getQueryCacheAuthNamespace();
+  }
+
+  function expectPreviousSessionCleared(previousNamespace: string): void {
+    expect(useAuthStore.getState().accessToken).toBe("access-nuevo-login");
+    expect(getQueryCacheAuthNamespace()).not.toBe(previousNamespace);
+    expect(readCachedQuery(["requests", "mine"])).toBeNull();
+    expect(getGiofLeaseCredential("request-1")).toBeUndefined();
+    expect(sessionStorage.getItem(runKey)).toBeNull();
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetSsoExchangeStateForTests();
+    sessionStorage.clear();
+  });
+
+  it("el login manual limpia caché, leases y pago masivo de la sesión anterior", async () => {
+    const { api } = await import("@/lib/api-client");
+    vi.mocked(api.post).mockResolvedValue(loginResponse as never);
+    const previousNamespace = await seedPreviousSession();
+    const user = userEvent.setup();
+    render(<LoginForm />);
+
+    await user.type(screen.getByPlaceholderText(/12345678 o usuario@correo.com/i), "10000001");
+    await user.type(screen.getByPlaceholderText(/Tu contraseña/i), "Password123");
+    await user.click(screen.getByRole("button", { name: /ingresar/i }));
+
+    await waitFor(() => expect(useAuthStore.getState().accessToken).toBe("access-nuevo-login"));
+    expectPreviousSessionCleared(previousNamespace);
+  });
+
+  it("el acceso SSO limpia caché, leases y pago masivo de la sesión anterior", async () => {
+    const { api } = await import("@/lib/api-client");
+    vi.mocked(api.get).mockResolvedValue(loginResponse as never);
+    const previousNamespace = await seedPreviousSession();
+
+    render(<LoginForm ssoToken="handoff-mismo-usuario" />);
+
+    await waitFor(() => expect(useAuthStore.getState().accessToken).toBe("access-nuevo-login"));
+    expectPreviousSessionCleared(previousNamespace);
   });
 });

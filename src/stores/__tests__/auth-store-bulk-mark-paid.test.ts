@@ -29,7 +29,7 @@ describe("auth scope for persisted bulk mark-paid runs", () => {
     });
   });
 
-  it("keeps access tokens in memory and clears bulk runs when the session changes", () => {
+  it("keeps access tokens in memory and clears bulk runs when a new login replaces the session", () => {
     useAuthStore.getState().setAuth(USER, "secret-token-a", {
       sessionExpiresAt: "2026-09-15T10:00:00.000Z",
     });
@@ -39,6 +39,8 @@ describe("auth scope for persisted bulk mark-paid runs", () => {
     );
     sessionStorage.setItem("unrelated", "retained");
 
+    // Un login nuevo del mismo usuario cierra la sesión anterior antes de guardar la nueva.
+    useAuthStore.getState().clearAuth();
     useAuthStore.getState().setAuth(USER, "secret-token-b", {
       sessionExpiresAt: "2026-09-16T10:00:00.000Z",
     });
@@ -83,9 +85,11 @@ describe("auth scope for persisted bulk mark-paid runs", () => {
     store.setAuth(USER, "token-a", { sessionExpiresAt: "2026-09-15T10:00:00.000Z" });
     const original = getQueryCacheAuthNamespace();
     await cachedQuery({ key: ["private"], ttlMs: 60_000, queryFn: async () => "old-session" });
-    store.setAuth(USER, "renewed-token", { sessionExpiresAt: "2026-09-15T10:00:00.000Z" });
+    // El refresh desliza el vencimiento de sesión y sigue siendo la misma sesión.
+    store.setAuth(USER, "renewed-token", { sessionExpiresAt: "2026-09-22T10:00:00.000Z" });
     expect(getQueryCacheAuthNamespace()).toBe(original);
     expect(readCachedQuery(["private"])).toBe("old-session");
+    store.clearAuth();
     store.setAuth(USER, "new-session-token", { sessionExpiresAt: "2026-09-16T10:00:00.000Z" });
     expect(getQueryCacheAuthNamespace()).not.toBe(original);
     expect(readCachedQuery(["private"])).toBeNull();

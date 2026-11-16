@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 describe("useRequestDetail GET lifecycle", () => {
-  it.each(['role', 'session', 'logout'])('isolates late direct detail results on %s with same token', async (mode) => {
+  it.each(['role', 'relogin', 'logout'])('isolates late direct detail results on %s with same token', async (mode) => {
     const user = { id: 'direct-user', role: { code: 'GIOF_GESTOR' } } as AuthUser;
     const expiry = '2026-10-18T12:00:00Z';
     useAuthStore.getState().setAuth(user, 'same-token', { sessionExpiresAt: expiry });
@@ -47,7 +47,10 @@ describe("useRequestDetail GET lifecycle", () => {
     const captured = result.current.refetch;
     act(() => {
       if (mode === 'role') useAuthStore.getState().setAuth({ ...user, role: { code: 'ADMIN_SISTEMA', name: 'Admin' } }, 'same-token', { sessionExpiresAt: expiry });
-      if (mode === 'session') useAuthStore.getState().setAuth(user, 'same-token', { sessionExpiresAt: '2026-10-19T12:00:00Z' });
+      if (mode === 'relogin') {
+        useAuthStore.getState().clearAuth();
+        useAuthStore.getState().setAuth(user, 'same-token', { sessionExpiresAt: '2026-10-19T12:00:00Z' });
+      }
       if (mode === 'logout') useAuthStore.getState().clearAuth();
     });
     await act(async () => old.resolve(detail('old-private')));

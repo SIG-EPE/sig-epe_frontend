@@ -434,7 +434,7 @@ describe("gasto manual desde archivo REXAN", () => {
     expect(api.writes).toHaveLength(1);
   });
 
-  it.each(["actor", "session", "lease"] as const)("misma solicitud: cambio de %s limpia el diálogo y cerca el guardado tardío", async change => {
+  it.each(["actor", "relogin", "lease"] as const)("misma solicitud: cambio de %s limpia el diálogo y cerca el guardado tardío", async change => {
     useAuthStore.getState().setAuth(actor, "synthetic-token", { sessionExpiresAt: "2026-10-23T00:00:00Z" });
     const api = server(); api.setMode("delayed"); const view = render(<Workspace />);
     const { user } = await openAndFill();
@@ -443,8 +443,12 @@ describe("gasto manual desde archivo REXAN", () => {
     if (change === "lease") {
       view.rerender(<Workspace currentRequest={{ ...request, giof_work: { pool: "REXAN", assignmentVersion: "new-lease", canAcquire: false, canEdit: true, readOnly: false } }} />);
     } else {
-      act(() => { useAuthStore.getState().setAuth({ ...actor, id: change === "actor" ? "other-owner" : actor.id }, "synthetic-token",
-        { sessionExpiresAt: change === "session" ? "2026-10-24T00:00:00Z" : "2026-10-23T00:00:00Z" }); });
+      act(() => {
+        // Un login nuevo del mismo actor cierra la sesión anterior antes de guardar la nueva.
+        if (change === "relogin") useAuthStore.getState().clearAuth();
+        useAuthStore.getState().setAuth({ ...actor, id: change === "actor" ? "other-owner" : actor.id }, "synthetic-token",
+          { sessionExpiresAt: change === "relogin" ? "2026-10-24T00:00:00Z" : "2026-10-23T00:00:00Z" });
+      });
     }
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const readsBefore = api.fetch.mock.calls.filter(([url]) => String(url).endsWith("/rendition-report")).length;

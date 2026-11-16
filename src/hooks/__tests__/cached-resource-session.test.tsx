@@ -16,6 +16,8 @@ vi.mock("@/lib/api-client", async (original) => {
 
 const user = { id: "causal-user", role: { code: "GIOF_GESTOR" } } as AuthUser;
 const expiry = "2026-10-17T12:00:00.000Z";
+// Cada refresh firma un refresh token nuevo de 7 días: el vencimiento de sesión se desliza.
+const slidExpiry = "2026-10-24T12:00:00.000Z";
 beforeEach(() => {
   vi.resetAllMocks();
   clearQueryCache();
@@ -25,7 +27,7 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it.each(["role", "session", "user", "logout"])("real auth store %s fences no-store pending promises even with identical token", async (mode) => {
+it.each(["role", "relogin", "user", "logout"])("real auth store %s fences no-store pending promises even with identical token", async (mode) => {
   let finish!: (value: string) => void;
   vi.mocked(api.get).mockResolvedValueOnce("confirmed").mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; })).mockResolvedValue("new identity");
   const hook = renderHook(() => useCachedResource({
@@ -37,7 +39,10 @@ it.each(["role", "session", "user", "logout"])("real auth store %s fences no-sto
   await act(async () => { old = hook.result.current.refetch().catch((error: unknown) => error); });
   await act(async () => {
     if (mode === "role") useAuthStore.getState().setAuth({ ...user, role: { code: "ADMIN_SISTEMA", name: "Admin" } }, "same-token", { sessionExpiresAt: expiry });
-    if (mode === "session") useAuthStore.getState().setAuth(user, "same-token", { sessionExpiresAt: "2026-10-18T12:00:00.000Z" });
+    if (mode === "relogin") {
+      useAuthStore.getState().clearAuth();
+      useAuthStore.getState().setAuth(user, "same-token", { sessionExpiresAt: "2026-10-18T12:00:00.000Z" });
+    }
     if (mode === "user") useAuthStore.getState().setAuth({ ...user, id: "other-user" }, "same-token", { sessionExpiresAt: expiry });
     if (mode === "logout") useAuthStore.getState().clearAuth();
     await expect(old).resolves.toMatchObject({ name: "AbortError" });
@@ -61,7 +66,7 @@ it("real auth store mantiene namespace, lectura y refetch pendiente al renovar t
   act(() => { pending = hook.result.current.refetch(); });
   const signal = read.mock.calls[1][1];
   const namespace = getQueryCacheAuthNamespace();
-  act(() => { useAuthStore.getState().setAuth({ ...user }, "renewed", { sessionExpiresAt: expiry }); });
+  act(() => { useAuthStore.getState().setAuth({ ...user }, "renewed", { sessionExpiresAt: slidExpiry }); });
   expect(getQueryCacheAuthNamespace()).toBe(namespace);
   expect(read).toHaveBeenCalledTimes(2);
   expect(signal.aborted).toBe(false);
@@ -110,7 +115,7 @@ it.each(["mine", "review"] as const)("bandeja real %s conserva recursos 20/100 y
   expect(new Set(paths).size).toBe(2);
   // Review omite su límite predeterminado 20 en la URL canónica; 100 sigue siendo otro recurso.
   expect(paths.map((path) => new URL(path, "https://unit.invalid").searchParams.get("limit"))).toEqual(scope === "review" ? [null, "100"] : ["20", "100"]);
-  act(() => { useAuthStore.getState().setAuth({ ...user }, "renewed", { sessionExpiresAt: expiry }); });
+  act(() => { useAuthStore.getState().setAuth({ ...user }, "renewed", { sessionExpiresAt: slidExpiry }); });
   expect(api.get).toHaveBeenCalledTimes(2);
   expect(vi.mocked(api.get).mock.calls.every(([, options]) => options?.signal?.aborted === false)).toBe(true);
   await act(async () => { finish({ requests: [], total: 177, page: 1, limit: 20 }); await slow; });
@@ -143,7 +148,7 @@ it.each([200, 401])("dos recursos 401 comparten refresh y reintentan exactamente
   }));
   await waitFor(() => expect(fakeFetch).toHaveBeenCalledTimes(3));
   await act(async () => {
-    finishRefresh(new Response(JSON.stringify({ data: { accessToken: "renewed", sessionExpiresAt: expiry } }), { status: 200 }));
+    finishRefresh(new Response(JSON.stringify({ data: { accessToken: "renewed", sessionExpiresAt: slidExpiry } }), { status: 200 }));
     await refresh;
   });
   await waitFor(() => expect(hook.result.current.first.isLoading).toBe(false));

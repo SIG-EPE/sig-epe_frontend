@@ -13,6 +13,7 @@ import {
   toSessionSyncInput,
 } from "@/lib/auth/session-sync";
 import { startSsoExchange } from "@/lib/auth/sso-exchange";
+import { useAuthStore } from "@/stores/auth-store";
 import {
   buildOnboardingPath,
   resolvePostAuthDestination,
@@ -66,6 +67,14 @@ const LOGIN_PHASE = {
 
 type LoginPhase = (typeof LOGIN_PHASE)[keyof typeof LOGIN_PHASE];
 
+// Un login siempre abre una sesión nueva, aunque sea del mismo usuario: se cierra
+// la anterior (caché, leases y pago masivo) antes de guardar la nueva. Solo se
+// llama cuando el login respondió bien, para conservar la sesión previa si falla.
+function startNewSession(data: LoginResponse): void {
+  useAuthStore.getState().clearAuth();
+  syncAuthSession(toSessionSyncInput(data));
+}
+
 export function LoginForm({ ssoToken, returnTo, reason }: LoginFormProps) {
   const safeReturnTo = sanitizeReturnTo(returnTo);
   const [showPassword, setShowPassword] = useState(false);
@@ -85,7 +94,7 @@ export function LoginForm({ ssoToken, returnTo, reason }: LoginFormProps) {
         const data = await exchange;
         if (cancelled) return;
 
-        syncAuthSession(toSessionSyncInput(data));
+        startNewSession(data);
         const normalizedUser = { ...data.user, role: data.user.roles?.[0] ?? data.user.role };
         const roleCode = normalizedUser.role?.code;
         const destination = data.onboardingRequired
@@ -156,7 +165,7 @@ export function LoginForm({ ssoToken, returnTo, reason }: LoginFormProps) {
     try {
       const data = await api.post<LoginResponse>("/auth/login", values);
 
-      syncAuthSession(toSessionSyncInput(data));
+      startNewSession(data);
       const normalizedUser = {
         ...data.user,
         role: data.user.roles?.[0] ?? data.user.role,

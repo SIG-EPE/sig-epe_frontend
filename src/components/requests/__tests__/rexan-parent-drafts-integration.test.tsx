@@ -1143,7 +1143,8 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     expect(note.getByLabelText("Justificación por fuente")).toBe(restoredInput);
     expect(restoredInput).toHaveValue("Texto mientras se carga");
     expect(["documents", "receipts", "rendition-report"].map(resourceGets)).toEqual(readsBefore);
-    act(() => useAuthStore.getState().setAuth(actor, "rotated-token", { sessionExpiresAt: "2099-01-01T00:00:00Z" }));
+    // El refresh real desliza el vencimiento de sesión; sigue siendo la misma sesión.
+    act(() => useAuthStore.getState().setAuth(actor, "rotated-token", { sessionExpiresAt: "2099-01-08T00:00:00Z" }));
     await waitFor(() => expect(note.getByLabelText("Justificación por fuente")).toBe(restoredInput));
     const readsAfterRotation = ["documents", "receipts", "rendition-report"].map(resourceGets);
     expect(readsAfterRotation).toEqual([readsBefore[0] + 1, readsBefore[1] + 1, readsBefore[2] + 2]);
@@ -1184,7 +1185,7 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     expect(fixture.calls.some((call) => call.path === "/requests/editor-1" && !call.search)).toBe(false);
   });
 
-  it.each(["solicitud", "sesión", "logout"])("aísla texto y carga tardía al cambiar %s en el caller real", async (change) => {
+  it.each(["solicitud", "nuevo login", "logout"])("aísla texto y carga tardía al cambiar %s en el caller real", async (change) => {
     const fixture = server();
     const finishUpload = fixture.pauseUpload();
     let view!: ReturnType<typeof render>;
@@ -1196,8 +1197,12 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
       fixture.switchRequest(editor("editor-2"));
       probes.requestId = "editor-2";
       await act(async () => { view.rerender(<EditRequestPage />); });
-    } else if (change === "sesión") {
-      await act(async () => { useAuthStore.getState().setAuth(actor, "next-session", { sessionExpiresAt: "2099-02-01T00:00:00Z" }); });
+    } else if (change === "nuevo login") {
+      // Login del mismo actor sin pasar por la pantalla de logout: clearAuth y la sesión nueva juntos.
+      await act(async () => {
+        useAuthStore.getState().clearAuth();
+        useAuthStore.getState().setAuth(actor, "next-session", { sessionExpiresAt: "2099-02-01T00:00:00Z" });
+      });
     } else {
       act(() => useAuthStore.getState().clearAuth());
       expect(screen.queryByRole("button", { name: "Justificación línea C" })).not.toBeInTheDocument();

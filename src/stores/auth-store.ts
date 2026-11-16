@@ -47,23 +47,18 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
   setAuth: (user, accessToken, expiries) => {
     const current = get();
-    if (
-      current.user?.id === user.id &&
-      current.sessionExpiresAt !== null &&
-      current.sessionExpiresAt !== (expiries?.sessionExpiresAt ?? null)
-    ) {
-      bumpQueryCacheSessionGeneration();
-    }
-    if (
-      current.user &&
-      (current.user.id !== user.id ||
-        (current.sessionExpiresAt !== null &&
-          current.sessionExpiresAt !== (expiries?.sessionExpiresAt ?? null)))
-    ) {
+    const namespace = buildAuthCacheNamespace(user);
+    // La identidad de la sesión es quién entró (usuario y rol), no el vencimiento.
+    // Cada refresh firma un refresh token nuevo y desliza sessionExpiresAt: renovar
+    // el token del mismo usuario y rol conserva la caché, los leases de GIOF y el
+    // pago masivo. Un login, un logout o una sesión vencida pasan por clearAuth;
+    // otro usuario u otro rol reinician todo aquí.
+    if (current.user && buildAuthCacheNamespace(current.user) !== namespace) {
       clearBulkMarkPaidRunStorage();
       clearGiofLeaseCredentials();
     }
-    setQueryCacheAuthNamespace(buildAuthCacheNamespace(user));
+    // Un namespace distinto sube la generación y vacía la caché.
+    setQueryCacheAuthNamespace(namespace);
     set({
       user,
       accessToken,
