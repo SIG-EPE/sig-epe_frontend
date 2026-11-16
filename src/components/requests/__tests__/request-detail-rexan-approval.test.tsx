@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestDetailPage } from "@/components/requests/request-detail-page";
 import { REQUEST_CURRENCY, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUMENT_SCOPE_TYPE, REQUEST_DOCUMENT_STORAGE_PROVIDER, REQUEST_DOCUMENT_UPLOAD_STATUS, REQUEST_RENDITION_REPORT_STATUS, REQUEST_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type RequestDetail, type RequestDocument, type RequestRenditionReport, type SettlementContextResponse } from "@/types/requests";
 import { makeDetail, makeDetailPayment } from "./fixtures/detail-fixtures";
+import { emptyRefund, legacyRefundRead, registeredRefundRead } from "@/test-utils/global-refund";
+import { formatRequestCurrency } from "@/lib/requests";
+import type { GlobalRefundRead } from "@/types/global-refund";
 
 const mocks = vi.hoisted(() => ({
   approveRequest: vi.fn(),
@@ -22,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   settlementContextRefetch: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  useGlobalRefund: vi.fn(),
+  refundRefetch: vi.fn(),
+  refund: { data: null as GlobalRefundRead | null, error: null as string | null, loading: false },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -51,6 +57,11 @@ vi.mock("@/hooks/use-requests", () => ({
   useRejectRequest: () => ({ rejectRequest: mocks.rejectRequest, isLoading: false }),
   useStartAdvanceSettlement: () => ({ startAdvanceSettlement: mocks.startAdvanceSettlement, isLoading: false }),
   useRetryRexanActivation: () => ({ retryRexanActivation: mocks.retryRexanActivation, isLoading: false }),
+}));
+
+// La lectura de devolución del servidor solo se pide al abrir la aprobación de una devolución.
+vi.mock("@/hooks/use-global-refund", () => ({
+  useGlobalRefund: (id: string, enabled: boolean, source: unknown) => mocks.useGlobalRefund(id, enabled, source),
 }));
 
 vi.mock("@/components/requests/request-status-stepper", () => ({
@@ -209,6 +220,18 @@ function makeLineReturnProof(overrides: Partial<RequestDocument> = {}): RequestD
   });
 }
 
+/** Constancia general (paso 2) vinculada a la operación G2 «refund-proof-1». */
+function makeRefundProof(): RequestDocument {
+  return makeDocument({
+    id: "refund-proof-1",
+    original_filename: "constancia-transferencia.pdf",
+    safe_filename: "constancia-transferencia.pdf",
+    drive_web_url: "https://drive.example/constancia-transferencia",
+  });
+}
+
+const RETURN_OBSERVATION_TEXT = `Por favor registra la devolución de ${formatRequestCurrency(20, REQUEST_CURRENCY.PEN)}. Primero adjunta la constancia en el paso 2 «Registra comprobantes», sección «Constancias de devolución general». Después, en el paso 3 «Genera y envía», regístrala en «Distribuir devolución», vuelve a generar el informe y envía la rendición.`;
+
 function makeReport(overrides: Partial<RequestRenditionReport> = {}): RequestRenditionReport {
   const totalAmount = overrides.total_amount ?? overrides.totals?.total_amount ?? 100;
   return {
@@ -292,6 +315,11 @@ describe("RequestDetailPage REXAN approval", () => {
     mocks.useRequestDocuments.mockReturnValue({ documents: [], isLoading: false, error: null, refetch: mocks.documentsRefetch });
     mocks.useRequestRenditionReport.mockReturnValue({ report: null, isLoading: false, error: null, refetch: mocks.reportRefetch });
     mocks.useSettlementContext.mockReturnValue({ context: null, isLoading: false, error: null, refetch: mocks.settlementContextRefetch });
+    mocks.refund = { data: null, error: null, loading: false };
+    mocks.useGlobalRefund.mockImplementation((_id: string, enabled: boolean) => ({
+      data: enabled ? mocks.refund.data : null, error: enabled ? mocks.refund.error : null, loading: enabled && mocks.refund.loading,
+      hasGlobalHistory: false, context: "approval-offline", refetch: mocks.refundRefetch, refetchAfterWrite: vi.fn(),
+    }));
   });
 
   it("mantiene el detalle sin acciones mutantes cuando el trabajo pertenece a otra persona", () => {
@@ -587,15 +615,15 @@ describe("RequestDetailPage REXAN approval", () => {
 
     expect(screen.getByText(/Devolución: se debe registrar constancia por S\/\s*20\.00\./)).toBeInTheDocument();
     expect(screen.getByText(/Obligatorio para devolución: selecciona una constancia de devolución por S\/\s*20\.00 antes de aprobar\./)).toBeInTheDocument();
-    expect(screen.getByText(/Para aprobar una devolución, primero solicita al solicitante que vaya a Saldos por línea POA, use Registrar devolución/i)).toBeInTheDocument();
+    expect(screen.getByText("Para aprobar una devolución, pide al solicitante que adjunte la constancia en el paso 2 «Registra comprobantes» y registre la devolución en el paso 3 «Genera y envía» › «Distribuir devolución». Después debe volver a generar el informe y enviarlo.")).toBeInTheDocument();
+    expect(screen.queryByText(/Saldos por línea POA/)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Solicitar constancia" }));
 
     expect(mocks.approveRequest).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Campo relacionado")).toHaveValue("Constancia de devolución");
-    expect((screen.getByLabelText("Comentario *") as HTMLTextAreaElement).value).toMatch(/Saldos por línea POA → Registrar devolución/);
-    expect((screen.getByLabelText("Comentario *") as HTMLTextAreaElement).value).toMatch(/regenera el informe actualizado antes de reenviar la rendición/);
+    expect(screen.getByLabelText("Comentario *")).toHaveValue(RETURN_OBSERVATION_TEXT);
   });
 
   it("envía la constancia RETURN_PROOF seleccionada para DEVOLUCION", async () => {
@@ -670,10 +698,81 @@ describe("RequestDetailPage REXAN approval", () => {
     expect(screen.getByText(difference)).toBeInTheDocument();
   });
 
+  it("aprueba una devolución G2 completa aunque el informe no tenga devoluciones por línea", async () => {
+    const user = userEvent.setup();
+    // GET /rendition-report de una REXAN G2: cobertura por línea sin line_return.
+    mocks.useRequestRenditionReport.mockReturnValue({ report: makeStructuredDevolucionReport(true), isLoading: false, error: null, refetch: mocks.reportRefetch });
+    mocks.useRequestDocuments.mockReturnValue({ documents: [makeRefundProof()], isLoading: false, error: null, refetch: mocks.documentsRefetch });
+    mocks.refund.data = registeredRefundRead({ required: "20.00", registered: "20.00", pending: "0.00" });
+
+    render(<RequestDetailPage />);
+    await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
+
+    expect(mocks.useGlobalRefund).toHaveBeenLastCalledWith("rexan-1", true, expect.anything());
+    const refund = within(screen.getByRole("region", { name: "Devolución registrada" }));
+    expect(refund.getByText("Debe devolver").nextSibling).toHaveTextContent(/S\/\s*20\.00/);
+    expect(refund.getByText("Devuelto registrado").nextSibling).toHaveTextContent(/S\/\s*20\.00/);
+    expect(refund.getByText("Falta devolver").nextSibling).toHaveTextContent(/S\/\s*0\.00/);
+    expect(refund.getByRole("link", { name: "constancia-transferencia.pdf" })).toHaveAttribute("href", "https://drive.example/constancia-transferencia");
+    expect(refund.getByText("completa")).toBeInTheDocument();
+    expect(screen.queryByText("Constancias de devolución por línea POA")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Constancia de devolución *")).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!);
+
+    await waitFor(() => {
+      expect(mocks.approveRequest).toHaveBeenCalledWith("rexan-1", { comment: undefined });
+    });
+  });
+
+  it.each([
+    { name: "falta registrar parte del monto", read: () => registeredRefundRead({ required: "20.00", registered: "5.00", pending: "15.00" }), reason: /Falta registrar S\/\s*15\.00\./ },
+    { name: "el informe enviado no coincide con la devolución", read: () => registeredRefundRead({ required: "20.00", registered: "20.00", pending: "0.00", generated: false }), reason: /El informe enviado no coincide con la devolución registrada\./ },
+    { name: "no hay devolución registrada", read: () => ({ ...emptyRefund(), required: "20.00", pending: "20.00" }), reason: /El solicitante todavía no registró la devolución\./ },
+  ])("bloquea la aprobación de una devolución cuando $name", async ({ read, reason }) => {
+    const user = userEvent.setup();
+    mocks.useRequestRenditionReport.mockReturnValue({ report: makeStructuredDevolucionReport(true), isLoading: false, error: null, refetch: mocks.reportRefetch });
+    mocks.useRequestDocuments.mockReturnValue({ documents: [makeRefundProof()], isLoading: false, error: null, refetch: mocks.documentsRefetch });
+    mocks.refund.data = read();
+
+    render(<RequestDetailPage />);
+    await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
+
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Solicitar corrección de devolución" }));
+    expect(mocks.approveRequest).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Comentario *")).toHaveValue(RETURN_OBSERVATION_TEXT);
+  });
+
+  it("bloquea la aprobación mientras consulta la devolución registrada", async () => {
+    const user = userEvent.setup();
+    mocks.useRequestRenditionReport.mockReturnValue({ report: makeStructuredDevolucionReport(true), isLoading: false, error: null, refetch: mocks.reportRefetch });
+    mocks.refund.loading = true;
+
+    render(<RequestDetailPage />);
+    await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
+
+    expect(screen.getByText("Consultando la devolución registrada…")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!).toBeDisabled();
+  });
+
+  it("no consulta la devolución para aprobar una rendición exacta", async () => {
+    const user = userEvent.setup();
+    mocks.useRequestRenditionReport.mockReturnValue({ report: makeReport({ total_amount: 100 }), isLoading: false, error: null, refetch: mocks.reportRefetch });
+
+    render(<RequestDetailPage />);
+    await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
+
+    expect(mocks.useGlobalRefund).not.toHaveBeenCalledWith("rexan-1", true, expect.anything());
+    expect(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!).toBeEnabled();
+  });
+
   it("aprueba devolución estructurada completa con checklist por línea y omite constancia global", async () => {
     const user = userEvent.setup();
     mocks.useRequestRenditionReport.mockReturnValue({ report: makeStructuredDevolucionReport(), isLoading: false, error: null, refetch: mocks.reportRefetch });
     mocks.useRequestDocuments.mockReturnValue({ documents: [makeLineReturnProof()], isLoading: false, error: null, refetch: mocks.documentsRefetch });
+    // Lectura real del servidor: solo hay devoluciones anteriores por línea, sin registro G2.
+    mocks.refund.data = legacyRefundRead("20.00");
 
     render(<RequestDetailPage />);
     await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
@@ -692,22 +791,27 @@ describe("RequestDetailPage REXAN approval", () => {
     expect(mocks.approveRequest.mock.calls[0][1]).not.toHaveProperty("return_proof_document_id");
   });
 
-  it("bloquea devolución estructurada cuando una línea requerida está pendiente", async () => {
+  it("bloquea devoluciones anteriores por línea que no suman el saldo a devolver", async () => {
     const user = userEvent.setup();
-    mocks.useRequestRenditionReport.mockReturnValue({ report: makeStructuredDevolucionReport(true), isLoading: false, error: null, refetch: mocks.reportRefetch });
+    const report = makeStructuredDevolucionReport();
+    report.allocation_coverage[0] = { ...report.allocation_coverage[0], returned_amount: 10,
+      line_return: { ...report.allocation_coverage[0].line_return!, returned_amount: 10 } };
+    mocks.useRequestRenditionReport.mockReturnValue({ report, isLoading: false, error: null, refetch: mocks.reportRefetch });
+    mocks.useRequestDocuments.mockReturnValue({ documents: [makeLineReturnProof()], isLoading: false, error: null, refetch: mocks.documentsRefetch });
+    mocks.refund.data = legacyRefundRead("20.00");
 
     render(<RequestDetailPage />);
     await user.click(screen.getByRole("button", { name: "Aprobar rendición" }));
 
     expect(screen.getByText("POA-001 - Materiales escolares")).toBeInTheDocument();
-    expect(screen.getAllByText("Pendiente").length).toBeGreaterThan(0);
     expect(screen.getByText("pendiente")).toBeInTheDocument();
-    expect(screen.getByText(/Observa la rendición y solicita corregir Saldos por línea POA > Registrar devolución/i)).toBeInTheDocument();
+    expect(screen.getByText(/Observa la rendición para que el solicitante corrija la devolución en el paso 3 «Genera y envía» › «Distribuir devolución»/)).toBeInTheDocument();
+    expect(screen.queryByText(/Saldos por línea POA/)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Aprobar rendición" }).at(-1)!).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Solicitar corrección de devolución" }));
     expect(mocks.approveRequest).not.toHaveBeenCalled();
-    expect((screen.getByLabelText("Comentario *") as HTMLTextAreaElement).value).toMatch(/Saldos por línea POA → Registrar devolución/);
+    expect(screen.getByLabelText("Comentario *")).toHaveValue(RETURN_OBSERVATION_TEXT);
   });
 
   it("mantiene el gasto manual obligatorio cuando no hay informe generado", async () => {

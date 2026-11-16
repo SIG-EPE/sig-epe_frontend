@@ -1,5 +1,5 @@
 import { api, ApiRequestError } from "@/lib/api-client";
-import type { GlobalRefundRead, PatchGlobalRefundInput, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
+import type { GlobalRefundCurrentRead, GlobalRefundRead, PatchGlobalRefundInput, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
 import type { RequestRenditionReport } from "@/types/requests";
 import { refundCents, refundDecimal } from "@/lib/global-refund-draft";
 
@@ -33,6 +33,37 @@ export function hasKnownNoRefund(data: GlobalRefundRead | null | undefined): boo
     && data.accepted_rows_coherent && data.coherence.accepted_rows_coherent
     && data.coherence.state === "COHERENT" && data.blockers.length === 0
     && data.registered === "0.00" && data.pending === "0.00");
+}
+
+export const REFUND_APPROVAL_GAP = {
+  NOT_REGISTERED: "NOT_REGISTERED",
+  PENDING: "PENDING",
+  REVIEW: "REVIEW",
+  REPORT_OUTDATED: "REPORT_OUTDATED",
+} as const;
+export type RefundApprovalGap = (typeof REFUND_APPROVAL_GAP)[keyof typeof REFUND_APPROVAL_GAP];
+
+export interface GlobalRefundApprovalReadiness {
+  ready: boolean;
+  gap: RefundApprovalGap | null;
+  proofIds: string[];
+}
+
+/**
+ * Misma regla que aplica el servidor al aprobar una devolución registrada en
+ * «Distribuir devolución»: lo registrado cubre lo requerido, con constancias,
+ * y el informe enviado se generó con esa misma devolución (can_send).
+ * Las devoluciones anteriores por línea (legacy_blocked) usan su propia regla.
+ */
+export function getGlobalRefundApprovalReadiness(data: GlobalRefundCurrentRead): GlobalRefundApprovalReadiness {
+  const proofIds = [...new Set(data.movements.flatMap(movement => movement.document_ids))];
+  if (data.refund_id === null) return { ready: false, gap: REFUND_APPROVAL_GAP.NOT_REGISTERED, proofIds };
+  if (!data.can_finalize) {
+    const pending = refundCents(data.pending);
+    return { ready: false, gap: pending !== null && pending > BigInt(0) ? REFUND_APPROVAL_GAP.PENDING : REFUND_APPROVAL_GAP.REVIEW, proofIds };
+  }
+  if (!data.can_send) return { ready: false, gap: REFUND_APPROVAL_GAP.REPORT_OUTDATED, proofIds };
+  return { ready: true, gap: null, proofIds };
 }
 
 /** La autorización de envío también cambia al publicarse un nuevo Excel. */

@@ -58,7 +58,7 @@ import {
 } from "@/lib/requests";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
 import { useAuthStore } from "@/stores/auth-store";
-import { FX_POLICY_VERSION, RENDITION_NEXT_STEP_ACTION, REQUEST_CURRENCY, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUMENT_SCOPE_TYPE, REQUEST_DOCUMENT_UPLOAD_STATUS, REQUEST_RENDITION_REPORT_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type ApproveRequestDto, type RequestDocument, type RequestRenditionAllocationCoverage, type RequestRenditionReport, type RexanOutcome } from "@/types/requests";
+import { FX_POLICY_VERSION, RENDITION_NEXT_STEP_ACTION, REQUEST_CURRENCY, REQUEST_DOCUMENT_CATEGORY, REQUEST_DOCUMENT_SCOPE_TYPE, REQUEST_DOCUMENT_UPLOAD_STATUS, REQUEST_RENDITION_REPORT_STATUS, REQUEST_TYPE, REXAN_OUTCOME, type ApproveRequestDto, type RequestDetail, type RequestDocument, type RequestRenditionAllocationCoverage, type RequestRenditionReport, type RexanOutcome } from "@/types/requests";
 import { RequestStatusStepper } from "./request-status-stepper";
 import { RequestDocumentsCard } from "./request-documents-card";
 import { RequestExtraDocumentsModal } from "./request-extra-documents-modal";
@@ -68,6 +68,8 @@ import { DriveProjectionState } from "./drive-projection-state";
 import { RequestStatusHistory } from "./request-status-history";
 import { REQUEST_STATUS_SURFACE } from "@/lib/request-status-vocabulary";
 import { ApiRequestError } from "@/lib/api-client";
+import { useGlobalRefund } from "@/hooks/use-global-refund";
+import { getGlobalRefundApprovalReadiness, globalRefundReportSource, REFUND_APPROVAL_GAP, type RefundApprovalGap } from "@/lib/global-refund";
 
 function getStructuredReportTotal(report: RequestRenditionReport | null): number | null {
   return normalizeMoneyAmount(report?.totals.total_amount ?? report?.total_amount);
@@ -79,6 +81,27 @@ function isStructuredGeneratedReportReady(report: RequestRenditionReport | null)
     && report.settlement_report_document_id
     && getStructuredReportTotal(report) !== null,
   );
+}
+
+// Rendición con informe generado que deja dinero por devolver (mismo cálculo del diálogo de aprobación).
+function isGeneratedDevolucionReport(
+  request: Pick<RequestDetail, "request_type" | "requested_amount"> | null | undefined,
+  report: RequestRenditionReport | null,
+): boolean {
+  if (request?.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT || !isStructuredGeneratedReportReady(report)) return false;
+  return deriveRexanPreviewOutcome(request.requested_amount, getStructuredReportTotal(report)) === REXAN_OUTCOME.DEVOLUCION;
+}
+
+// Texto para el solicitante: los nombres de los pasos y secciones son los de la pantalla de rendición.
+function getReturnObservationComment(amount: string | null): string {
+  return `Por favor registra la devolución${amount ? ` de ${amount}` : ""}. Primero adjunta la constancia en el paso 2 «Registra comprobantes», sección «Constancias de devolución general». Después, en el paso 3 «Genera y envía», regístrala en «Distribuir devolución», vuelve a generar el informe y envía la rendición.`;
+}
+
+function getRefundApprovalGapMessage(gap: RefundApprovalGap, pending: string, currency: string): string {
+  if (gap === REFUND_APPROVAL_GAP.NOT_REGISTERED) return "El solicitante todavía no registró la devolución.";
+  if (gap === REFUND_APPROVAL_GAP.PENDING) return `Falta registrar ${formatRequestCurrency(Number(pending), currency)}.`;
+  if (gap === REFUND_APPROVAL_GAP.REPORT_OUTDATED) return "El informe enviado no coincide con la devolución registrada.";
+  return "La devolución registrada necesita revisión.";
 }
 
 function getComputedOutcomeLabel(outcome: RexanOutcome | null): string {
@@ -325,6 +348,12 @@ export function RequestDetailPage() {
   const { rejectRequest, isLoading: rejecting } = useRejectRequest("receipt");
   const { startAdvanceSettlement, isLoading: startingSettlement } = useStartAdvanceSettlement("receipt");
   const { retryRexanActivation, isLoading: retryingRexan } = useRetryRexanActivation();
+  // Aprobar una devolución depende de la lectura de devolución del servidor, igual que la aprobación en el servidor.
+  const approvalRefund = useGlobalRefund(
+    params.id,
+    approveOpen && isGeneratedDevolucionReport(request, structuredReportState.report),
+    globalRefundReportSource(structuredReportState.report),
+  );
 
   const RETURN_PROOF_OBSERVATION_FIELD = "Constancia de devolución";
 
@@ -400,8 +429,16 @@ export function RequestDetailPage() {
     ? deriveRexanApprovalPreview(request.requested_amount, effectiveSpentAmount, request.currency)
     : null;
   const isStructuredGeneratedDevolucion = hasStructuredGeneratedReport && rexanPreviewOutcome === REXAN_OUTCOME.DEVOLUCION;
-  const structuredReturnRows = isStructuredGeneratedDevolucion ? getStructuredReturnChecklistRows(structuredReport, requestDocuments.documents) : [];
+  const approvalRefundData = approvalRefund.data;
+  // Sin registro de devolución general, el servidor exige que las devoluciones anteriores por línea sumen el saldo exacto.
+  const usesLegacyLineReturns = approvalRefundData?.legacy_blocked === true;
+  const structuredReturnRows = isStructuredGeneratedDevolucion && usesLegacyLineReturns ? getStructuredReturnChecklistRows(structuredReport, requestDocuments.documents) : [];
   const incompleteStructuredReturnRows = structuredReturnRows.filter((row) => !row.isComplete);
+  const legacyReturnedCents = structuredReturnRows.reduce((sum, row) => sum + (toMoneyCents(row.registeredAmount) ?? 0), 0);
+  const isLegacyReturnComplete = structuredReturnRows.length > 0 && incompleteStructuredReturnRows.length === 0
+    && rexanApprovalPreview !== null && legacyReturnedCents === toMoneyCents(rexanApprovalPreview.balanceAmount);
+  const globalRefundApproval = approvalRefundData && !approvalRefundData.legacy_blocked ? getGlobalRefundApprovalReadiness(approvalRefundData) : null;
+  const isStructuredReturnReady = usesLegacyLineReturns ? isLegacyReturnComplete : globalRefundApproval?.ready === true;
   const storedRexanOutcome = request.rexan_outcome ?? null;
   const originalAdvanceContext = settlementContextState.context?.original_advance ?? null;
   const originalAdvanceProofDocument = settlementContextState.context?.payment?.proof_document ?? null;
@@ -413,10 +450,10 @@ export function RequestDetailPage() {
     || request.rexan_return_proof_document_id != null
   );
   const isRexanReturnProofMissing = rexanPreviewOutcome === REXAN_OUTCOME.DEVOLUCION && !isStructuredGeneratedDevolucion && returnProofDocuments.length === 0;
-  const isStructuredReturnIncomplete = isStructuredGeneratedDevolucion && (structuredReturnRows.length === 0 || incompleteStructuredReturnRows.length > 0);
-  const returnProofObservationComment = rexanApprovalPreview
-    ? `Por favor registra la devolución por ${formatRequestCurrency(rexanApprovalPreview.balanceAmount, request.currency)} desde Saldos por línea POA → Registrar devolución, adjunta o selecciona la constancia de esa línea, guarda el cambio y regenera el informe actualizado antes de reenviar la rendición.`
-    : "Por favor registra la devolución desde Saldos por línea POA → Registrar devolución, adjunta o selecciona la constancia de esa línea, guarda el cambio y regenera el informe actualizado antes de reenviar la rendición.";
+  const isStructuredReturnIncomplete = isStructuredGeneratedDevolucion && !isStructuredReturnReady;
+  const returnProofObservationComment = getReturnObservationComment(
+    rexanApprovalPreview ? formatRequestCurrency(rexanApprovalPreview.balanceAmount, request.currency) : null,
+  );
   const reviewCopy = {
     observeAction: isAdvanceSettlement ? "Observar rendición" : "Observar",
     approveAction: isAdvanceSettlement ? "Aprobar rendición" : "Aprobar",
@@ -1152,7 +1189,66 @@ export function RequestDetailPage() {
                     <p className="mt-1 text-muted-foreground">{getRexanOutcomeDescription(rexanApprovalPreview.outcome)}</p>
                   </div>
                 )}
-                {isStructuredGeneratedDevolucion && (
+                {isStructuredGeneratedDevolucion && !usesLegacyLineReturns && (
+                  <section aria-label="Devolución registrada" className="space-y-3 rounded-md border bg-background p-3 text-sm">
+                    <div className="space-y-1">
+                      <p className="font-medium">Devolución registrada</p>
+                      <p className="text-muted-foreground">El solicitante registra la devolución en el paso 3 «Genera y envía» › «Distribuir devolución», con sus constancias.</p>
+                    </div>
+                    {approvalRefund.error ? (
+                      <div role="alert" className="space-y-2">
+                        <p>{approvalRefund.error}</p>
+                        <Button type="button" variant="outline" onClick={() => void approvalRefund.refetch()}>Volver a consultar</Button>
+                      </div>
+                    ) : approvalRefund.loading || !approvalRefundData ? (
+                      <p role="status" className="text-muted-foreground">Consultando la devolución registrada…</p>
+                    ) : globalRefundApproval && !approvalRefundData.legacy_blocked && (
+                      <>
+                        <dl className="grid gap-3 sm:grid-cols-3">
+                          <div>
+                            <dt className="text-xs text-muted-foreground">Debe devolver</dt>
+                            <dd className="font-semibold">{formatRequestCurrency(Number(approvalRefundData.required), approvalRefundData.currency)}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-muted-foreground">Devuelto registrado</dt>
+                            <dd className="font-semibold">{formatRequestCurrency(Number(approvalRefundData.registered), approvalRefundData.currency)}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-muted-foreground">Falta devolver</dt>
+                            <dd className="font-semibold">{formatRequestCurrency(Number(approvalRefundData.pending), approvalRefundData.currency)}</dd>
+                          </div>
+                        </dl>
+                        <div className="space-y-1">
+                          <p className="text-xs text-muted-foreground">Constancias</p>
+                          {globalRefundApproval.proofIds.length === 0 ? <p>Sin constancias registradas.</p> : (
+                            <ul className="space-y-1">
+                              {globalRefundApproval.proofIds.map((documentId) => {
+                                const document = requestDocuments.documents.find((item) => item.id === documentId);
+                                const name = document ? getRequestDocumentDisplayName(document) : "Constancia registrada";
+                                const proofUrl = getSafeDocumentUrl(document?.drive_web_url);
+                                return (
+                                  <li key={documentId}>
+                                    {proofUrl ? <a className="text-primary underline-offset-4 hover:underline focus-visible:underline" href={proofUrl} target="_blank" rel="noreferrer">{name}</a> : <span>{name}</span>}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                        <Badge variant={globalRefundApproval.ready ? "default" : "destructive"}>{globalRefundApproval.ready ? "completa" : "pendiente"}</Badge>
+                        {globalRefundApproval.gap && (
+                          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                            <p>{getRefundApprovalGapMessage(globalRefundApproval.gap, approvalRefundData.pending, approvalRefundData.currency)} Observa la rendición para que el solicitante adjunte la constancia en el paso 2 «Registra comprobantes», registre la devolución en el paso 3 «Genera y envía» › «Distribuir devolución», vuelva a generar el informe y lo envíe.</p>
+                            <Button type="button" className="mt-3" variant="outline" onClick={handleRequestReturnProof}>
+                              Solicitar corrección de devolución
+                            </Button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </section>
+                )}
+                {isStructuredGeneratedDevolucion && usesLegacyLineReturns && (
                   <div className="space-y-3 rounded-md border bg-background p-3 text-sm">
                     <div className="space-y-1">
                       <p className="font-medium">Constancias de devolución por línea POA</p>
@@ -1195,7 +1291,9 @@ export function RequestDetailPage() {
                     </div>
                     {isStructuredReturnIncomplete && (
                       <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-                        <p>{structuredReturnRows.length === 0 ? "No hay detalle de líneas para validar la devolución." : `Hay ${incompleteStructuredReturnRows.length === 1 ? "una línea pendiente" : `${incompleteStructuredReturnRows.length} líneas pendientes`}.`} Observa la rendición y solicita corregir Saldos por línea POA &gt; Registrar devolución; luego el solicitante debe guardar, regenerar el informe actualizado y reenviar.</p>
+                        <p>{structuredReturnRows.length === 0 ? "No hay detalle de líneas para validar la devolución."
+                          : incompleteStructuredReturnRows.length === 0 ? "Las devoluciones registradas no suman el saldo a devolver."
+                          : `Hay ${incompleteStructuredReturnRows.length === 1 ? "una línea pendiente" : `${incompleteStructuredReturnRows.length} líneas pendientes`}.`} Observa la rendición para que el solicitante corrija la devolución en el paso 3 «Genera y envía» › «Distribuir devolución», vuelva a generar el informe y lo envíe.</p>
                         <Button type="button" className="mt-3" variant="outline" onClick={handleRequestReturnProof}>
                           Solicitar corrección de devolución
                         </Button>
@@ -1220,7 +1318,7 @@ export function RequestDetailPage() {
                       </Select>
                     ) : (
                       <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-                        <p>Para aprobar una devolución, primero solicita al solicitante que vaya a Saldos por línea POA, use Registrar devolución, adjunte o seleccione la constancia de esa línea, guarde el cambio y regenere el informe actualizado.</p>
+                        <p>Para aprobar una devolución, pide al solicitante que adjunte la constancia en el paso 2 «Registra comprobantes» y registre la devolución en el paso 3 «Genera y envía» › «Distribuir devolución». Después debe volver a generar el informe y enviarlo.</p>
                         <Button type="button" variant="outline" onClick={handleRequestReturnProof}>
                           Solicitar constancia
                         </Button>
