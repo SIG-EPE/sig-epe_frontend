@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 
 import { useAuthStore } from "@/stores/auth-store";
 import { api, ApiRequestError } from "@/lib/api-client";
+import { readAccessTokenExpiry } from "@/lib/auth-token-expiry";
 import { refreshSession } from "@/lib/auth/refresh-session";
 import type { LoginResponse } from "@/types/auth";
 import {
@@ -102,7 +103,9 @@ export function AuthHydrationProvider({
         });
 
         if (!cancelled) {
-          setAuth(normalizeAuthUser(raw), cookieToken);
+          setAuth(normalizeAuthUser(raw), cookieToken, {
+            accessTokenExpiresAt: readAccessTokenExpiry(cookieToken),
+          });
         }
       } catch (error) {
         if (cancelled) return;

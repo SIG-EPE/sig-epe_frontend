@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 import { api, ApiRequestError } from "@/lib/api-client";
+import { readAccessTokenExpiry } from "@/lib/auth-token-expiry";
 import { refreshSession } from "@/lib/auth/refresh-session";
 import { buildLoginPathForCurrentLocation } from "@/lib/auth/return-to";
 import {
@@ -74,8 +75,12 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // Con el vencimiento del token, la primera renovación llega cerca de su fin
+      // y no a los 5 s de cada entrada.
+      const cookieExpiries = { accessTokenExpiresAt: readAccessTokenExpiry(cookieToken) };
+
       if (user?.id) {
-        setAuth(user, cookieToken);
+        setAuth(user, cookieToken, cookieExpiries);
         return;
       }
 
@@ -85,7 +90,7 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
         });
 
         if (!cancelled) {
-          setAuth(normalizeAuthUser(raw), cookieToken);
+          setAuth(normalizeAuthUser(raw), cookieToken, cookieExpiries);
         }
       } catch (error) {
         if (cancelled) return;
