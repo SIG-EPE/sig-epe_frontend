@@ -56,4 +56,17 @@ describe("refreshSession", () => {
     expect(inactivity).toBe(hydrate);
     expect(useAuthStore.getState().accessToken).toBe("new-token");
   });
+
+  it("una falla pasajera del servidor no borra la sesión vigente", async () => {
+    useAuthStore.getState().setAuth(
+      { id: "user-1", role: { code: "ADMIN_SISTEMA", name: "Admin" } } as never,
+      "token-vigente",
+      { accessTokenExpiresAt: "2099-01-01T00:15:00.000Z" },
+    );
+    vi.mocked(fetch).mockResolvedValue(mockJsonResponse({ message: "Servicio no disponible" }, 500));
+
+    await expect(refreshSession({ reason: "proactive" })).rejects.toThrow();
+
+    expect(useAuthStore.getState()).toMatchObject({ accessToken: "token-vigente", user: { id: "user-1" } });
+  });
 });

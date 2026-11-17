@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { refreshSession } from "@/lib/auth/refresh-session";
+import { REFRESH_OUTCOME, refreshSession, renewSession } from "@/lib/auth/refresh-session";
+import { settleRefreshOutcome } from "@/lib/auth/session-end";
 import { syncAuthSession } from "@/lib/auth/session-sync";
 import { BULK_MARK_PAID_RUN_STORAGE_PREFIX } from "@/lib/bulk-mark-paid-run-storage";
 import {
@@ -163,7 +164,10 @@ describe("una renovación del token no es una sesión nueva", () => {
     const namespace = getQueryCacheAuthNamespace();
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "Sesión expirada" }), { status: 401 })));
 
-    await expect(refreshSession({ reason: "api-401" })).rejects.toThrow("Session refresh failed");
+    // El refresh ya no limpia la sesión por sí mismo: el dueño de la política decide con el resultado.
+    const result = await renewSession({ reason: "api-401" });
+    expect(result).toEqual({ outcome: REFRESH_OUTCOME.REJECTED });
+    settleRefreshOutcome(result, { accessTokenUsable: false });
 
     expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null, sessionExpiresAt: null });
     expectSessionWorkCleared(namespace);
