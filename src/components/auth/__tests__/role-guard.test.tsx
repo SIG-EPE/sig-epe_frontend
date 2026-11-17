@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RoleGuard } from "@/components/auth/role-guard";
@@ -44,18 +44,16 @@ describe("RoleGuard", () => {
     window.history.replaceState(null, "", "/admin/users?tab=inactive");
   });
 
-  it("preserves current intent only when authentication is missing", async () => {
+  it("sin sesión no redirige al login (lo hace solo AuthGate) y no muestra el contenido", async () => {
     render(
       <RoleGuard allowedRoles={[ROLE_CODE.ADMIN_SISTEMA]}>
         <div>admin content</div>
       </RoleGuard>,
     );
 
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith(
-        "/login?returnTo=%2Fadmin%2Fusers%3Ftab%3Dinactive",
-      );
-    });
+    await act(async () => undefined);
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(screen.queryByText("admin content")).not.toBeInTheDocument();
   });
 
   it("blocks unauthorized roles without showing children", async () => {

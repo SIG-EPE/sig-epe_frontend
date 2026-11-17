@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { getRoleHomePath } from "@/lib/auth/role-redirect";
 import { canAccessRoute } from "@/lib/auth/route-access";
-import { buildLoginPathForCurrentLocation } from "@/lib/auth/return-to";
 import { useAuthStore } from "@/stores/auth-store";
 
 export function RouteAccessGuard({ children }: { children: React.ReactNode }) {
@@ -18,14 +17,8 @@ export function RouteAccessGuard({ children }: { children: React.ReactNode }) {
   const access = canAccessRoute(pathname, roleCode);
 
   useEffect(() => {
-    if (isLoading) return;
-
-    if (!user) {
-      router.replace(
-        buildLoginPathForCurrentLocation() as Parameters<typeof router.replace>[0],
-      );
-      return;
-    }
+    // Sin sesión decide AuthGate (final suave o la única redirección al login).
+    if (isLoading || !user) return;
 
     if (access.isProtectedRoute && !access.isAllowed) {
       router.replace(getRoleHomePath(roleCode ?? "") as Parameters<typeof router.replace>[0]);

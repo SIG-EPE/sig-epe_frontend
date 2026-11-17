@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RouteAccessGuard } from "@/components/auth/route-access-guard";
@@ -47,18 +47,16 @@ describe("RouteAccessGuard", () => {
     window.history.replaceState(null, "", "/payments?status=pending");
   });
 
-  it("preserves current intent only when authentication is missing", async () => {
+  it("sin sesión no redirige al login (lo hace solo AuthGate) y no muestra el contenido", async () => {
     render(
       <RouteAccessGuard>
         <div>payment content</div>
       </RouteAccessGuard>,
     );
 
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith(
-        "/login?returnTo=%2Fpayments%3Fstatus%3Dpending",
-      );
-    });
+    await act(async () => undefined);
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(screen.queryByText("payment content")).not.toBeInTheDocument();
   });
 
   it("blocks protected route children for unauthorized direct URLs", async () => {
