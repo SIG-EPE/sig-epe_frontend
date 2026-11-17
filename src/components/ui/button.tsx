@@ -38,11 +38,21 @@ const buttonVariants = cva(
   }
 )
 
+// aria-disabled conserva los eventos del puntero (cursor not-allowed y tooltip), así que aquí se
+// bloquea la activación: el click del mouse y el que generan Enter o Espacio, también en enlaces asChild.
+function blockAriaDisabledActivation(event: React.MouseEvent<HTMLElement>): boolean {
+  if (event.currentTarget.getAttribute("aria-disabled") !== "true") return false
+  event.preventDefault()
+  event.stopPropagation()
+  return true
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
   asChild = false,
+  onClickCapture,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
@@ -57,6 +67,9 @@ function Button({
       data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
+      onClickCapture={(event: React.MouseEvent<HTMLButtonElement>) => {
+        if (!blockAriaDisabledActivation(event)) onClickCapture?.(event)
+      }}
     />
   )
 }
