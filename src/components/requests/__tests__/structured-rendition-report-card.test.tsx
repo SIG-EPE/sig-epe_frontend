@@ -2631,7 +2631,7 @@ describe("StructuredRenditionReportCard", () => {
     render(<StructuredRenditionReportCard request={bankRequest()} />);
     addBankDraft("10", "Conservar borrador");
     fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
-    await screen.findByText(/No se pudo confirmar el guardado/);
+    await screen.findByText(/No pudimos confirmar el guardado/);
     expect(screen.getAllByText("Conservar borrador").length).toBeGreaterThan(0);
     expect(screen.getByText("1 general(es) · 0 específica(s)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Seleccionar constancias generales" })).toBeDisabled();

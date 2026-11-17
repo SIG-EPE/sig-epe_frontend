@@ -66,6 +66,11 @@ export interface GlobalRefundEditorProps {
   onGuidanceChange?: (guidance: RefundDraftGuidance | null) => void;
 }
 
+// Reintentar reenvía el mismo comando con la misma clave de idempotencia: si el primer
+// envío ya se registró, el servidor devuelve ese recibo y no aplica nada dos veces.
+const RETRY_SAME_SAVE_HINT = "Toca «Reintentar el mismo guardado»: si ya se había guardado, no se duplicará.";
+const UNCERTAIN_SAVE_MESSAGE = `No pudimos confirmar el guardado. Tus cambios se conservan. ${RETRY_SAME_SAVE_HINT}`;
+
 /** Registro explícito: el recibo PATCH nunca se trata como snapshot actual. */
 export function GlobalRefundEditor(props: GlobalRefundEditorProps) {
   const legacyContext = useRef<string | null>(null);
@@ -79,7 +84,7 @@ export function GlobalRefundEditor(props: GlobalRefundEditorProps) {
 function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavailable, documents, documentsKnown = false, sourceUnitLabels, draftStorage, onRefresh, onReadAfterSave, onManageDocuments, onDirtyChange, onBusyChange, guidanceContext, onGuidanceChange }: GlobalRefundEditorProps) {
   const [draft, setDraft] = useState<GlobalRefundEditorDraft | null>(() => draftStorage?.current?.context === context ? withCardIdentity(draftStorage.current) : null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(() => draft?.pendingCommand ? "Hay un envío pendiente de confirmar. Revisa el estado antes de preparar otro guardado." : null);
+  const [message, setMessage] = useState<string | null>(() => draft?.pendingCommand ? `Hay un guardado pendiente de confirmar. ${RETRY_SAME_SAVE_HINT}` : null);
   const [hold, setHold] = useState<"uncertain" | "conflict" | "saved" | null>(() => draft?.pendingCommand ? "uncertain" : null);
   const [reviewed, setReviewed] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -117,6 +122,8 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     || data.captured_plan_fingerprint !== null && data.captured_plan_fingerprint !== data.plan_fingerprint));
   const blocked = !canWrite || unavailable || !data || data.legacy_blocked || needsReconciliation || data.source_fingerprint === null;
   const locked = blocked || busy || hold !== null || changed;
+  // Solo tras una respuesta perdida: un 409 o un 4xx dejan hold "conflict" y no ofrecen reintento.
+  const retryOffered = hold === "uncertain" && command.current !== null;
   const proof = readPersistedRefundProof(requestId, documents, documentsKnown && !unavailable, unavailable, baseline ?? null);
   const proofReady = proof.persistedEligibleCount !== null && proof.persistedEligibleCount > 0;
   const moneyLocked = locked || !proofReady;
@@ -162,7 +169,10 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
       const amount = refundCents(row.actual_amount);
       return amount === null || amount <= BigInt(0) || Boolean(entryErrors[row.id]);
     }) ?? draft.rows.find(row => refundDraftError([row], draft.baseline, documents, requestId)) ?? draft.rows[0];
-    if (locked) {
+    if (locked && retryOffered) {
+      reason = "review"; control = "global-refund-retry";
+      explanation = `No pudimos confirmar el guardado. ${RETRY_SAME_SAVE_HINT}`;
+    } else if (locked) {
       reason = "review"; control = "global-refund-review";
       explanation = "Consulta el estado y revisa los cambios antes de continuar. No se repetirá un guardado automáticamente.";
     } else if (!proofReady) {
@@ -239,14 +249,19 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
       const fresh = await onRefresh();
       if (!active() || !fresh) return;
       setReviewed(true);
+      const serverMoved = Boolean(baseline && (fresh.revision !== baseline.revision || fresh.report_revision !== baseline.report_revision
+        || fresh.plan_fingerprint !== baseline.plan_fingerprint || fresh.source_fingerprint !== baseline.source_fingerprint));
       if (hold === "saved" && !fresh.legacy_blocked) {
         setDraft(withCardIdentity({ context, baseline: fresh, rows: refundDraftFromRead(fresh), evidence: refundEvidenceFromRead(fresh), dirty: false }, draft));
         command.current = null; setHold(null); setMessage("Devolución guardada");
-      } else if (baseline && (fresh.revision !== baseline.revision || fresh.report_revision !== baseline.report_revision
-        || fresh.plan_fingerprint !== baseline.plan_fingerprint || fresh.source_fingerprint !== baseline.source_fingerprint)) {
+      } else if (hold === "uncertain" && command.current) {
+        // Una revisión nueva puede ser el propio guardado: el reintento lo confirma sin duplicarlo,
+        // y un cambio ajeno real vuelve como 409 y recién ahí se muestra como conflicto.
+        setMessage(serverMoved
+          ? `La rendición cambió y puede ser tu propio guardado. ${RETRY_SAME_SAVE_HINT}`
+          : `Todavía no vemos tu último guardado. Tus cambios se conservan. ${RETRY_SAME_SAVE_HINT}`);
+      } else if (serverMoved) {
         setHold("conflict"); setMessage("El servidor tiene cambios. Conservamos tus cambios locales sin sobrescribir operaciones. Compara el estado y descarta los cambios locales para cargar la versión vigente.");
-      } else if (hold === "uncertain") {
-        setMessage("Todavía no vemos tu último guardado. Tus cambios se conservan. Para intentarlo de nuevo, descarta los cambios y vuelve a registrarlos.");
       }
     } finally { if (mounted.current) { inFlight.current = false; setBusy(false); } }
   }
@@ -272,6 +287,16 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     const submitted = { ...draft, pendingCommand: body };
     setDraft(submitted);
     if (draftStorage) draftStorage.current = submitted;
+    await send(body);
+  }
+  /** Reenvía exactamente el comando pendiente (mismo cuerpo y misma clave), sin rearmarlo. */
+  async function retry() {
+    const body = command.current;
+    if (inFlight.current || hold !== "uncertain" || !body) return;
+    inFlight.current = true; setBusy(true); setMessage(null);
+    await send(body);
+  }
+  async function send(body: PatchGlobalRefundInput | PatchGlobalRefundEvidenceInput) {
     try {
       await api.patch<unknown>(`/requests/${requestId}/rendition-report/refunds`, body);
       if (!active()) return;
@@ -291,7 +316,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
       } else if (error instanceof ApiRequestError && [400, 401, 403, 404, 503].includes(error.status)) {
         setHold("conflict"); setMessage(error.status === 403 ? "No tienes permiso para guardar este registro. Consulta el estado vigente." : "No se pudo registrar la devolución. Consulta el estado y revisa los datos antes de continuar.");
       } else {
-        setHold("uncertain"); setMessage("No se pudo confirmar el guardado. Consulta primero el estado: el envío pudo haberse registrado. No se reenviará automáticamente.");
+        setHold("uncertain"); setMessage(UNCERTAIN_SAVE_MESSAGE);
       }
     } finally { if (mounted.current) { inFlight.current = false; setBusy(false); } }
   }
@@ -329,7 +354,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     {!canWrite ? <p>Solo lectura: tu contexto actual no permite registrar devoluciones.</p> : null}
     {data?.source_fingerprint === null ? <p role="alert">La fuente original está pendiente de lectura. No se puede guardar ni asumir importes disponibles.</p> : null}
     {needsReconciliation ? <p role="alert">La fuente requiere conciliación explícita. El guardado está bloqueado; no se adopta ni actualiza el plan automáticamente.</p> : null}
-    {changed ? <p role="alert">Cambió la versión del servidor. Tus cambios locales se conservan; revísalos y descártalos para cargar el estado vigente.</p> : null}
+    {changed && !retryOffered ? <p role="alert">Cambió la versión del servidor. Tus cambios locales se conservan; revísalos y descártalos para cargar el estado vigente.</p> : null}
     {message ? <p role="status">{message}</p> : null}
     {!proofReady ? <p role="status">{proof.persistedEligibleCount === null ? "Las constancias están por verificar; no se asume que no existen." : "Adjunta una constancia permanente elegible en el Paso 2 antes de registrar o modificar importes."}</p> : null}
     {capabilityError ? <p role="alert">{capabilityError}</p> : null}
@@ -390,6 +415,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     {bankMismatch ? <div role="alert"><p>La distribución no coincide con el importe bancario declarado. Revisa «Gestionar transferencias». Distribuir no modifica el importe de la transferencia.</p></div> : draft.dirty && draft.rows.some(row => refundCents(row.actual_amount) === null) ? <p className="text-muted-foreground">Completa importe por línea.</p> : null}
     {canWrite ? <div className="flex flex-wrap gap-2 border-t pt-3">
       <Button id="global-refund-save" type="button" disabled={blocked || busy || !draft.dirty || Boolean(validation) || Boolean(capabilityError) || draft.rows.length > 0 && !proofReady || changed || hold !== null} onClick={() => void save()}>{busy ? "Consultando / guardando…" : "Guardar devolución"}</Button>
+      {retryOffered ? <Button id="global-refund-retry" type="button" disabled={busy} onClick={() => void retry()}>Reintentar el mismo guardado</Button> : null}
       {draft.dirty ? <Button type="button" variant="outline" disabled={busy || !data || Boolean(hold && !reviewed)} onClick={reset}>Descartar cambios</Button> : null}
       {hold || changed || needsReconciliation || data?.source_fingerprint === null ? <Button id="global-refund-review" type="button" variant="outline" disabled={busy} onClick={() => void review()}>Revisar cambios de devolución</Button> : null}
     </div> : null}

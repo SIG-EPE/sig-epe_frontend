@@ -272,15 +272,19 @@ describe("C2a editor and explicit save, offline only", () => {
     expect(refresh).toHaveBeenCalledOnce(); expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it("owner actions: ambiguous save plus new revision preserves edits and never confirms or repeats PATCH", async () => {
+  it("owner actions: ambiguous save plus new revision preserves edits, offers the safe retry and never repeats PATCH by itself", async () => {
     vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline"));
     render(<Harness />); await add();
     fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
-    await screen.findByText(/No se pudo confirmar el guardado/);
+    await screen.findByText(/No pudimos confirmar el guardado/);
     expect(screen.getByRole("button", { name: "Descartar cambios" })).toBeDisabled();
     vi.mocked(api.get).mockResolvedValueOnce({ ...emptyRefund(), revision: "2" });
     fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" }));
-    await screen.findByText(/El servidor tiene cambios/);
+    // The new revision may be this user's own save, so it is not reported as someone else's change.
+    await screen.findByText(/puede ser tu propio guardado/);
+    expect(screen.queryByText(/El servidor tiene cambios/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cambió la versión del servidor/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reintentar el mismo guardado" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toHaveValue("50.00");
     expect(screen.getByRole("textbox", { name: "Importe asignado D" })).toHaveValue("10.00");
     expect(screen.queryByText("Devolución guardada")).not.toBeInTheDocument();
@@ -612,27 +616,91 @@ describe("C2a editor and explicit save, offline only", () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it("timeout requires explicit GET review, retains identical pending UUID/body and never replays", async () => {
+  function timeoutEditor(storage: { current: GlobalRefundEditorDraft | null }, refresh = vi.fn().mockResolvedValue(emptyRefund())) {
+    return render(<GlobalRefundEditor context="timeout" requestId="request" data={emptyRefund()} documents={proofs} documentsKnown canWrite unavailable={false} draftStorage={storage} onRefresh={refresh} />);
+  }
+
+  it("timeout offers «Reintentar el mismo guardado» without a review and resends the identical body and key", async () => {
     vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce({ revision: "receipt" });
     const storage: { current: GlobalRefundEditorDraft | null } = { current: null };
     const refresh = vi.fn().mockResolvedValue(emptyRefund());
-    render(<GlobalRefundEditor context="timeout" requestId="request" data={emptyRefund()} documents={proofs} documentsKnown canWrite unavailable={false} draftStorage={storage} onRefresh={refresh} />);
+    timeoutEditor(storage, refresh);
     await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
-    await screen.findByText(/No se pudo confirmar el guardado/);
+    await screen.findByText(/No pudimos confirmar el guardado/);
     const first = payload(); expect(storage.current?.pendingCommand).toEqual(first);
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toBeDisabled();
+    expect(refresh).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar el mismo guardado" }));
+
+    await screen.findByText("Devolución guardada");
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.patch).mock.calls[1][1]).toEqual(first);
+    expect(refresh).toHaveBeenCalledOnce();
+    await waitFor(() => expect(storage.current?.pendingCommand).toBeUndefined());
+    expect(screen.queryByRole("button", { name: "Reintentar el mismo guardado" })).not.toBeInTheDocument();
+  });
+
+  it("timeout review with an unchanged revision keeps the retry and never asks to retype", async () => {
+    vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline"));
+    const storage: { current: GlobalRefundEditorDraft | null } = { current: null };
+    const refresh = vi.fn().mockResolvedValue(emptyRefund());
+    timeoutEditor(storage, refresh);
+    await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/No pudimos confirmar el guardado/);
+    const first = payload();
     fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" }));
     await screen.findByText(/Todavía no vemos tu último guardado/);
     expect(refresh).toHaveBeenCalledOnce();
     expect(storage.current?.pendingCommand).toEqual(first);
-    expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Reintentar mismo guardado" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Devolución guardada")).not.toBeInTheDocument();
+    expect(screen.queryByText(/descarta los cambios y vuelve a registrarlos/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reintentar el mismo guardado" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Descartar cambios" }));
     expect(storage.current?.pendingCommand).toBeUndefined();
     expect(storage.current?.dirty).toBe(false);
     expect(api.patch).toHaveBeenCalledOnce();
+  });
+
+  it("a retry answered with 409 shows the conflict, keeps the draft and drops the retry", async () => {
+    vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(error409());
+    timeoutEditor({ current: null });
+    await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/No pudimos confirmar el guardado/);
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar el mismo guardado" }));
+    await screen.findByText(/La rendición cambió mientras guardabas/);
+    expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toHaveValue("50.00");
+    expect(screen.queryByRole("button", { name: "Reintentar el mismo guardado" })).not.toBeInTheDocument();
+    expect(api.patch).toHaveBeenCalledTimes(2);
+  });
+
+  it("a second network failure keeps the same key and still offers the retry", async () => {
+    vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline")).mockRejectedValueOnce(new TypeError("offline"));
+    timeoutEditor({ current: null });
+    await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/No pudimos confirmar el guardado/);
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar el mismo guardado" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("button", { name: "Reintentar el mismo guardado" })).toBeEnabled();
+    const calls = vi.mocked(api.patch).mock.calls as Array<[string, PatchGlobalRefundInput]>;
+    expect(calls[1][1].idempotency_key).toBe(calls[0][1].idempotency_key);
+    expect(screen.getByText(/No pudimos confirmar el guardado/)).toBeInTheDocument();
+  });
+
+  it("after a reload the retry sends the persisted pending command without a new key", async () => {
+    vi.mocked(api.patch).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce({ revision: "receipt" });
+    const storage: { current: GlobalRefundEditorDraft | null } = { current: null };
+    const first = timeoutEditor(storage);
+    await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
+    await screen.findByText(/No pudimos confirmar el guardado/);
+    const pending = payload();
+    first.unmount();
+    timeoutEditor(storage);
+    fireEvent.click(await screen.findByRole("button", { name: "Reintentar el mismo guardado" }));
+    await screen.findByText("Devolución guardada");
+    const resent = vi.mocked(api.patch).mock.calls[1][1] as PatchGlobalRefundInput;
+    expect(resent).toEqual(pending);
+    expect(resent.idempotency_key).toBe(pending.idempotency_key);
   });
 
   it("409 keeps draft and review never repeats PATCH or merges new server operations", async () => {
@@ -643,6 +711,7 @@ describe("C2a editor and explicit save, offline only", () => {
     vi.mocked(api.get).mockResolvedValueOnce({ ...emptyRefund(), revision: "2" });
     fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" })); await screen.findByText(/El servidor tiene cambios/);
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled(); expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Reintentar el mismo guardado" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Descartar cambios" }));
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toHaveValue(""); expect(api.patch).toHaveBeenCalledTimes(1);
   });
