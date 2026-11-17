@@ -3741,8 +3741,9 @@ const MACHINE_CODE_MESSAGE = /^[A-Z0-9_:.\- ]+$/;
 const MACHINE_CODE_PREFIX = /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*:/;
 const UUID_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const SPANISH_TEXT_HINT = /[áéíóúñü¿¡]|\b(?:el|la|los|las|de|del|que|para|por|un|una|con|sin|se|su|tu|es|no|ya|al|y)\b/i;
-// Lookarounds with the u flag instead of \b: without it an accented letter splits a Spanish word («atómicamente»).
-const ENGLISH_TEXT_HINT = /(?<![\p{L}\p{N}_])(?:backend|fallback|message|the|is|are|was|were|be|been|must|should|cannot|not|does|did|before|after|required|requires|exception|invalid|unknown|outcome|current|reload|retry|please|failed|fetch|found|already|exists|allowed|only|with|for|from|this|that|and|of|to|in|on|at|by|an|it|missing|unavailable|incomplete|changed|conflict|forbidden|unauthorized|expired|network|internal|server)(?![\p{L}\p{N}_])/iu;
+// Unicode-aware boundaries instead of \b, which treats an accented letter as a word break («atómicamente»).
+// The leading boundary consumes a character instead of using lookbehind, which Safari before 16.4 cannot parse.
+const ENGLISH_TEXT_HINT = /(?:^|[^\p{L}\p{N}_])(?:backend|fallback|message|the|is|are|was|were|be|been|must|should|cannot|not|does|did|before|after|required|requires|exception|invalid|unknown|outcome|current|reload|retry|please|failed|fetch|found|already|exists|allowed|only|with|for|from|this|that|and|of|to|in|on|at|by|an|it|missing|unavailable|incomplete|changed|conflict|forbidden|unauthorized|expired|network|internal|server)(?![\p{L}\p{N}_])/iu;
 
 // Familias sin texto propio: dicen de qué trata el error y conservan el código para soporte.
 const API_ERROR_FAMILY_MESSAGES: readonly (readonly [prefix: string, message: string])[] = [
