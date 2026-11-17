@@ -30,7 +30,7 @@ import {
   type GiofWorkScope,
 } from "@/types/giof-work";
 import { getGiofLeaseCredential, isGiofLeaseCurrent } from "@/lib/giof-work-lease-session";
-import { ROLE_CODE } from "@/lib/constants";
+import { canEditAssignedGiofWork, isGiofOperationalRole } from "@/lib/role-capabilities";
 import {
   normalizeRequestReviewFilters,
   parseSupplierDocumentEvidence,
@@ -1425,13 +1425,14 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
   };
 }
 
+// Any GIOF operational role, as the server accepts, under the same assignment rule as the rest of its operation.
 export function canDeclareRenditionZeroExpense(request: Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status">): boolean {
   const { user, accessToken, isLoading } = useAuthStore.getState();
   const work = request.giof_work;
-  return Boolean(!isLoading && accessToken && user?.role?.code === ROLE_CODE.GIOF_GESTOR
+  return Boolean(!isLoading && accessToken && user && isGiofOperationalRole(user.role?.code)
     && request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
     && request.status !== REQUEST_STATUS.PAID && work?.pool === GIOF_WORK_POOL.REXAN
-    && work.canEdit && !work.readOnly && work.assigneeId === user.id
+    && canEditAssignedGiofWork(work, user.id) && !work.readOnly
     && isGiofLeaseCurrent(getGiofLeaseCredential(request.id), {
       requestId: request.id, pool: GIOF_WORK_POOL.REXAN,
       assignmentVersion: work.assignmentVersion, ownerId: user.id,

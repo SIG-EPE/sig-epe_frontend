@@ -25,7 +25,8 @@ const ids = ["10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-00
 const request = {
   id: "settlement", request_type: "ADVANCE_SETTLEMENT", status: "DRAFT", requester_id: "requester", currency: "PEN", fiscal_year: 2026,
   related_request_id: "advance", relatedRequest: { id: "advance", request_type: "ADVANCE", status: "PAID", requested_amount: 200, currency: "PEN" },
-  giof_work: { pool: "REXAN", assigneeId: "actor", assignmentVersion: "7", canEdit: true, readOnly: false, canAcquire: false },
+  // As the server derives it: canEdit (lease held) implies canAcquire.
+  giof_work: { pool: "REXAN", assigneeId: "actor", assignmentVersion: "7", canEdit: true, readOnly: false, canAcquire: true },
   allocations: ids.map((id, index) => ({ id, payment_request_id: "settlement", amount: 100, currency: "PEN", sort_order: index, budget_planning_line_id: `poa-${index}`, planning_line: null, budgetPlanningLine: null }) as RequestAllocation),
 } as PaymentRequest;
 const rows = ids.slice(1).map((id, index) => ({
@@ -332,7 +333,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     const posts = fixture.calls.filter((call) => call.init?.method === "POST");
     expect(posts).toHaveLength(1); expect(posts[0].init?.body).toBeUndefined();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
-    expect(refundTotals().getByText("Total requerido por el servidor").nextElementSibling).toHaveTextContent(formatRequestCurrency(200));
+    expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(200));
     expect(refundTotals().getByText("Total registrado").nextElementSibling).toHaveTextContent(formatRequestCurrency(0));
     expect(screen.getByText("Aún no hay comprobantes agregados al informe.")).toBeInTheDocument();
   });
@@ -453,7 +454,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     const onReadinessChange = vi.fn();
     const view = render(<StructuredRenditionReportCard request={globalRequest()} onReadinessChange={onReadinessChange} />);
     await screen.findByRole("region", { name: "Devolución global" });
-    await waitFor(() => expect(refundTotals().getByText("Total requerido por el servidor").nextElementSibling).toHaveTextContent(formatRequestCurrency(allZero ? 1300 : 300)));
+    await waitFor(() => expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(allZero ? 1300 : 300)));
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     fixture.setReport({ ...current, status: "EXPORTED", settlement_report_document_id: "generated" });
     view.rerender(<StructuredRenditionReportCard request={globalRequest()} refreshSignal={1} onReadinessChange={onReadinessChange} />);
@@ -471,7 +472,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     fixture.setRefund(refundRead(current, 1300));
     const view = render(<StructuredRenditionReportCard request={globalRequest()} />);
     await screen.findByRole("region", { name: "Devolución global" });
-    await waitFor(() => expect(refundTotals().getByText("Total requerido por el servidor").nextElementSibling).toHaveTextContent(formatRequestCurrency(1300)));
+    await waitFor(() => expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(1300)));
     expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     expect(refundTotals().getByText("Total registrado").nextElementSibling).toHaveTextContent(formatRequestCurrency(0));
@@ -571,7 +572,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     fixture.setRefund(refundRead(current, 1300));
     render(<StructuredRenditionReportCard request={{ ...globalRequest(), requester_id: "actor" }} />);
     const amounts = await screen.findAllByLabelText(/^Importe asignado /);
-    expect(refundTotals().getByText("Total requerido por el servidor").nextElementSibling).toHaveTextContent(formatRequestCurrency(300));
+    expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(300));
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     for (const amount of amounts) expect(amount).toBeDisabled();
     expect(screen.getByText("Adjunta una constancia permanente elegible en el Paso 2 antes de registrar o modificar importes.")).toBeInTheDocument();
