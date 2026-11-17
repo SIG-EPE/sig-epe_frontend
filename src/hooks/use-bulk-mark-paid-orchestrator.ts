@@ -479,7 +479,7 @@ export function createBulkMarkPaidOrchestrator(
               !lease.leaseToken ||
               !Number.isSafeInteger(lease.assignmentVersion)
             )
-              throw new Error("La sesión PAYMENT adquirida no es válida.");
+              throw new Error("La sesión de pago adquirida no es válida.");
             leases.push(lease);
           } catch (error) {
             failedCommand = command;
@@ -502,7 +502,7 @@ export function createBulkMarkPaidOrchestrator(
             errorMessage:
               leaseError instanceof Error
                 ? leaseError.message
-                : "No se pudo adquirir la sesión PAYMENT.",
+                : "No se pudo adquirir la sesión de pago.",
           });
           update({
             type: BULK_MARK_PAID_RUN_ACTION.PATCH,

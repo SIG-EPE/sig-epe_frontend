@@ -105,7 +105,7 @@ function getStatusLabel(status: string): string {
     return "Respuesta no confirmada";
   if (status === BULK_MARK_PAID_ITEM_STATUS.CANCELLED) return "No iniciada";
   if (status === BULK_MARK_PAID_ITEM_STATUS.ACQUIRING)
-    return "Preparando sesión PAYMENT";
+    return "Preparando sesión de pago";
   if (status === BULK_MARK_PAID_ITEM_STATUS.SUBMITTING)
     return "Esperando respuesta del servidor";
   return "Pendiente";
@@ -181,7 +181,7 @@ export function BulkMarkPaidModal({
     let prepared = leaseCacheRef.current.get(command.requestId);
     if (!prepared) {
       if (!prepareItems)
-        throw new Error("No se pudo preparar la sesión PAYMENT.");
+        throw new Error("No se pudo preparar la sesión de pago.");
       const leases = await prepareItems(requests);
       leaseCacheRef.current = new Map(
         leases.map((lease) => [lease.request_id, lease]),

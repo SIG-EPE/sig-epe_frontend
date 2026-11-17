@@ -527,7 +527,7 @@ export function PaymentQueuePage() {
       })
     ) {
       toast.error(
-        "No se pudo establecer una sesión PAYMENT vigente. Actualiza la cola y vuelve a intentar.",
+        "No se pudo establecer una sesión de pago vigente. Actualiza la cola y vuelve a intentar.",
       );
       await leaseSet.release(request.id);
       await activeQueue.refetch();
@@ -549,7 +549,7 @@ export function PaymentQueuePage() {
       !canOperateAssignedGiofWork(work, user?.id)
     ) {
       toast.error(
-        "Este pago no tiene una asignación PAYMENT vigente para tu usuario. Actualiza la cola.",
+        "Este pago no tiene una asignación de pago vigente para tu usuario. Actualiza la cola.",
       );
       await activeQueue.refetch({ force: true });
       return;
@@ -566,7 +566,7 @@ export function PaymentQueuePage() {
         })
       ) {
         throw new Error(
-          "No se pudo establecer una sesión PAYMENT vigente. Actualiza la cola.",
+          "No se pudo establecer una sesión de pago vigente. Actualiza la cola.",
         );
       }
       setRejectionRequest(request);
@@ -641,7 +641,7 @@ export function PaymentQueuePage() {
         ownerId: user.id,
       })
     )
-      throw new Error("Sesión PAYMENT no vigente. Actualiza la cola.");
+      throw new Error("La sesión de pago ya no está vigente. Actualiza la cola.");
     return {
       requestId: current.id,
       assignmentVersion: Number(lease.assignmentVersion),
@@ -743,7 +743,7 @@ export function PaymentQueuePage() {
     );
     if (!operationalContext) {
       toast.error(
-        "Este pago no tiene un contexto PAYMENT vigente. Actualiza la cola.",
+        "Este pago no tiene un contexto de pago vigente. Actualiza la cola.",
       );
       return;
     }
@@ -762,7 +762,7 @@ export function PaymentQueuePage() {
           })
         ) {
           throw new Error(
-            "No se pudo establecer una sesión PAYMENT vigente. Actualiza la cola.",
+            "No se pudo establecer una sesión de pago vigente. Actualiza la cola.",
           );
         }
       } catch (error) {

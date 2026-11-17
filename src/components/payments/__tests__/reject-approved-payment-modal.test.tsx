@@ -330,9 +330,9 @@ describe("RejectApprovedPaymentModal", () => {
 
     await user.click(screen.getByRole("button", { name: "Rechazar pago" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "La sesión PAYMENT no está vigente",
-    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("La sesión de pago no está vigente");
+    expect(alert).not.toHaveTextContent("PAYMENT");
     expect(reason).toHaveValue("Cuenta cerrada");
     expect(props.onFailureRefresh).toHaveBeenCalledWith(expect.any(Error));
     expect(mocks.rejectApprovedPayment).not.toHaveBeenCalled();

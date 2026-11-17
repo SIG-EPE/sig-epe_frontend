@@ -197,7 +197,7 @@ export function RejectApprovedPaymentModal({
       request.payment?.status !== REQUEST_PAYMENT_STATUS.REGISTERED)) return;
     if (!bankIntent && !lease) {
       const error = new Error(
-        "La sesión PAYMENT no está vigente. Actualiza la cola y vuelve a intentar.",
+        "La sesión de pago no está vigente. Actualiza la cola y vuelve a intentar.",
       );
       setSubmitError(error.message);
       await onFailureRefresh?.(error);
