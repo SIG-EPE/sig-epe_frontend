@@ -875,7 +875,6 @@ function GiofManagerBulkAssignmentBar({
   onSuccess,
 }: GiofManagerBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
-  const [selfOpen, setSelfOpen] = useState(false);
   const [targetId, setTargetId] = useState("");
   const [note, setNote] = useState("");
   const [blockers, setBlockers] = useState<GiofAssignmentBlocker[]>([]);
@@ -896,10 +895,10 @@ function GiofManagerBulkAssignmentBar({
       : null;
 
   useEffect(() => {
-    if (!open && !selfOpen) return;
+    if (!open) return;
     setBlockers([]);
     setError(null);
-  }, [open, selfOpen]);
+  }, [open]);
 
   useEffect(() => {
     if (open && assignees.error)
@@ -939,7 +938,6 @@ function GiofManagerBulkAssignmentBar({
           `${result.changed} trabajo${result.changed === 1 ? "" : "s"} asignado${result.changed === 1 ? "" : "s"}${isSelf ? " a ti" : ""}.`,
         );
       setOpen(false);
-      setSelfOpen(false);
       setTargetId("");
       setNote("");
       onClear();
@@ -955,7 +953,8 @@ function GiofManagerBulkAssignmentBar({
     }
   }
 
-  // Lista y avisos compartidos por los dos diálogos de esta barra.
+  // La lista va en el diálogo de asignar. Los avisos van en ese diálogo o, como
+  // «Asignarme» se hace en un clic y no abre ventana, en la propia barra.
   const selectedList = (
     <div className="max-h-40 overflow-y-auto rounded-md border p-2 text-sm">
       {items.map((item) => (
@@ -1000,72 +999,37 @@ function GiofManagerBulkAssignmentBar({
 
   return (
     <div
-      className="mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+      className="mb-4 space-y-3 rounded-md border bg-muted/40 p-3"
       data-testid="giof-bulk-assignment-bar"
     >
-      <p className="text-sm">
-        {items.length} seleccionado{items.length === 1 ? "" : "s"} para
-        asignación del mismo pool.
-      </p>
-      <div className="flex gap-2">
-        <Button type="button" variant="outline" onClick={onClear}>
-          Limpiar
-        </Button>
-        {selfTargetId && (
-          <Button
-            type="button"
-            onClick={() => setSelfOpen(true)}
-            disabled={items.length > 50}
-          >
-            Asignarme
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm">
+          {items.length} seleccionado{items.length === 1 ? "" : "s"} para
+          asignación del mismo pool.
+        </p>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" onClick={onClear}>
+            Limpiar
           </Button>
-        )}
-        <Button
-          type="button"
-          onClick={() => setOpen(true)}
-          disabled={items.length > 50}
-        >
-          Asignar / reasignar
-        </Button>
-      </div>
-      <Dialog
-        open={selfOpen}
-        onOpenChange={(nextOpen) => {
-          if (!isSubmitting) setSelfOpen(nextOpen);
-        }}
-      >
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Asignarme trabajo seleccionado</DialogTitle>
-            <DialogDescription>
-              Quedarás como responsable de {items.length} trabajo
-              {items.length === 1 ? "" : "s"}. La operación es todo-o-nada: si
-              alguno está bloqueado, no se asigna ninguno.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            {selectedList}
-            {feedback}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setSelfOpen(false)}
-              disabled={isSubmitting}
-            >
-              Cancelar
-            </Button>
+          {selfTargetId && (
             <Button
               type="button"
               onClick={() => void submit(selfTargetId, true)}
-              disabled={isSubmitting || items.length < 1 || items.length > 50}
+              disabled={isSubmitting || items.length > 50}
             >
-              {isSubmitting ? "Asignando..." : "Confirmar asignación"}
+              {isSubmitting ? "Asignando..." : "Asignarme"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          )}
+          <Button
+            type="button"
+            onClick={() => setOpen(true)}
+            disabled={isSubmitting || items.length > 50}
+          >
+            Asignar / reasignar
+          </Button>
+        </div>
+      </div>
+      {!open && feedback}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>

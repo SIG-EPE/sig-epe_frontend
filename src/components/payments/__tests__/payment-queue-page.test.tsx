@@ -2096,8 +2096,8 @@ describe("payment pending queue action", () => {
         render(<PaymentQueuePage />);
 
         await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+        // «Asignarme» de la Manager asigna en un clic, sin ventana de confirmación.
         await user.click(screen.getByRole("button", { name: "Asignarme" }));
-        await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
 
         await waitFor(() =>
           expect(bulkAssignGiofWork).toHaveBeenCalledExactlyOnceWith({

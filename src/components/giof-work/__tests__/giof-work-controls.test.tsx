@@ -72,6 +72,14 @@ const bulkSelfUi = vi.hoisted(() => ({
   },
 }));
 
+const toastMock = vi.hoisted(() => ({
+  success: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({ toast: toastMock }));
+
 vi.mock("@/hooks/use-giof-work", () => ({
   registerGiofClaimableRefetch: vi.fn(() => vi.fn()),
   bulkAssignGiofWork: vi.fn(),
@@ -438,7 +446,7 @@ describe("controles GIOF", () => {
       );
     }
 
-    it("asigna la selección a la propia Manager con las versiones esperadas", async () => {
+    it("asigna la selección a la propia Manager en un clic y avisa con un toast", async () => {
       claimUi.roleCode = "GIOF_MANAGER";
       claimUi.userId = managerSelf.id;
       claimUi.assignees = [TARGET_GESTOR, managerSelf];
@@ -453,14 +461,10 @@ describe("controles GIOF", () => {
       renderManagerBar(onClear, onSuccess);
 
       await user.click(screen.getByRole("button", { name: "Asignarme" }));
-      expect(
-        screen.getByRole("dialog", { name: "Asignarme trabajo seleccionado" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("Responsable")).not.toBeInTheDocument();
-      expect(bulkAssignGiofWork).not.toHaveBeenCalled();
-      await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
 
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       await waitFor(() => expect(bulkAssignGiofWork).toHaveBeenCalledTimes(1));
+      expect(toastMock.success).toHaveBeenCalledWith("2 trabajos asignados a ti.");
       const payload = vi.mocked(bulkAssignGiofWork).mock.calls[0]?.[0];
       expect(payload).toEqual({
         pool: GIOF_WORK_POOL.PAYMENT,
@@ -472,9 +476,27 @@ describe("controles GIOF", () => {
       });
       await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
       expect(onClear).toHaveBeenCalledTimes(1);
+    });
+
+    it("si la asignación falla, muestra el motivo en la barra y conserva la selección", async () => {
+      claimUi.roleCode = "GIOF_MANAGER";
+      claimUi.userId = managerSelf.id;
+      claimUi.assignees = [TARGET_GESTOR, managerSelf];
+      vi.mocked(bulkAssignGiofWork).mockRejectedValueOnce(
+        new Error("Otra persona tomó uno de los trabajos. Actualiza la lista."),
+      );
+      const onClear = vi.fn();
+      const user = userEvent.setup();
+      renderManagerBar(onClear);
+
+      await user.click(screen.getByRole("button", { name: "Asignarme" }));
+
       expect(
-        screen.queryByRole("dialog", { name: "Asignarme trabajo seleccionado" }),
-      ).not.toBeInTheDocument();
+        await screen.findByRole("alert"),
+      ).toHaveTextContent("Otra persona tomó uno de los trabajos. Actualiza la lista.");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(toastMock.success).not.toHaveBeenCalled();
+      expect(onClear).not.toHaveBeenCalled();
     });
 
     it("no lo ofrece a la Manager que no figura entre los responsables asignables", () => {
