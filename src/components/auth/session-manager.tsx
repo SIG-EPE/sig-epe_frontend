@@ -1,19 +1,25 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
 
 import { api, ApiRequestError } from "@/lib/api-client";
 import { readAccessTokenExpiry } from "@/lib/auth-token-expiry";
-import { refreshSession } from "@/lib/auth/refresh-session";
-import { buildLoginPathForCurrentLocation } from "@/lib/auth/return-to";
+import { REFRESH_OUTCOME, renewSession } from "@/lib/auth/refresh-session";
 import {
-  clearClientAuthSession,
-  getAccessTokenFromCookie,
-  normalizeAuthUser,
-} from "@/lib/auth/session-sync";
+  endClientSession,
+  isAccessTokenUsable,
+  SESSION_ERROR_CODE,
+  settleRefreshOutcome,
+} from "@/lib/auth/session-end";
+import { SESSION_END_REASON, useSessionStatus } from "@/lib/auth/session-status";
+import { getAccessTokenFromCookie, normalizeAuthUser } from "@/lib/auth/session-sync";
 import { useAuthStore } from "@/stores/auth-store";
 import type { LoginResponse } from "@/types/auth";
+
+// -------------------------------------------------------
+// SessionManager: hidrata la sesión y la renueva antes de que venza.
+// No redirige: el final de la sesión lo muestra AuthGate.
+// -------------------------------------------------------
 
 const PROACTIVE_REFRESH_WINDOW_MS = 60 * 1000;
 const MIN_REFRESH_DELAY_MS = 5 * 1000;
@@ -42,16 +48,40 @@ function isAccessNearExpiry(accessTokenExpiresAt: string | null): boolean {
   return expiresAt - Date.now() <= PROACTIVE_REFRESH_WINDOW_MS;
 }
 
+// Renovación con la sesión abierta: se conserva mientras el token siga sirviendo.
+function renewActiveSession(): void {
+  void renewSession({ reason: "proactive" }).then((result) => {
+    settleRefreshOutcome(result, { accessTokenUsable: isAccessTokenUsable() });
+  });
+}
+
 export function SessionManager({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
   const accessTokenExpiresAt = useAuthStore((state) => state.accessTokenExpiresAt);
   const setAuth = useAuthStore((state) => state.setAuth);
   const setLoading = useAuthStore((state) => state.setLoading);
+  const hydrationAttempt = useSessionStatus((state) => state.hydrationAttempt);
 
   useEffect(() => {
     let cancelled = false;
+
+    // No se pudo confirmar la sesión por un problema del servidor o de la red:
+    // se ofrece reintentar en vez de mandar al login (el middleware devolvería aquí).
+    function showConnectionProblem() {
+      useSessionStatus.getState().markHydrationFailed();
+      setLoading(false);
+    }
+
+    async function renewOnEntry() {
+      const result = await renewSession({ reason: "hydrate" });
+      if (cancelled) return;
+      if (result.outcome === REFRESH_OUTCOME.UNAVAILABLE) {
+        showConnectionProblem();
+        return;
+      }
+      settleRefreshOutcome(result, { accessTokenUsable: false });
+    }
 
     async function hydrateSession() {
       if (user && accessToken) {
@@ -59,19 +89,16 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // Una sesión que ya terminó no se vuelve a intentar sola: espera el nuevo login.
+      if (useSessionStatus.getState().ended) {
+        setLoading(false);
+        return;
+      }
+
       const cookieToken = getAccessTokenFromCookie();
 
       if (!cookieToken) {
-        try {
-          await refreshSession({ reason: "hydrate" });
-        } catch {
-          if (!cancelled) {
-            clearClientAuthSession();
-            router.replace(
-              buildLoginPathForCurrentLocation() as Parameters<typeof router.replace>[0],
-            );
-          }
-        }
+        await renewOnEntry();
         return;
       }
 
@@ -96,16 +123,14 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
 
         if (error instanceof ApiRequestError && error.status === 401) {
-          try {
-            await refreshSession({ reason: "hydrate" });
-          } catch {
-            clearClientAuthSession();
-            router.replace(
-              buildLoginPathForCurrentLocation() as Parameters<typeof router.replace>[0],
-            );
-          }
+          // La API ya intentó renovar; su código dice cómo terminó.
+          if (error.body.code === SESSION_ERROR_CODE.UNAVAILABLE) showConnectionProblem();
+          else endClientSession(SESSION_END_REASON.REJECTED);
+        } else if (error instanceof ApiRequestError && error.status === 403) {
+          endClientSession(SESSION_END_REASON.REJECTED);
         } else {
-          setLoading(false);
+          // S2: sin respuesta válida no se borra la cookie ni se redirige.
+          showConnectionProblem();
         }
       }
     }
@@ -115,22 +140,18 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, router, setAuth, setLoading, user]);
+  }, [accessToken, setAuth, setLoading, user, hydrationAttempt]);
 
   useEffect(() => {
     if (!user) return undefined;
 
-    const timer = window.setTimeout(() => {
-      refreshSession({ reason: "proactive" }).catch(() => {
-        clearClientAuthSession();
-        router.replace(
-          buildLoginPathForCurrentLocation() as Parameters<typeof router.replace>[0],
-        );
-      });
-    }, Math.max(getRefreshDelay(accessTokenExpiresAt), MIN_REFRESH_DELAY_MS));
+    const timer = window.setTimeout(
+      renewActiveSession,
+      Math.max(getRefreshDelay(accessTokenExpiresAt), MIN_REFRESH_DELAY_MS),
+    );
 
     return () => window.clearTimeout(timer);
-  }, [accessTokenExpiresAt, router, user]);
+  }, [accessTokenExpiresAt, user]);
 
   useEffect(() => {
     function handleVisibilityChange() {
@@ -138,17 +159,12 @@ export function SessionManager({ children }: { children: React.ReactNode }) {
       if (!useAuthStore.getState().user) return;
       if (!isAccessNearExpiry(useAuthStore.getState().accessTokenExpiresAt)) return;
 
-      refreshSession({ reason: "proactive" }).catch(() => {
-        clearClientAuthSession();
-        router.replace(
-          buildLoginPathForCurrentLocation() as Parameters<typeof router.replace>[0],
-        );
-      });
+      renewActiveSession();
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [router]);
+  }, []);
 
   return <>{children}</>;
 }

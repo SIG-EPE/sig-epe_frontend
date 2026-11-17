@@ -1,10 +1,11 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthGate } from "@/components/auth/auth-gate";
 import { RouteAccessGuard } from "@/components/auth/route-access-guard";
 import { SessionManager } from "@/components/auth/session-manager";
 import { useRequests } from "@/hooks/use-requests";
+import { useSessionStatus } from "@/lib/auth/session-status";
 import { clearQueryCache } from "@/lib/query-cache";
 import { useAuthStore } from "@/stores/auth-store";
 import type { BackendAuthUser } from "@/types/auth";
@@ -87,6 +88,7 @@ describe("entrada a la app: cada recurso se pide una sola vez", () => {
     mockReplace.mockReset();
     window.history.replaceState(null, "", "/requests?scope=mine");
     clearQueryCache();
+    useSessionStatus.getState().reset();
     // Estado de una pestaña recién cargada: el store vive solo en memoria.
     useAuthStore.setState({ user: null, accessToken: null, accessTokenExpiresAt: null, sessionExpiresAt: null, isLoading: true });
     document.cookie = `access_token=${syntheticAccessToken(ENTRY_TIME.getTime() + ACCESS_TTL_MS)}; path=/`;
@@ -145,7 +147,7 @@ describe("entrada a la app: cada recurso se pide una sola vez", () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it("si el refresh falla, limpia la sesión y manda al login conservando la ruta", async () => {
+  it("si el refresh es rechazado, limpia la sesión y el final suave lleva al login conservando la ruta", async () => {
     renderProtectedListPage();
     await advance(0);
     await advance(0);
@@ -157,6 +159,10 @@ describe("entrada a la app: cada recurso se pide una sola vez", () => {
     await advance(ACCESS_TTL_MS);
 
     expect(useAuthStore.getState().user).toBeNull();
+    // Sin recarga ni redirección automática: la página explica qué pasó.
+    expect(mockReplace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Volver a iniciar sesión" }));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith("/login?returnTo=%2Frequests%3Fscope%3Dmine");
   });
 });

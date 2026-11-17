@@ -7,14 +7,16 @@ const {
   mockSetAuth,
   mockSetLoading,
   mockGetAccessTokenFromCookie,
-  mockRefreshSession,
+  mockRenewSession,
+  mockClearClientAuthSession,
 } = vi.hoisted(() => ({
   mockPost: vi.fn(),
   mockGet: vi.fn(),
   mockSetAuth: vi.fn(),
   mockSetLoading: vi.fn(),
   mockGetAccessTokenFromCookie: vi.fn(),
-  mockRefreshSession: vi.fn(),
+  mockRenewSession: vi.fn(),
+  mockClearClientAuthSession: vi.fn(),
 }));
 
 vi.mock("@/stores/auth-store", () => ({
@@ -38,7 +40,7 @@ vi.mock("@/lib/api-client", () => ({
     get: mockGet,
   },
   ApiRequestError: class ApiRequestError extends Error {
-    constructor(public status: number) {
+    constructor(public status: number, public body: { code?: string } = {}) {
       super(`status-${status}`);
       this.name = "ApiRequestError";
     }
@@ -46,12 +48,18 @@ vi.mock("@/lib/api-client", () => ({
 }));
 
 vi.mock("@/lib/auth/session-sync", () => ({
+  clearClientAuthSession: mockClearClientAuthSession,
   getAccessTokenFromCookie: mockGetAccessTokenFromCookie,
   normalizeAuthUser: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/refresh-session", () => ({
-  refreshSession: mockRefreshSession,
+  REFRESH_OUTCOME: { RENEWED: "renewed", REJECTED: "rejected", UNAVAILABLE: "unavailable", CANCELLED: "cancelled" },
+  renewSession: mockRenewSession,
+}));
+
+vi.mock("@/lib/auth/session-end", () => ({
+  SESSION_ERROR_CODE: { REJECTED: "SESSION_REJECTED", UNAVAILABLE: "SESSION_UNAVAILABLE" },
 }));
 
 import { AuthHydrationProvider } from "@/components/auth/auth-hydration-provider";
@@ -98,7 +106,7 @@ describe("AuthHydrationProvider", () => {
       },
     };
 
-    mockRefreshSession.mockResolvedValue(refreshResponse);
+    mockRenewSession.mockResolvedValue({ outcome: "renewed", data: refreshResponse });
 
     render(
       <AuthHydrationProvider>
@@ -109,12 +117,12 @@ describe("AuthHydrationProvider", () => {
     expect(screen.queryByText("protected content")).not.toBeInTheDocument();
 
     await waitFor(() => {
-      expect(mockRefreshSession).toHaveBeenCalledWith({ reason: "hydrate" });
+      expect(mockRenewSession).toHaveBeenCalledWith({ reason: "hydrate" });
     });
   });
 
-  it("stops loading when refresh continuity also fails", async () => {
-    mockRefreshSession.mockRejectedValue(new Error("refresh failed"));
+  it("stops loading and clears the session when refresh continuity is rejected", async () => {
+    mockRenewSession.mockResolvedValue({ outcome: "rejected" });
 
     render(
       <AuthHydrationProvider>
@@ -125,5 +133,43 @@ describe("AuthHydrationProvider", () => {
     await waitFor(() => {
       expect(mockSetLoading).toHaveBeenCalledWith(false);
     });
+    expect(mockClearClientAuthSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("una falla pasajera deja de cargar sin borrar las cookies de la sesión", async () => {
+    mockRenewSession.mockResolvedValue({ outcome: "unavailable" });
+    document.cookie = "access_token=; path=/; max-age=0";
+    document.cookie = "refresh_token=sintetico; path=/";
+
+    render(
+      <AuthHydrationProvider>
+        <div>protected content</div>
+      </AuthHydrationProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockSetLoading).toHaveBeenCalledWith(false);
+    });
+    expect(mockClearClientAuthSession).not.toHaveBeenCalled();
+    expect(document.cookie).toContain("refresh_token=sintetico");
+    document.cookie = "refresh_token=; path=/; max-age=0";
+  });
+
+  it("con cookie, un 401 de /auth/me ya renovado por la API no dispara otro refresh", async () => {
+    mockGetAccessTokenFromCookie.mockReturnValue("token-vencido");
+    const { ApiRequestError } = await import("@/lib/api-client");
+    mockGet.mockRejectedValue(new ApiRequestError(401, { code: "SESSION_REJECTED", message: "Session expired" } as never));
+
+    render(
+      <AuthHydrationProvider>
+        <div>protected content</div>
+      </AuthHydrationProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockSetLoading).toHaveBeenCalledWith(false);
+    });
+    expect(mockRenewSession).not.toHaveBeenCalled();
+    expect(mockClearClientAuthSession).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,9 +6,11 @@ import { Loader2 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { readAccessTokenExpiry } from "@/lib/auth-token-expiry";
-import { refreshSession } from "@/lib/auth/refresh-session";
+import { REFRESH_OUTCOME, renewSession } from "@/lib/auth/refresh-session";
+import { SESSION_ERROR_CODE } from "@/lib/auth/session-end";
 import type { LoginResponse } from "@/types/auth";
 import {
+  clearClientAuthSession,
   getAccessTokenFromCookie,
   normalizeAuthUser,
 } from "@/lib/auth/session-sync";
@@ -39,6 +41,13 @@ function clearSessionCookiesInBrowser(): void {
     document.cookie = `${name}=; path=/; max-age=0; SameSite=Strict`;
     document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
   }
+}
+
+// Sesión rechazada por el servidor: se borran las cookies del navegador; el middleware
+// se encarga de la siguiente navegación.
+function clearRejectedSession(): void {
+  clearClientAuthSession();
+  clearSessionCookiesInBrowser();
 }
 
 function isSsoLoginRequest(): boolean {
@@ -83,17 +92,11 @@ export function AuthHydrationProvider({
 
       // No access cookie — try refresh continuity before giving up
       if (!cookieToken) {
-        try {
-          await refreshSession({ reason: "hydrate" });
-
-          if (cancelled) return;
-        } catch {
-          if (!cancelled) {
-            clearSessionCookiesInBrowser();
-            setLoading(false);
-          }
-        }
-
+        const result = await renewSession({ reason: "hydrate" });
+        if (cancelled || result.outcome === REFRESH_OUTCOME.RENEWED) return;
+        // Solo un rechazo borra las cookies; una falla pasajera las conserva.
+        if (result.outcome === REFRESH_OUTCOME.REJECTED) clearRejectedSession();
+        setLoading(false);
         return;
       }
 
@@ -110,19 +113,10 @@ export function AuthHydrationProvider({
       } catch (error) {
         if (cancelled) return;
 
-        // 401 → try silent refresh before giving up
+        // 401: la API ya intentó renovar; su código dice si fue un rechazo.
         if (error instanceof ApiRequestError && error.status === 401) {
-          try {
-            await refreshSession({ reason: "hydrate" });
-
-            if (cancelled) return;
-          } catch {
-            // Refresh also failed — session truly expired; middleware redirects
-            if (!cancelled) {
-              clearSessionCookiesInBrowser();
-              setLoading(false);
-            }
-          }
+          if (error.body.code !== SESSION_ERROR_CODE.UNAVAILABLE) clearRejectedSession();
+          setLoading(false);
         } else {
           // 403 / network / unexpected error — stop loading, don't redirect
           if (!cancelled) {
