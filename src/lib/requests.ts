@@ -2545,9 +2545,13 @@ export function getRenditionNextStepGuidance(
     currentUserId === request.requester_id;
 
   if (isRequester && requesterCta) {
+    // El solicitante no tiene la Bandeja de Rendiciones: se lo guía con el botón que ve en esta ficha.
+    const prepares = requesterCta.canStartNew || requesterCta.state === ADVANCE_SETTLEMENT_CTA_STATE.CONTINUE_EDITABLE;
     return {
       title: "Siguiente paso: preparar rendición",
-      description: `Debes preparar la rendición de este anticipo desde Bandeja de Rendiciones o con la acción ${requesterCta.label}. GIOF la revisará cuando la envíes.`,
+      description: prepares
+        ? `Prepara tu rendición con el botón "${requesterCta.label}". Cuando la envíes, Finanzas (GIOF) la revisará.`
+        : "Ya enviaste tu rendición. Finanzas (GIOF) la está revisando.",
       actionLabel: requesterCta.label,
       action: requesterCta.href
         ? RENDITION_NEXT_STEP_ACTION.NAVIGATE
@@ -2606,12 +2610,40 @@ export function getPaymentRequestRenditionStatus(
   ]);
   if (activeSettlement) return RENDITION_STATUS.IN_REVIEW;
 
-  const dueTime = getDateOnlyTime(request.scheduled_rendition_at);
-  const todayTime = getDateOnlyTime(new Date().toISOString());
-  if (dueTime !== null && todayTime !== null && dueTime < todayTime)
-    return RENDITION_STATUS.OVERDUE;
+  if (isRenditionDueDatePast(request)) return RENDITION_STATUS.OVERDUE;
 
   return RENDITION_STATUS.PENDING;
+}
+
+function isRenditionDueDatePast(
+  request: Pick<PaymentRequest, "scheduled_rendition_at">,
+): boolean {
+  const dueTime = getDateOnlyTime(request.scheduled_rendition_at);
+  const todayTime = getDateOnlyTime(new Date().toISOString());
+  return dueTime !== null && todayTime !== null && dueTime < todayTime;
+}
+
+/** Estado de la rendición en la ficha del anticipo: un borrador está en preparación, no en revisión. */
+export function getPaymentRequestRenditionStatusLabel(
+  request: Pick<
+    PaymentRequest,
+    "request_type" | "status" | "scheduled_rendition_at" | "advanceSettlements"
+  >,
+): string | null {
+  const status = getPaymentRequestRenditionStatus(request);
+  if (!status) return null;
+  const draft = status === RENDITION_STATUS.IN_REVIEW
+    && getActiveAdvanceSettlement(request)?.status === REQUEST_STATUS.DRAFT;
+  if (!draft) return getRenditionStatusLabel(status);
+  // Un borrador vencido se muestra «Vencida»: el plazo pesa más que la preparación.
+  return isRenditionDueDatePast(request)
+    ? getRenditionStatusLabel(RENDITION_STATUS.OVERDUE)
+    : formatRequestStatus(REQUEST_STATUS.DRAFT, { surface: REQUEST_STATUS_SURFACE.RENDITION_LIFECYCLE });
+}
+
+/** GIOF, Administración y Auditoría ven los intentos técnicos; el solicitante solo lo que debe resolver. */
+export function canSeeRenditionOperationalDetails(roleCode: string | null | undefined): boolean {
+  return isGiofOperationalRole(roleCode) || isOversightRole(roleCode);
 }
 
 export function canStartAdvanceSettlement(

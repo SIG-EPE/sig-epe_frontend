@@ -36,13 +36,13 @@ import {
   getPaymentRexanStatusLabel,
   getRegisteredPartyDisplay,
   getRegisteredPartyDocumentLabel,
-  getPaymentRequestRenditionStatus,
+  getPaymentRequestRenditionStatusLabel,
+  canSeeRenditionOperationalDetails,
   getRequestDocumentDisplayName,
   getRequestDisplayCode,
   getRenditionNextStepGuidance,
   getPlanningLineDisplay,
   getPlanningLineSummary,
-  getRenditionStatusLabel,
   getReturnProofDocuments,
   getRexanOutcomeBadgeTone,
   getRexanOutcomeDescription,
@@ -410,7 +410,8 @@ export function RequestDetailPage() {
   const createdByDisplayName = getPaymentRequestCreatorDisplayName(request);
   const registeredPartyDisplay = getRegisteredPartyDisplay(request);
   const registeredPartyDocument = getRegisteredPartyDocumentLabel(request);
-  const renditionStatus = getPaymentRequestRenditionStatus(request);
+  const renditionStatusLabel = getPaymentRequestRenditionStatusLabel(request);
+  const showsRenditionOperations = canSeeRenditionOperationalDetails(roleCode);
   const editHref = `${ROUTES.REQUESTS}/${request.id}/edit`;
   const isAdvanceSettlement = request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT;
   const canUseManualReference =
@@ -720,7 +721,7 @@ export function RequestDetailPage() {
             <div className="grid gap-2 text-sm sm:grid-cols-2">
               <div>
                 <p className="text-xs text-muted-foreground">Estado de rendición</p>
-                <p className="font-medium">{renditionStatus ? getRenditionStatusLabel(renditionStatus) : "—"}</p>
+                <p className="font-medium">{renditionStatusLabel ?? "—"}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Fecha límite de rendición</p>
@@ -744,7 +745,13 @@ export function RequestDetailPage() {
         </Card>
       )}
 
-      {request.rexan_activation && (
+      {request.rexan_activation?.status === "FAILED" && !showsRenditionOperations && (
+        <Alert variant="destructive">
+          <AlertDescription>No pudimos preparar tu rendición. Avisa a Finanzas (GIOF) para que la vuelva a intentar.</AlertDescription>
+        </Alert>
+      )}
+
+      {request.rexan_activation && showsRenditionOperations && (
         <Card data-testid="rexan-activation-state-card">
           <CardHeader><CardTitle>Activación de rendición</CardTitle></CardHeader>
           <CardContent className="grid gap-3 text-sm sm:grid-cols-4">
@@ -779,7 +786,7 @@ export function RequestDetailPage() {
         </Card>
       )}
 
-      {request.payment?.drive_projection_status && (
+      {request.payment?.drive_projection_status && showsRenditionOperations && (
         <Card data-testid="drive-payment-projection-state-card">
           <CardHeader><CardTitle>Archivo contable en Drive</CardTitle></CardHeader>
           <CardContent className="grid gap-3 text-sm sm:grid-cols-4">

@@ -393,6 +393,63 @@ describe("RequestDetailPage inicio de rendición por rol", () => {
   });
 });
 
+describe("RequestDetailPage rendición del solicitante", () => {
+  beforeEach(() => { vi.clearAllMocks(); mocks.query = ""; });
+  afterEach(() => { mocks.role = "SOLICITANTE_EPE"; });
+
+  function paidAdvance(overrides: Partial<RequestDetail> = {}): RequestDetail {
+    return makeRequest({ request_type: REQUEST_TYPE.ADVANCE, status: "PAID", currency: "PEN", requester_id: "user-1",
+      scheduled_rendition_at: "2099-12-31", ...overrides });
+  }
+  const draftSettlement = { id: "settlement-1", request_code: "REXAN-1", sequential_number: null, request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+    status: "DRAFT" as const, requested_amount: 100, currency: "PEN" as const, concept: "Rendición", requester_id: "user-1", created_at: "2026-05-01T10:00:00Z" };
+
+  it("muestra un borrador como «En preparación» y explica el botón que ve el solicitante", () => {
+    loadRequest(paidAdvance({ advanceSettlements: [draftSettlement] }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText("En preparación")).toBeInTheDocument();
+    expect(screen.queryByText("En revisión")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continuar rendición" })).toBeInTheDocument();
+    expect(screen.getByText('Prepara tu rendición con el botón "Continuar rendición". Cuando la envíes, Finanzas (GIOF) la revisará.')).toBeInTheDocument();
+    expect(screen.queryByText(/Bandeja de Rendiciones/)).not.toBeInTheDocument();
+  });
+
+  it("muestra «Vencida» antes que «En preparación» cuando el plazo pasó", () => {
+    loadRequest(paidAdvance({ scheduled_rendition_at: "2020-01-01", advanceSettlements: [draftSettlement] }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText("Vencida")).toBeInTheDocument();
+    expect(screen.queryByText("En preparación")).not.toBeInTheDocument();
+  });
+
+  const technical = {
+    rexan_activation: { job_id: "job-1", status: "RETRYING" as const, attempt_count: 2, next_attempt_at: "2026-07-26T18:00:00.000Z" },
+    payment: makePayment({ drive_projection_status: "PENDING", drive_projection_attempt_count: 1, drive_projection_max_attempts: 5 }),
+  };
+
+  it("oculta al solicitante los intentos técnicos de activación y de archivo en Drive", () => {
+    loadRequest(paidAdvance(technical));
+    render(<RequestDetailPage />);
+    expect(screen.queryByText("Activación de rendición")).not.toBeInTheDocument();
+    expect(screen.queryByText("Archivo contable en Drive")).not.toBeInTheDocument();
+    expect(screen.queryByText("Próximo intento")).not.toBeInTheDocument();
+  });
+
+  it("avisa al solicitante qué hacer si la activación falló", () => {
+    loadRequest(paidAdvance({ ...technical, rexan_activation: { ...technical.rexan_activation, status: "FAILED" } }));
+    render(<RequestDetailPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("No pudimos preparar tu rendición. Avisa a Finanzas (GIOF) para que la vuelva a intentar.");
+    expect(screen.queryByText("Próximo intento")).not.toBeInTheDocument();
+  });
+
+  it.each(["GIOF_GESTOR", "ADMIN_SISTEMA"])("%s sigue viendo los intentos técnicos", role => {
+    mocks.role = role;
+    loadRequest(paidAdvance({ ...technical, requester_id: "another-owner" }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText("Activación de rendición")).toBeInTheDocument();
+    expect(screen.getByText("Archivo contable en Drive")).toBeInTheDocument();
+  });
+});
+
 describe("RequestDetailPage error states", () => {
   beforeEach(() => {
     vi.clearAllMocks();
