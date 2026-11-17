@@ -428,7 +428,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     render(<StructuredRenditionReportCard request={globalRequest()} />);
     await screen.findByText("Resultado global: Coincide con el anticipo");
     const summary = within(screen.getByTestId("rendition-global-summary"));
-    expect(screen.getByText("No requiere devolución")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(summary.queryByText(/Pago|Devolución requerida/)).not.toBeInTheDocument();
     fireEvent.click((await checkboxes())[0]);
     expect(summary.getByText("Cambios pendientes de validación")).toBeInTheDocument();

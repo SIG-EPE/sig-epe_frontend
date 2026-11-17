@@ -2,6 +2,7 @@
 import { currentPaidPrincipal, globalRefundReportSource, hasKnownNoRefund } from "@/lib/global-refund";
 import { isRenditionCollectionReady } from "@/lib/rendition-resource-availability";
 import { eligibleRefundProof } from "@/lib/global-refund-draft";
+import { isRefundNotOwed } from "@/lib/settlement-preparation-vm";
 import { hasGuidedChecklistCoverage, readPersistedRefundProof, ROW_SOURCE_REVIEW_TITLE, type RenditionGuidedProjection, type RenditionGuidedSnapshot, type RefundDraftGuidance } from "@/lib/rendition-guided-preparation";
 
 import { useEffect, useId, useRef, useState, type ReactNode, type MutableRefObject } from "react";
@@ -996,7 +997,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         && globalRefundCurrent.coherence.accepted_rows_coherent && globalRefundCurrent.coherence.state === "COHERENT"),
       legacyBlocked: globalRefund.data?.legacy_blocked === true || Boolean(!globalRefundCurrent?.refund_id && lineBalanceCoverages.some(line => line.line_return)),
       reconciliationRequired: globalRefund.data?.reconciliation_required === true,
-      noRefundRequired: hasKnownNoRefund(globalRefundCurrent), required: globalRefundCurrent?.required ?? null,
+      noRefundRequired: hasKnownNoRefund(globalRefundCurrent), refundNotOwed: isRefundNotOwed(globalRefundCurrent),
+      required: globalRefundCurrent?.required ?? null,
       pending: globalRefundCurrent?.pending ?? null, currency: globalRefund.data?.currency ?? null,
       eligibleProofCount: globalRefundCurrent ? new Set(documents.filter(document =>
         eligibleRefundProof(document, request.id, "", globalRefundCurrent)

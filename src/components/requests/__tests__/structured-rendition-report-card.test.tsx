@@ -686,7 +686,7 @@ describe("StructuredRenditionReportCard", () => {
     const summary = within(screen.getByTestId("rendition-global-summary"));
     expect(summary.getByText(/Anticipo entregado:.*300/)).toBeInTheDocument();
     expect(summary.getByText(outcome === "EXACT" ? "Resultado global: Coincide con el anticipo" : "Resultado global: Exceso")).toBeInTheDocument();
-    expect(screen.getByText("No requiere devolución")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Seleccionar constancias generales/ })).not.toBeInTheDocument();
     if (outcome === "EXCESS") expect(summary.queryByText(/Coincide con el anticipo/)).not.toBeInTheDocument();
@@ -1209,7 +1209,7 @@ describe("StructuredRenditionReportCard", () => {
 
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    expect(screen.getByText("No requiere devolución")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled();
   });
 

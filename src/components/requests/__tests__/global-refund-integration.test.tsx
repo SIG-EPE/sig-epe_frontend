@@ -165,7 +165,7 @@ describe("C2a real structured card gateway", () => {
     render(<StructuredRenditionReportCard request={request()} />);
     const summary = screen.getByRole("region", { name: "Devolución global" });
     expect(summary).toHaveAttribute("aria-busy", "false");
-    expect(within(summary).getByText("No requiere devolución")).toBeInTheDocument();
+    expect(within(summary).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(saveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Registro de operaciones bancarias" })).not.toBeInTheDocument();
   });

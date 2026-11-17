@@ -34,6 +34,9 @@ export interface RenditionGuidedItem {
   documentId?: string;
 }
 
+/** Texto único cuando la rendición no deja dinero por devolver (EXACT o EXCESS). */
+export const NO_REFUND_OWED_MESSAGE = "No tienes que devolver dinero.";
+
 export interface RenditionGuidedFinance {
   loading: boolean;
   error: string | null;
@@ -42,6 +45,8 @@ export interface RenditionGuidedFinance {
   legacyBlocked: boolean;
   reconciliationRequired: boolean;
   noRefundRequired: boolean;
+  /** EXACT o EXCESS sin depósitos guardados, aunque falte revisar gastos: no se habla de devolución. */
+  refundNotOwed?: boolean;
   required: string | null;
   pending: string | null;
   currency: string | null;
@@ -156,7 +161,8 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
   // Un archivo guardado sigue acreditado; su ausencia no exige devolución si
   // todavía no se conoce el resultado financiero (puede ser EXACT).
   const proofCount = !financeKnown && persistedProofCount === 0 ? null : persistedProofCount;
-  const noRefund = !f.loading && !f.error && f.known && f.coherent && !f.legacyBlocked
+  const notOwed = !f.loading && !f.error && f.known && !f.legacyBlocked && f.refundNotOwed === true;
+  const noRefund = notOwed || !f.loading && !f.error && f.known && f.coherent && !f.legacyBlocked
     && !f.reconciliationRequired && f.noRefundRequired;
   const proof: SettlementProgressTask | null = noRefund ? null : {
     id: "refund-proof", label: proofCount === null ? "Verificar constancia de devolución" : "Adjuntar constancia de devolución",
@@ -186,6 +192,11 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
       explanation = "Los registros anteriores requieren revisión y conciliación explícita; adjuntar una constancia no los convierte en operaciones globales.";
       targetId = "global-refund-legacy";
       writable = snapshot.canWriteRefund;
+    } else if (notOwed) {
+      // Los gastos por revisar ya tienen su propio pendiente: aquí no se habla de registrar la devolución.
+      label = "No requiere devolución";
+      explanation = NO_REFUND_OWED_MESSAGE;
+      state = "complete";
     } else if (f.reconciliationRequired || !f.coherent) {
       label = "Revisar fuente y datos del informe";
       explanation = "Revisa los datos y vínculos de la fuente antes de registrar la devolución. No se concilian automáticamente.";
@@ -195,7 +206,7 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
       writable = snapshot.canWriteRefund;
     } else if (f.noRefundRequired) {
       label = "No requiere devolución";
-      explanation = "La lectura actual del servidor confirma devolución requerida cero. El envío se comprueba por separado.";
+      explanation = NO_REFUND_OWED_MESSAGE;
       state = "complete";
     } else if (f.canFinalize) {
       label = "Registrar devolución con justificación";

@@ -562,14 +562,16 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     const detail = within(dialog).getByRole("region", { name: "Bloqueos y advertencias del informe" });
     const entries = within(detail).getAllByRole("listitem");
     expect(entries).toHaveLength(canonical.length);
-    for (const item of canonical) {
-      const matches = entries.filter(entry => entry.querySelector("code")?.textContent === item.code
-        && entry.textContent?.includes(item.description)
-        && (!item.allocationId || entry.textContent?.includes(item.allocationId))
-        && (!item.rowId || entry.textContent?.includes(item.rowId))
-        && (!item.documentId || entry.textContent?.includes(item.documentId)));
-      expect(matches, JSON.stringify(item)).toHaveLength(1);
-    }
+    // Cada pendiente aparece una vez, en orden, con su título y su explicación; nunca con códigos ni ids internos.
+    canonical.forEach((item, index) => {
+      const entry = entries[index];
+      expect(entry, JSON.stringify(item)).toHaveTextContent(item.title);
+      expect(entry, JSON.stringify(item)).toHaveTextContent(item.description);
+      expect(entry.querySelector("code"), JSON.stringify(item)).toBeNull();
+      for (const internal of [item.code, item.rowId, item.documentId, item.allocationId]) {
+        if (internal) expect(entry.textContent, JSON.stringify(item)).not.toContain(internal);
+      }
+    });
     expect(within(detail).queryByRole("button")).not.toBeInTheDocument();
     expect(fixture.calls.slice(before).filter(call => call.method !== "GET")).toHaveLength(0);
   });

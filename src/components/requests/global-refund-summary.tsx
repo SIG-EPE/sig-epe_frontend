@@ -7,6 +7,8 @@ import { hasKnownNoRefund } from "@/lib/global-refund";
 import { formatRequestCurrency, REFUND_LEGACY_REVIEW_MESSAGE } from "@/lib/requests";
 import type { GlobalRefundRead } from "@/types/global-refund";
 import { refundSourceLabel } from "@/lib/global-refund-draft";
+import { NO_REFUND_OWED_MESSAGE } from "@/lib/rendition-guided-preparation";
+import { isRefundNotOwed } from "@/lib/settlement-preparation-vm";
 import { GlobalRefundEditor, type GlobalRefundEditorProps } from "./global-refund-editor";
 
 interface GlobalRefundSummaryProps {
@@ -28,26 +30,28 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
     || current?.reconciliation_required || current?.status === "CONFLICT" || current?.status === "UNKNOWN" || current?.coherence.state !== "COHERENT"
     || current?.accepted_rows_coherent === false
     || current?.captured_plan_fingerprint !== null && current?.captured_plan_fingerprint !== current?.plan_fingerprint;
+  // EXACT o EXCESS: solo se dice que no hay dinero por devolver; el editor sigue montado y oculto.
+  const notOwed = !loading && !error && isRefundNotOwed(current);
   const amount = (value: string | undefined) => value === undefined || !data ? "Pendiente de lectura" : formatRequestCurrency(Number(value), data.currency);
   return (
     <section aria-label="Devolución global" aria-busy={loading || editorPending} className="space-y-3 rounded-md border p-4 text-sm">
       <h3 className="font-semibold">Devolución general del anticipo</h3>
-      <p>Una operación bancaria se registra una sola vez, aunque tenga varias constancias o distribuciones POA.</p>
+      {notOwed ? <p>{NO_REFUND_OWED_MESSAGE}</p> : <p>Una operación bancaria se registra una sola vez, aunque tenga varias constancias o distribuciones POA.</p>}
       {loading ? <span className="sr-only" role="status">Consultando devolución global…</span> : null}
       {!canRefresh ? <p>La lectura global estará disponible cuando cargue el informe.</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      {editableOperations ? <p className="text-muted-foreground">Totales guardados. Los cambios de las operaciones se aplican al guardar la devolución.</p> : null}
-      <dl className="grid gap-3 sm:grid-cols-3">
+      {editableOperations && !notOwed ? <p className="text-muted-foreground">Totales guardados. Los cambios de las operaciones se aplican al guardar la devolución.</p> : null}
+      {notOwed ? null : <dl className="grid gap-3 sm:grid-cols-3">
         <div><dt>Total requerido por el servidor</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(data?.required)}</dd></div>
         <div><dt>Total registrado</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.registered)}</dd></div>
         <div><dt>Total pendiente</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.pending)}</dd></div>
-      </dl>
+      </dl>}
       {data?.legacy_blocked ? <p role="alert">{REFUND_LEGACY_REVIEW_MESSAGE}</p> : null}
-      {current?.coherence.state === "DIFF" ? <p role="alert">Hay diferencias entre las filas del informe y sus comprobantes. Revisa los cambios y corrige la fuente antes de continuar. No se sincronizan importes automáticamente.</p> : null}
-      {current && (!current.accepted_rows_coherent || current.coherence.state === "UNKNOWN") && current.coherence.state !== "DIFF" ? <p role="alert">Coherencia de la fuente pendiente de revisión. Estos importes no confirman que el informe esté listo.</p> : null}
+      {current?.coherence.state === "DIFF" && !notOwed ? <p role="alert">Hay diferencias entre las filas del informe y sus comprobantes. Revisa los cambios y corrige la fuente antes de continuar. No se sincronizan importes automáticamente.</p> : null}
+      {current && !notOwed && (!current.accepted_rows_coherent || current.coherence.state === "UNKNOWN") && current.coherence.state !== "DIFF" ? <p role="alert">Coherencia de la fuente pendiente de revisión. Estos importes no confirman que el informe esté listo.</p> : null}
       {current?.status === "CONFLICT" ? <p role="alert">Las operaciones guardadas entran en conflicto con la fuente vigente. Revisa los cambios; no se descartan ni se reducen automáticamente.</p> : null}
-      {current?.blockers.includes("GLOBAL_REFUND_PLAN_CHANGED") ? <p role="alert">Cambió la distribución de la fuente. Se requiere revisar los cambios y conciliar explícitamente antes de continuar.</p> : null}
-      {current ? <p>{current.can_generate_report && current.can_finalize && current.accepted_rows_coherent && current.coherence.state === "COHERENT"
+      {current?.blockers.includes("GLOBAL_REFUND_PLAN_CHANGED") && !notOwed ? <p role="alert">Cambió la distribución de la fuente. Se requiere revisar los cambios y conciliar explícitamente antes de continuar.</p> : null}
+      {current && !notOwed ? <p>{current.can_generate_report && current.can_finalize && current.accepted_rows_coherent && current.coherence.state === "COHERENT"
         ? "El servidor informa que los datos y vínculos de devolución permiten generar el informe."
         : "La devolución todavía no está habilitada para generar el informe."}</p> : null}
       {!editableOperations && current && current.movements.length > 0 ? <p className="font-medium">Operaciones guardadas (solo lectura)</p> : null}
@@ -63,10 +67,9 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
            })}
         </details>
       ))}
-      {!loading && !error && hasKnownNoRefund(current) ? <p>No requiere devolución</p> : null}
       {editorPending ? <div className="space-y-2" aria-label="Revisando datos de devolución"><Skeleton className="h-8 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
-      {editor ? <div id="global-refund-legacy" tabIndex={-1} hidden={loading || Boolean(error) || editorPending || editorError || hasKnownNoRefund(current)}><GlobalRefundEditor key={editor.context} {...editor} onBusyChange={setEditorBusy} /></div> : null}
-      {needsReadRecovery ? <Button id="global-refund-refresh" type="button" variant="outline" disabled={loading || editorBusy || !canRefresh} onClick={() => void onRefresh()}>Consultar estado de devolución</Button> : null}
+      {editor ? <div id="global-refund-legacy" tabIndex={-1} hidden={loading || Boolean(error) || editorPending || editorError || hasKnownNoRefund(current) || notOwed}><GlobalRefundEditor key={editor.context} {...editor} onBusyChange={setEditorBusy} /></div> : null}
+      {needsReadRecovery && !notOwed ? <Button id="global-refund-refresh" type="button" variant="outline" disabled={loading || editorBusy || !canRefresh} onClick={() => void onRefresh()}>Consultar estado de devolución</Button> : null}
     </section>
   );
 }

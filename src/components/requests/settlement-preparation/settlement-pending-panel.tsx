@@ -9,7 +9,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { formatRequestCurrency } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import type { SettlementLineTask, SettlementPendingItem, SettlementPreparationProgress, SettlementPreparationTotals, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
-import { guidedItemKey } from "@/lib/rendition-guided-preparation";
+import { guidedItemKey, NO_REFUND_OWED_MESSAGE } from "@/lib/rendition-guided-preparation";
 
 interface SettlementPendingPanelProps {
   items: SettlementPendingItem[];
@@ -218,18 +218,16 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
               {ready && lineTasks.length === 0 ? <p className="text-sm">Sin líneas POA</p> : null}
             </section> : null}
             <section aria-label="Preparación" className="space-y-2"><h3 className="text-sm font-semibold">Preparación</h3><ProgressTasks tasks={tasks.filter(task => task.id !== "refund-proof")} detail /></section>
-            {progress?.noRefundRequired ? <p>No requiere devolución: la lectura actual de la fuente pagada y las filas aceptadas confirma devolución requerida cero. Esto no confirma por sí solo el envío ni el pago de un exceso.</p> : null}
+            {progress?.noRefundRequired ? <p>{NO_REFUND_OWED_MESSAGE}</p> : null}
             {progress?.send ? <section aria-label="Estado de envío"><h3 className="text-sm font-semibold">Envío: {progress.send.label}</h3><p className="text-sm text-muted-foreground">{progress.send.explanation}</p></section> : null}
             {ready && progress?.guided ? <section aria-label="Bloqueos y advertencias del informe" className="space-y-2">
               <h3 className="text-sm font-semibold">Bloqueos y advertencias del informe</h3>
               <ul className="space-y-3">{progress.guided.detail.map(item => <li key={guidedItemKey(item)} className="rounded-md border p-3 text-sm">
                 <p className="font-medium">{item.title}</p>
                 <p>{item.description}</p>
-                <p className="text-xs text-muted-foreground">{item.status === "blocker" ? "Bloqueo" : item.status === "warning" ? "Advertencia" : "Informativo"} · {item.responsible} · <code>{item.code}</code></p>
-                {item.allocationId || item.rowId || item.documentId ? <p className="text-xs text-muted-foreground">{[
-                  item.allocationId && `Línea POA: ${lineTasks?.find(line => line.id === item.allocationId)?.label ?? item.allocationId}`,
-                  item.rowId && `Fila: ${item.rowId}`, item.documentId && `Documento: ${item.documentId}`,
-                ].filter(Boolean).join(" · ")}</p> : null}
+                <p className="text-xs text-muted-foreground">{item.status === "blocker" ? "Bloqueo" : item.status === "warning" ? "Advertencia" : "Informativo"} · {item.responsible}</p>
+                {/* Solo la línea POA por su nombre: nunca códigos ni identificadores internos. */}
+                {lineTasks?.find(line => line.id === item.allocationId) ? <p className="text-xs text-muted-foreground">Línea POA: {lineTasks.find(line => line.id === item.allocationId)?.label}</p> : null}
               </li>)}</ul>
             </section> : null}
             {ready && items.length > 0 ? (

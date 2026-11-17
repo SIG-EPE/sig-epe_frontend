@@ -16,7 +16,7 @@ import { hasUniqueFileRow, isAcceptedFileManualRow, isFileManualEligible, isStri
 import { toMoneyCents } from "@/lib/requests";
 import { currentPaidPrincipal, hasKnownNoRefund } from "@/lib/global-refund";
 import type { GlobalRefundRead } from "@/types/global-refund";
-import { projectRenditionGuidance, type RenditionGuidedSnapshot, type RenditionGuidedProjection } from "@/lib/rendition-guided-preparation";
+import { NO_REFUND_OWED_MESSAGE, projectRenditionGuidance, type RenditionGuidedSnapshot, type RenditionGuidedProjection } from "@/lib/rendition-guided-preparation";
 
 export const SETTLEMENT_PREPARATION_STEP = {
   REVIEW_ADVANCE: "review-advance",
@@ -219,6 +219,15 @@ function isActiveReceiptDocument(document: RequestDocument, progressOnly = true)
     && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
     && !document.deleted_at
     && document.upload_status === REQUEST_DOCUMENT_UPLOAD_STATUS.PERMANENT;
+}
+
+/**
+ * EXACT o EXCESS: la lectura vigente no pide devolver dinero y no hay depósitos guardados que retirar.
+ * No exige filas coherentes: esos pendientes se explican aparte, sin hablar de devolución.
+ */
+export function isRefundNotOwed(data: GlobalRefundRead | null | undefined): boolean {
+  return Boolean(data && !data.legacy_blocked && data.required === "0.00" && data.registered === "0.00"
+    && data.movements.length === 0);
 }
 
 export interface SettlementFinancialResource {
@@ -680,7 +689,9 @@ export function buildSettlementPreparationVm({
           ? `${progressLines.some(line => !line.included) ? "Registro completo; falta incluir comprobantes en el informe." : "Registro completo."} Confirmar datos no incluye el comprobante fiscal en el informe. Guardar un gasto manual válido sí lo incluye.`
           : `${registrationPending || "Falta registrar el sustento o una declaración sin gasto válida de las líneas POA."} Confirmar datos no incluye el comprobante fiscal en el informe. Guardar un gasto manual válido sí lo incluye.`,
     },
-    {
+    isRefundNotOwed(currentFinance) ? {
+      id: "refund", label: "Devolución", state: "complete", explanation: NO_REFUND_OWED_MESSAGE,
+    } : {
       id: "refund",
       label: "Revisar estado de devolución",
       state: globalRefund?.loading ? "checking" : financeCoherent && currentFinance?.can_finalize === true ? "complete" : "review",
