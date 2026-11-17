@@ -975,8 +975,8 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     const generate = await findGenerate();
     await waitFor(() => expect(generate).toBeEnabled());
     await user.click(generate); await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
-    await waitFor(() => expect(refundReads(fixture)).toHaveLength(3));
-    expectWriteAndSourceReadback(fixture, 1, "READY", "EXPORTED");
+    // Single-flight refund reads: the initial read plus one read of the new source, never two at once.
+    await waitFor(() => expect(refundReads(fixture)).toHaveLength(2));
     expect(screen.getByRole("button", { name: "Enviar corrección" })).toBeDisabled();
     expect(screen.getByText("Verificando la vigencia del informe generado.")).toBeInTheDocument();
     await act(async () => finishRead());
@@ -986,6 +986,7 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     // read-back explícito. Solo se admite esa lectura adicional del mismo sello.
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Informe generado correctamente"));
     await waitFor(() => expect(probes.guidedSnapshot?.generatedAligned).toBe(true));
+    expectWriteAndSourceReadback(fixture, 1, "READY", "EXPORTED");
     const reads = refundReads(fixture);
     expect([3, 4]).toContain(reads.length);
     expect(reads.slice(0, 3).map(call => JSON.parse(call.reportSource)[6])).toEqual(["READY", "READY", "EXPORTED"]);
@@ -1075,7 +1076,7 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     const generate = await findGenerate();
     await waitFor(() => expect(generate).toBeEnabled());
     await user.click(generate); await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
-    await waitFor(() => expect(refundReads(fixture)).toHaveLength(3));
+    await waitFor(() => expect(refundReads(fixture)).toHaveLength(2));
     fixture.seedRefund({ ...fixture.refund, plan_fingerprint: "d".repeat(64), can_send: false, can_generate_report: false,
       can_finalize: false, reconciliation_required: true, export_blocker: "GLOBAL_REFUND_EXPORT_STALE" });
     await act(async () => finishRead());

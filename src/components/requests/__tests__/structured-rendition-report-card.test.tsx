@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StructuredRenditionReportCard } from "@/components/requests/structured-rendition-report-card";
 import { api, ApiRequestError } from "@/lib/api-client";
@@ -10,6 +10,7 @@ import { emptyRefund, noRefundRead, refundProof as baseRefundProof } from "@/tes
 import { projectRenditionGuidance, type RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
 import type { GlobalRefundCurrentRead, GlobalRefundRead, PatchGlobalRefundInput } from "@/types/global-refund";
 import { bumpQueryCacheSessionGeneration } from "@/lib/query-cache";
+import { globalRefundReportSource } from "@/lib/global-refund";
 import {
   REQUEST_CURRENCY,
   REQUEST_DOCUMENT_CATEGORY,
@@ -2886,5 +2887,104 @@ describe("StructuredRenditionReportCard", () => {
     render(<ParentWithInlineReadinessCallback />);
 
     await waitFor(() => expect(screen.getByTestId("readiness-notification-count")).toHaveTextContent("1"));
+  });
+
+  describe("refund reads while report rows change (F2)", () => {
+    afterEach(() => { vi.mocked(api.get).mockReset(); });
+
+    function confirmedReceipt(id: string, documentId: string) {
+      return makeReceiptReview({ receipt: { ...makeReceiptReview().receipt, id, document_id: documentId, confirmed_by_id: "user-1", confirmed_at: "2026-06-02T12:00:00.000Z" } });
+    }
+
+    /** What the server returns after its own recalculation: rows, totals and coverage together. */
+    function serverReport(rows: RequestRenditionRow[]): RequestRenditionReport {
+      const byAllocation = ["allocation-1", "allocation-2"].map((allocationId) => {
+        const own = rows.filter((row) => row.request_allocation_id === allocationId);
+        const total = own.reduce((sum, row) => sum + row.amount, 0);
+        return { request_allocation_id: allocationId, planned_amount: allocationId === "allocation-1" ? 300 : 500, row_total_amount: total, row_count: own.length, has_rows: own.length > 0 };
+      });
+      const total = rows.reduce((sum, row) => sum + row.amount, 0);
+      return makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, rows: [...rows], total_amount: total,
+        totals: { total_amount: total, by_allocation: byAllocation, missing_allocations: byAllocation.filter((item) => !item.has_rows).map((item) => item.request_allocation_id) },
+        allocation_coverage: byAllocation });
+    }
+
+    /** Same wiring as the edit page: the parent owns the report and the real refund hook, the card mutates rows. */
+    async function renderWithRealRefundRead() {
+      const { useGlobalRefund: useRealGlobalRefund } = await vi.importActual<typeof import("@/hooks/use-global-refund")>("@/hooks/use-global-refund");
+      const serverRows: RequestRenditionRow[] = [];
+      const reads = { count: 0, inFlight: 0, maxInFlight: 0, reportAtRead: [] as Array<[number, number]> };
+      let rendered: RequestRenditionReport | null = null;
+      vi.mocked(api.get).mockImplementation((path: string) => {
+        if (path !== "/requests/request-1/rendition-report/refunds") return Promise.reject(new Error(`unexpected GET ${path}`));
+        reads.count += 1; reads.inFlight += 1; reads.maxInFlight = Math.max(reads.maxInFlight, reads.inFlight);
+        reads.reportAtRead.push([rendered?.rows.length ?? -1, rendered?.total_amount ?? -1]);
+        return new Promise((resolve) => setTimeout(() => { reads.inFlight -= 1; resolve(exactRead()); }, 0));
+      });
+      // Every server round trip yields to the event loop, as a real request does.
+      const network = () => new Promise((resolve) => setTimeout(resolve, 0));
+      mocks.addReceiptRow.mockImplementation(async (_requestId: string, receiptId: string, allocationId: string) => {
+        await network();
+        const row = makeRow({ id: `row-${receiptId}`, request_receipt_id: receiptId, request_document_id: `document-${receiptId.split("-")[1]}`, request_allocation_id: allocationId });
+        serverRows.push(row);
+        return row;
+      });
+
+      function EditPageParent() {
+        const [report, setReport] = useState<RequestRenditionReport | null>(() => serverReport([]));
+        rendered = report;
+        const refetchOrThrow = async () => { await network(); const fresh = serverReport(serverRows); setReport(fresh); return fresh; };
+        const reportResource = { report, data: report, isInitialLoading: false, isRefreshing: false, isLoading: false, error: null,
+          refetch: async () => { await refetchOrThrow(); }, refetchOrThrow,
+          replaceReport: (next: RequestRenditionReport) => setReport(next),
+          upsertReportRow: (row: RequestRenditionRow) => setReport((current) => current && { ...current, rows: [...current.rows.filter((item) => item.id !== row.id), row] }),
+          removeReportRow: (rowId: string) => setReport((current) => current && { ...current, rows: current.rows.filter((item) => item.id !== rowId) }) };
+        const globalRefundResource = useRealGlobalRefund("request-1", true, globalRefundReportSource(report));
+        return <StructuredRenditionReportCard request={makeTwoAllocationRequest()} reportResource={reportResource} globalRefundResource={globalRefundResource} />;
+      }
+
+      render(<EditPageParent />);
+      await waitFor(() => expect(reads.count).toBe(1));
+      await waitFor(() => expect(reads.inFlight).toBe(0));
+      return reads;
+    }
+
+    async function settle() {
+      for (let tick = 0; tick < 5; tick += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    }
+
+    it("adding several receipts in a row reads refunds once after the burst, with the server's final report", async () => {
+      mocks.documents = [1, 2, 3].map((index) => makeDocument({ id: `document-${index}`, request_allocation_id: index === 2 ? "allocation-2" : "allocation-1", original_filename: `Comprobante ${index}.pdf` }));
+      mocks.receipts = [1, 2, 3].map((index) => confirmedReceipt(`receipt-${index}`, `document-${index}`));
+      const reads = await renderWithRealRefundRead();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByLabelText(/Seleccionar todos/i));
+      await user.click(screen.getByRole("button", { name: "Agregar seleccionados al informe" }));
+
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("3 comprobantes agregados al informe"));
+      await waitFor(() => expect(reads.count).toBe(2));
+      await settle();
+      expect(mocks.addReceiptRow).toHaveBeenCalledTimes(3);
+      expect(reads.count).toBe(2);
+      expect(reads.maxInFlight).toBe(1);
+      expect(reads.reportAtRead).toEqual([[0, 0], [3, 376.5]]);
+    });
+
+    it("a single receipt added to the report still gets exactly one fresh refund read", async () => {
+      mocks.documents = [makeDocument({ id: "document-1", request_allocation_id: "allocation-1" })];
+      mocks.receipts = [confirmedReceipt("receipt-1", "document-1")];
+      const reads = await renderWithRealRefundRead();
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole("button", { name: "Agregar al informe" }));
+
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Comprobante agregado al informe"));
+      await waitFor(() => expect(reads.count).toBe(2));
+      await settle();
+      expect(reads.count).toBe(2);
+      expect(reads.maxInFlight).toBe(1);
+      expect(reads.reportAtRead).toEqual([[0, 0], [1, 125.5]]);
+    });
   });
 });

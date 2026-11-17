@@ -1272,7 +1272,19 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     }
   }
 
-  async function handleAddReceiptRow(receiptReview: RequestReceiptReview): Promise<void> {
+  // Un comando de filas cambia el informe varias veces: la fila local y después el informe del servidor.
+  // La devolución se relee una sola vez, cuando el comando termina con el informe final.
+  function deferRefundReads<T>(command: () => Promise<T>): Promise<T> {
+    const defer = globalRefund.deferReadsDuring;
+    return defer ? defer(command) : command();
+  }
+  const handleAddReceiptRow = (receiptReview: RequestReceiptReview) => deferRefundReads(() => addReceiptRowToReport(receiptReview));
+  const handleAddSelectedReceiptRows = () => deferRefundReads(addSelectedReceiptRowsToReport);
+  const handleCreateManualRow = () => deferRefundReads(createManualReportRow);
+  const handleUpdateRow = () => deferRefundReads(updateReportRow);
+  const handleDeleteRow = () => deferRefundReads(deleteReportRow);
+
+  async function addReceiptRowToReport(receiptReview: RequestReceiptReview): Promise<void> {
     if (!isReportEditable || areMutationActionsBlocked) return;
     if (!receiptReview.receipt.confirmed_at) {
       toast.error("Confirma los datos del comprobante antes de agregarlo al informe.");
@@ -1322,7 +1334,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     });
   }
 
-  async function handleAddSelectedReceiptRows(): Promise<void> {
+  async function addSelectedReceiptRowsToReport(): Promise<void> {
     if (!isReportEditable || areMutationActionsBlocked || selectedAddableReceiptIds.length === 0) return;
     const selectedReceipts = addableConfirmedReceipts.filter((receiptReview) => selectedReceiptIds.has(receiptReview.receipt.id));
     setIsBulkAddingReceipts(true);
@@ -1390,7 +1402,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     }
   }
 
-  async function handleCreateManualRow(): Promise<void> {
+  async function createManualReportRow(): Promise<void> {
     if (!isReportEditable || sourceOwnedPreparation || areMutationActionsBlocked) return;
     const payload = toManualPayload(manualForm);
     if (!payload) {
@@ -1409,7 +1421,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     }
   }
 
-  async function handleUpdateRow(): Promise<void> {
+  async function updateReportRow(): Promise<void> {
     if (!editingRowId || !isReportEditable || areMutationActionsBlocked) return;
     const payload = toUpdatePayload(editForm);
     if (!payload) {
@@ -1427,7 +1439,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     }
   }
 
-  async function handleDeleteRow(): Promise<void> {
+  async function deleteReportRow(): Promise<void> {
     if (!rowToDelete || !isReportEditable || areMutationActionsBlocked) return;
     try {
       await actions.deleteRow(request.id, rowToDelete.id);

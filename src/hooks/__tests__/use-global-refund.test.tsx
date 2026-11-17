@@ -142,6 +142,72 @@ describe("C2a global refund read boundary", () => {
     expect(() => parseGlobalRefundRead({ ...snapshot(), movements: Array(51).fill(snapshot().movements[0]) })).toThrow();
   });
 
+  it("a burst of report changes keeps one GET in flight and reads once more with the final report", async () => {
+    const first = deferred<GlobalRefundCurrentRead>(); const followUp = deferred<GlobalRefundCurrentRead>();
+    vi.mocked(api.get).mockReturnValueOnce(first.promise).mockReturnValueOnce(followUp.promise);
+    const { result, rerender } = renderHook(({ version }) => useGlobalRefund("request", true, version), { initialProps: { version: "rows-0" } });
+    const firstSignal = vi.mocked(api.get).mock.calls[0][1]?.signal;
+    for (let rows = 1; rows <= 10; rows += 1) rerender({ version: `rows-${rows}` });
+    // The server is already processing the first GET: no abort and no second GET on top of it.
+    expect(api.get).toHaveBeenCalledTimes(1); expect(firstSignal?.aborted).toBe(false);
+    expect(result.current.data).toBeNull(); expect(result.current.loading).toBe(true);
+    await act(async () => first.resolve({ ...snapshot(), required: "1.00" }));
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBeNull(); expect(result.current.loading).toBe(true);
+    await act(async () => followUp.resolve({ ...snapshot(), required: "10.00" }));
+    expect(result.current.data?.required).toBe("10.00"); expect(result.current.loading).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("a change during the follow-up read wins: only the read started after the last change publishes", async () => {
+    const first = deferred<GlobalRefundCurrentRead>(); const second = deferred<GlobalRefundCurrentRead>(); const last = deferred<GlobalRefundCurrentRead>();
+    vi.mocked(api.get).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(last.promise);
+    const { result, rerender } = renderHook(({ version }) => useGlobalRefund("request", true, version), { initialProps: { version: "rows-0" } });
+    rerender({ version: "rows-1" });
+    await act(async () => first.resolve({ ...snapshot(), required: "1.00" }));
+    rerender({ version: "rows-2" });
+    expect(api.get).toHaveBeenCalledTimes(2);
+    await act(async () => second.resolve({ ...snapshot(), required: "2.00" }));
+    expect(result.current.data).toBeNull(); expect(api.get).toHaveBeenCalledTimes(3);
+    await act(async () => last.resolve({ ...snapshot(), required: "3.00" }));
+    expect(result.current.data?.required).toBe("3.00"); expect(api.get).toHaveBeenCalledTimes(3);
+  });
+
+  it("a single report change still gets exactly one fresh read", async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ ...snapshot(), required: "1.00" }).mockResolvedValueOnce({ ...snapshot(), required: "2.00" });
+    const { result, rerender } = renderHook(({ version }) => useGlobalRefund("request", true, version), { initialProps: { version: "rows-0" } });
+    await waitFor(() => expect(result.current.data?.required).toBe("1.00"));
+    rerender({ version: "rows-1" });
+    await waitFor(() => expect(result.current.data?.required).toBe("2.00"));
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("deferReadsDuring reads nothing while a command changes the report, then once with the final report", async () => {
+    const command = deferred<string>();
+    vi.mocked(api.get).mockResolvedValueOnce({ ...snapshot(), required: "1.00" }).mockResolvedValueOnce({ ...snapshot(), required: "4.00" });
+    const { result, rerender } = renderHook(({ version }) => useGlobalRefund("request", true, version), { initialProps: { version: "rows-0" } });
+    await waitFor(() => expect(result.current.data?.required).toBe("1.00"));
+    let done!: Promise<string>;
+    act(() => { done = result.current.deferReadsDuring!(() => command.promise); });
+    for (let rows = 1; rows <= 4; rows += 1) rerender({ version: `rows-${rows}` });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(result.current.data).toBeNull(); expect(result.current.loading).toBe(true);
+    await act(async () => { command.resolve("added"); await expect(done).resolves.toBe("added"); });
+    await waitFor(() => expect(result.current.data?.required).toBe("4.00"));
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("deferReadsDuring without report changes reads nothing and rethrows the command error", async () => {
+    vi.mocked(api.get).mockResolvedValueOnce(snapshot());
+    const { result } = renderHook(() => useGlobalRefund("request", true, "source"));
+    await waitFor(() => expect(result.current.data).not.toBeNull());
+    await act(async () => { await expect(result.current.deferReadsDuring!(async () => { throw new Error("rejected"); })).rejects.toThrow("rejected"); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(api.get).toHaveBeenCalledTimes(1); expect(result.current.data?.required).toBe("100.00");
+  });
+
   it("reloads changed source and clears a previously authoritative total on read error", async () => {
     vi.mocked(api.get).mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(new Error("offline"));
     const { result, rerender } = renderHook(({ version }) => useGlobalRefund("request", true, version), { initialProps: { version: "one" } });
