@@ -74,7 +74,13 @@ export interface RetirementSession {
   continuation(): RetirementContinuation | null;
 }
 
-const fail = (message: string): never => { throw new RetirementContextError(message); };
+/** What the requester sees; the technical reason stays in the error `cause` for developers. */
+export const RETIREMENT_RECHECK_MESSAGE = "No pudimos verificar el retiro. Actualiza la página y vuelve a intentarlo.";
+export const RETIREMENT_UNAVAILABLE_MESSAGE = "Este retiro todavía no está disponible. Avisa a Finanzas (GIOF).";
+export const RETIREMENT_CONSENT_MESSAGE = "Escribe el motivo del retiro y confirma que no fue una transferencia bancaria.";
+const fail = (reason: string, message: string = RETIREMENT_RECHECK_MESSAGE): never => {
+  throw new RetirementContextError(message, { cause: reason });
+};
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const sameIds = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const sourceSignature = (s: RetirementSnapshot) => JSON.stringify([s.refund.currency, s.refund.sources.map(row =>
@@ -99,7 +105,7 @@ function assertContext(io: RetirementIO, expected: RetirementContext, signal: Ab
   if (!c.actorId || !c.requestId || !c.epoch || !c.canWrite || !["DRAFT", "OBSERVED"].includes(c.status)
     // Solo el dueño retira, con cualquier rol, como exige el backend.
     || c.ownerId !== c.actorId
-    || JSON.stringify(c) !== JSON.stringify(expected)) fail("Cambió la autorización o la solicitud; vuelve a confirmar.");
+    || JSON.stringify(c) !== JSON.stringify(expected)) fail("authorization or request context changed");
 }
 function eligible(s: RetirementSnapshot, requestId: string): RequestDocument[] {
   return s.documents.filter(d => eligibleRefundProof(d, requestId, "", s.refund)
@@ -110,21 +116,21 @@ function validateSnapshot(s: RetirementSnapshot, requestId: string): void {
   if (r.legacy_blocked || !r.source_fingerprint || !Array.isArray(s.documents) || !s.report
     || s.report.request_id !== requestId || !Array.isArray(s.report.rows) || !Array.isArray(s.report.allocation_coverage)
     || s.settlement?.settlement.id !== requestId || s.settlement.settlement.request_type !== "ADVANCE_SETTLEMENT"
-    || s.settlement.settlement.currency !== r.currency || !s.settlement.original_advance?.id) fail("Lectura incompleta del contexto de retiro.");
+    || s.settlement.settlement.currency !== r.currency || !s.settlement.original_advance?.id) fail("incomplete retirement context read");
   if (new Set(s.documents.map(d => d.id)).size !== s.documents.length
     || s.documents.some(d => !d.id || d.payment_request_id !== requestId || typeof d.document_category !== "string"
-      || typeof d.upload_status !== "string" || typeof d.safe_filename !== "string")) fail("Membresía documental no verificable.");
+      || typeof d.upload_status !== "string" || typeof d.safe_filename !== "string")) fail("document membership not verifiable");
   if (s.documents.some(d => !d.deleted_at && d.document_category === "RETURN_PROOF" && d.document_purpose == null
-    && d.upload_status === "PERMANENT" && !["REQUEST", "ALLOCATION"].includes(d.scope_type ?? ""))) fail("Ámbito de constancia desconocido.");
+    && d.upload_status === "PERMANENT" && !["REQUEST", "ALLOCATION"].includes(d.scope_type ?? ""))) fail("unknown return proof scope", RETIREMENT_UNAVAILABLE_MESSAGE);
   const docs = eligible(s, requestId);
   const used = new Set<string>();
   for (const m of r.movements) {
     if (!m.document_ids.length || m.document_ids.length > 5 || !m.splits.length
       || m.splits.some(split => !/^\d+\.\d{2}$/.test(split.amount) || BigInt(split.amount.replace(".", "")) <= BigInt(0)
         || !r.sources.some(source => source.source_allocation_id === split.source_allocation_id && source.origin_execution_id === split.origin_execution_id)))
-      fail("Operación sin fuentes positivas verificables.");
+      fail("movement without verifiable positive sources", RETIREMENT_UNAVAILABLE_MESSAGE);
     for (const id of m.document_ids) {
-      if (used.has(id) || !docs.some(d => d.id === id)) fail("Constancia ajena, no elegible o compartida entre operaciones.");
+      if (used.has(id) || !docs.some(d => d.id === id)) fail("foreign, ineligible or shared proof across movements", RETIREMENT_UNAVAILABLE_MESSAGE);
       used.add(id);
     }
   }
@@ -134,7 +140,7 @@ async function fresh(io: RetirementIO, c: RetirementContext, signal: AbortSignal
   assertContext(io, c, signal);
   const s = await io.read(c.requestId, signal);
   assertContext(io, c, signal);
-  if (s?.settlement?.settlement.status !== c.status) fail("Cambió el estado de la solicitud en el servidor.");
+  if (s?.settlement?.settlement.status !== c.status) fail("request status changed on the server");
   observe?.(s);
   validateSnapshot(s, c.requestId);
   return s;
@@ -145,7 +151,7 @@ async function freshForRetirement(io: RetirementIO, c: RetirementContext, signal
   observe?: (s: RetirementSnapshot) => void): Promise<RetirementSnapshot> {
   const s = await fresh(io, c, signal, observe);
   if (!["RETURN", "EXACT", "EXCESS"].includes(s.refund.current_outcome ?? ""))
-    fail("No se pudo confirmar el resultado actual de la rendición. Actualiza los datos antes de retirar constancias.");
+    fail("current settlement outcome not exposed");
   return s;
 }
 
@@ -158,7 +164,7 @@ export const retirementApi = {
       api.get<RequestRenditionReport>(`/requests/${requestId}/rendition-report`, options),
       api.get<SettlementContextResponse>(`/requests/${requestId}/settlement-context`, options),
     ]);
-    if (refund.legacy_blocked) fail("Adopta explícitamente el legado antes de retirar operaciones.");
+    if (refund.legacy_blocked) fail("legacy refund must be adopted before retirement", RETIREMENT_UNAVAILABLE_MESSAGE);
     return { refund: refund as GlobalRefundCurrentRead, documents, report, settlement };
   },
   patch: patchGlobalRefund,
@@ -179,10 +185,10 @@ export function confirmRefundRetirement(io: RetirementIO, input: RetirementPrevi
   const preview = copy(input);
   const ids = preview.documents.map(d => d.id);
   const movements = preview.movements.map(m => m.id);
-  if (!consent.confirmed || !sameIds(ids, consent.documentIds) || !sameIds(movements, consent.movementIds)) fail("Confirma exactamente la lista completa.");
+  if (!consent.confirmed || !sameIds(ids, consent.documentIds) || !sameIds(movements, consent.movementIds)) fail("consent does not match the full previewed list");
   if (movements.length && (consent.confirmed_not_bank_transfer !== true || !consent.reason.trim() || consent.reason.trim().length > 1000))
-    fail("Se requiere motivo de 1 a 1000 caracteres y declaración explícita de que no fue una transferencia real.");
-  if (movements.length && (!preview.snapshot.refund.refund_id || !canWriteRefundEvidence(preview.snapshot.refund))) fail("Escritura v2 no disponible.");
+    fail("reason of 1-1000 chars and explicit not-bank-transfer declaration required", RETIREMENT_CONSENT_MESSAGE);
+  if (movements.length && (!preview.snapshot.refund.refund_id || !canWriteRefundEvidence(preview.snapshot.refund))) fail("evidence contract v2 is not writable", RETIREMENT_UNAVAILABLE_MESSAGE);
   const r = preview.snapshot.refund;
   const command: PatchGlobalRefundEvidenceInput | null = movements.length ? {
     evidence_contract_version: 2, command_intent: "RETIREMENT_ONLY", movements: [], remove_movement_ids: movements,
@@ -214,32 +220,32 @@ export function confirmRefundRetirement(io: RetirementIO, input: RetirementPrevi
       || s.refund.movements.length || s.refund.registered !== "0.00"
       || s.refund.pending !== s.refund.required
       || s.refund.sources.some(row => row.registered_return_amount !== "0.00" || row.remaining_return_amount !== row.required_return_amount)
-      || retirementMaterialSignature(s) !== retirementMaterialSignature(preview.snapshot)) fail("Cambió el plan, las fuentes o reaparecieron operaciones.");
-    if (s.refund.revision !== (command ? (BigInt(r.revision) + BigInt(1)).toString() : r.revision)) fail("La revisión del retiro no coincide.");
+      || retirementMaterialSignature(s) !== retirementMaterialSignature(preview.snapshot)) fail("plan or sources changed, or movements reappeared");
+    if (s.refund.revision !== (command ? (BigInt(r.revision) + BigInt(1)).toString() : r.revision)) fail("retirement revision mismatch");
     if (command && s.refund.captured_plan_fingerprint !== command.reconcile_plan_fingerprint)
-      fail("La captura no confirma el retiro autorizado.");
+      fail("captured plan fingerprint does not confirm the retirement");
     const baseline = guard ?? preview.snapshot;
     const removed = baseline.documents.filter(d => !d.deleted_at && ids.includes(d.id)
       && !s.documents.some(current => current.id === d.id && !current.deleted_at)).map(d => d.id);
     if (JSON.stringify(activeInputDocuments(s)) !== JSON.stringify(activeInputDocuments(baseline, removed)))
-      fail("Cambió una constancia u otra evidencia de la rendición.");
+      fail("a proof or other settlement evidence changed");
     // Solo una baja confirmada permite cambiar hashes; nunca adoptar deriva sin efecto conocido.
     if (!removed.length && (s.refund.plan_fingerprint !== baseline.refund.plan_fingerprint
       || s.refund.source_fingerprint !== baseline.refund.source_fingerprint
-      || s.refund.report_revision !== baseline.refund.report_revision)) fail("Cambió la revisión de las fuentes después del retiro.");
+      || s.refund.report_revision !== baseline.refund.report_revision)) fail("source revision changed without a confirmed removal");
     if (guard && s.refund.captured_plan_fingerprint !== guard.refund.captured_plan_fingerprint)
-      fail("Cambió la captura del retiro.");
+      fail("captured plan fingerprint changed");
     const remaining = eligible(s, preview.context.requestId).map(d => d.id);
-    if (remaining.some(id => !ids.includes(id))) fail("Hay nuevas constancias; requiere otra confirmación.");
+    if (remaining.some(id => !ids.includes(id))) fail("new eligible proofs require another confirmation");
   };
   async function advance(signal: AbortSignal, replay = false, retryDelete = false, verifyOnly = false): Promise<RetirementProgress> {
-    if (busy) fail("El retiro ya está en curso.");
+    if (busy) fail("retirement already running", "El retiro ya está en curso. Espera a que termine.");
     busy = true;
     try {
       const first = !started;
       let s = await freshForRetirement(io, preview.context, signal, observeDeleted);
       if (!started) {
-        if (JSON.stringify([financialSignature(s), eligible(s, preview.context.requestId)]) !== preview.signature) fail("La previsualización cambió; vuelve a confirmar.");
+        if (JSON.stringify([financialSignature(s), eligible(s, preview.context.requestId)]) !== preview.signature) fail("preview changed since confirmation");
         started = true;
       }
       if (!state.receiptKnown && command) {
@@ -247,7 +253,7 @@ export function confirmRefundRetirement(io: RetirementIO, input: RetirementPrevi
           state.current = s;
           return progress(); // Verificar nunca convierte un commit desconocido en permiso de DELETE.
         }
-        if (!canWriteRefundEvidence(s.refund)) fail("La capacidad de escritura v2 cambió.");
+        if (!canWriteRefundEvidence(s.refund)) fail("evidence contract v2 write capability changed", RETIREMENT_UNAVAILABLE_MESSAGE);
         state.phase = RETIREMENT_PHASE.RETIRING;
         try {
           assertContext(io, preview.context, signal);
@@ -270,7 +276,7 @@ export function confirmRefundRetirement(io: RetirementIO, input: RetirementPrevi
         released(s);
         const doc = s.documents.find(d => d.id === id && !d.deleted_at);
         const original = preview.documents.find(d => d.id === id);
-        if (doc && (!original || JSON.stringify(doc) !== JSON.stringify(original))) fail("La constancia cambió de ámbito o contenido.");
+        if (doc && (!original || JSON.stringify(doc) !== JSON.stringify(original))) fail("proof scope or content changed");
         if (doc) {
           if (verifyOnly) { state.phase = RETIREMENT_PHASE.VERIFYING; return progress(); }
           if (unknownDelete === id && !retryDelete) { state.phase = RETIREMENT_PHASE.UNKNOWN_COMMIT; state.current = s; return progress(); }
@@ -318,18 +324,18 @@ export function confirmRefundRetirement(io: RetirementIO, input: RetirementPrevi
 
 /** Recuperación tras recarga: la UI debe pedir confirmación contextual, nunca llamarlo en cualquier GET. */
 export async function confirmEmptyRootResume(io: RetirementIO, confirmed: boolean, signal: AbortSignal): Promise<RetirementContinuation> {
-  if (!confirmed) fail("Falta confirmación contextual de continuación.");
+  if (!confirmed) fail("missing contextual resume confirmation");
   const context = copy(io.currentContext());
   const s = await fresh(io, context, signal);
   assertEmpty(s, context.requestId);
-  if (!s.refund.refund_id || !s.refund.reconciliation_required) fail("No hay una raíz vacía pendiente de conciliación.");
+  if (!s.refund.refund_id || !s.refund.reconciliation_required) fail("no empty refund root pending reconciliation");
   return { context, rootId: s.refund.refund_id, sourceSignature: sourceSignature(s), cascadeConfirmed: true };
 }
 function assertEmpty(s: RetirementSnapshot, requestId: string): void {
   if (s.refund.movements.length || eligible(s, requestId).length || s.refund.registered !== "0.00"
     || !s.refund.accepted_rows_coherent || !s.refund.coherence.accepted_rows_coherent || s.refund.coherence.state !== "COHERENT"
     || s.refund.required !== "0.00" || s.refund.pending !== "0.00"
-    || !["EXACT", "EXCESS"].includes(s.refund.current_outcome ?? "")) fail("El servidor no confirma EXACT/EXCESS sin operaciones ni constancias.");
+    || !["EXACT", "EXCESS"].includes(s.refund.current_outcome ?? "")) fail("server does not confirm EXACT/EXCESS without movements or proofs");
 }
 /** Solo después de Guardar: también recupera una raíz vacía tras recargar el diálogo. */
 export async function prepareExpenseSaveReconciliation(io: RetirementIO, signal: AbortSignal,
@@ -344,9 +350,9 @@ async function prepareEmptyRootReconciliation(io: RetirementIO, signal: AbortSig
   if (expectedIntent) assertContext(io, expectedIntent.context, signal);
   const s = await fresh(io, context, signal);
   if (expectedIntent && (s.refund.refund_id !== expectedIntent.rootId || sourceSignature(s) !== expectedIntent.sourceSignature))
-    fail("Cambió la raíz o las fuentes de la conciliación pendiente.");
+    fail("root or sources of the pending reconciliation changed");
   if (previous && (s.refund.refund_id !== previous.refund.refund_id || sourceSignature(s) !== sourceSignature(previous)))
-    fail("Cambió la raíz o las fuentes después del retiro.");
+    fail("root or sources changed after the retirement");
   if (!capturedCommand && (!s.refund.refund_id || s.refund.current_outcome === "RETURN")) return { intent: null, snapshot: s };
   // Un resultado ausente nunca se sustituye por el resultado histórico de rexan.
   assertEmpty(s, context.requestId);
@@ -355,7 +361,7 @@ async function prepareEmptyRootReconciliation(io: RetirementIO, signal: AbortSig
       || s.refund.plan_fingerprint !== capturedCommand.reconcile_plan_fingerprint
       || s.refund.report_revision !== capturedCommand.expected_report_revision
       || s.refund.revision !== (BigInt(capturedCommand.expected_refund_revision) + BigInt(1)).toString()))
-      fail("La lectura no confirma la conciliación capturada.");
+      fail("read does not confirm the captured reconciliation");
     return { intent: null, snapshot: s };
   }
   const intent: RetirementContinuation = { context, rootId: s.refund.refund_id, sourceSignature: sourceSignature(s), cascadeConfirmed: true };
@@ -387,14 +393,14 @@ async function executeEmptyRootReconciliation(io: RetirementIO, intent: Retireme
   let receiptKnown = false;
   let writing = false;
   try {
-    if (!expenseSaveSucceeded || intent.cascadeConfirmed !== true) fail("Es necesario Guardar gasto explícitamente antes de conciliar.");
+    if (!expenseSaveSucceeded || intent.cascadeConfirmed !== true) fail("explicit expense save required before reconciliation");
     assertContext(io, intent.context, signal);
     current = preparedSnapshot ?? await fresh(io, intent.context, signal);
-    if (current.refund.refund_id !== intent.rootId || sourceSignature(current) !== intent.sourceSignature) fail("Cambió la raíz o las fuentes.");
+    if (current.refund.refund_id !== intent.rootId || sourceSignature(current) !== intent.sourceSignature) fail("root or sources changed");
     assertEmpty(current, intent.context.requestId);
     if (!intent.rootId || !current.refund.reconciliation_required && !replayCommand) return { phase: RETIREMENT_PHASE.SKIPPED, current, command,
       receiptKnown, deletedDocumentIds: [], pendingDocumentIds: [] };
-    if (!canWriteRefundEvidence(current.refund)) fail("Escritura v2 no disponible.");
+    if (!canWriteRefundEvidence(current.refund)) fail("evidence contract v2 is not writable", RETIREMENT_UNAVAILABLE_MESSAGE);
     const r = current.refund;
     const material = retirementMaterialSignature(current);
     command = replayCommand ? copy(replayCommand) : { evidence_contract_version: 2, movements: [], remove_movement_ids: [], reconcile_plan_fingerprint: r.plan_fingerprint,
@@ -402,7 +408,7 @@ async function executeEmptyRootReconciliation(io: RetirementIO, intent: Retireme
     if (command.command_intent !== undefined || command.retirement_confirmations !== undefined || command.legacy_conversion !== undefined
       || command.movements.length || command.remove_movement_ids.length || command.evidence_contract_version !== 2
       || command.reconcile_plan_fingerprint !== r.plan_fingerprint
-      || ![command.expected_refund_revision, (BigInt(command.expected_refund_revision) + BigInt(1)).toString()].includes(r.revision)) fail("El comando capturado no corresponde a esta conciliación.");
+      || ![command.expected_refund_revision, (BigInt(command.expected_refund_revision) + BigInt(1)).toString()].includes(r.revision)) fail("captured command does not match this reconciliation");
     assertContext(io, intent.context, signal);
     writing = true;
     await io.patch(intent.context.requestId, command, signal);
@@ -413,7 +419,7 @@ async function executeEmptyRootReconciliation(io: RetirementIO, intent: Retireme
       || current.refund.refund_id !== intent.rootId || sourceSignature(current) !== intent.sourceSignature
       || current.refund.revision !== (BigInt(command.expected_refund_revision) + BigInt(1)).toString()
       || current.refund.plan_fingerprint !== r.plan_fingerprint || current.refund.source_fingerprint !== r.source_fingerprint
-      || current.refund.reconciliation_required || current.refund.captured_plan_fingerprint !== r.plan_fingerprint) fail("Conciliación no verificada.");
+      || current.refund.reconciliation_required || current.refund.captured_plan_fingerprint !== r.plan_fingerprint) fail("reconciliation not verified");
     return { phase: RETIREMENT_PHASE.RECONCILED, current, command, receiptKnown, deletedDocumentIds: [], pendingDocumentIds: [] };
   } catch (error) {
     const unknown = writing && !receiptKnown && !(error instanceof ApiRequestError && error.status < 500);

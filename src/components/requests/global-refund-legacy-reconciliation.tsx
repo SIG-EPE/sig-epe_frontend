@@ -100,8 +100,8 @@ export function GlobalRefundLegacyReconciliation({ context, data, canWrite, unav
     } catch (error: unknown) {
       if (!active()) return;
       if (error instanceof ApiRequestError && [400, 401, 403, 404, 409, 503].includes(error.status)) {
-        setHold("conflict"); setMessage(error.status === 403 ? "No tienes permiso vigente. Consulta el estado antes de continuar." : "Conflicto de revisión o vínculos: revisa los cambios antes de continuar; se conserva el borrador sin repetir el PATCH.");
-      } else { setHold("uncertain"); setMessage("Resultado sin confirmar. Consulta el estado antes de volver a activar. Conservamos el comando; solo se permite consultar."); }
+        setHold("conflict"); setMessage(error.status === 403 ? "No tienes permiso vigente. Consulta el estado antes de continuar." : "Los datos cambiaron mientras trabajabas. Consulta el estado y revisa los cambios antes de continuar; tu borrador se conserva.");
+      } else { setHold("uncertain"); setMessage("No pudimos confirmar si se guardó. Consulta el estado antes de volver a activar; no se enviará otra vez."); }
     } finally { if (active()) { inFlight.current = false; setBusy(false); } }
   }
 
@@ -174,7 +174,7 @@ export function GlobalRefundLegacyReconciliation({ context, data, canWrite, unav
             const elsewhere = draft.rows.some(other => other.id !== row.id && other.document_ids.includes(doc.id));
             return <label key={doc.id} className="flex items-center gap-2"><Checkbox aria-label={`Constancia adicional ${doc.id} movimiento ${index + 1}`} checked={selected} disabled={blocked || !selected && (elsewhere || row.document_ids.length >= 5)} onCheckedChange={checked => update(row.id, { document_ids: checked === true ? [...row.document_ids, doc.id] : row.document_ids.filter(id => id !== doc.id) })} />{getRequestDocumentBusinessDisplayName(doc)}</label>;
           })}
-          <p>Distribución entre fuentes originales: topes TOTAL del servidor, no las líneas legacy.</p>
+          <p>Distribución entre fuentes originales: cada una tiene un tope de lo que corresponde devolver.</p>
           {draft.baseline.sources.map((source, sourceIndex) => <label key={source.source_allocation_id} className="block">{refundSourceLabel(source, sourceIndex)} · tope {source.required_return_amount}
             <Input aria-label={`Fuente ${source.line_code || sourceIndex + 1} movimiento ${index + 1}`} inputMode="decimal" disabled={blocked || refundCents(source.required_return_amount) === BigInt(0)} value={row.splits.find(split => split.source_allocation_id === source.source_allocation_id)?.amount ?? ""} onChange={event => {
               const retained = row.splits.filter(split => split.source_allocation_id !== source.source_allocation_id);

@@ -157,7 +157,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
   if (guidanceContext && draft?.dirty) {
     let reason: RefundGuidanceReason = "save";
     let control = "global-refund-save";
-    let explanation = "Los datos locales están completos; guarda y espera la lectura actual del servidor.";
+    let explanation = "Los datos están completos. Guarda la devolución.";
     const operation = draft.rows.find(row => {
       const amount = refundCents(row.actual_amount);
       return amount === null || amount <= BigInt(0) || Boolean(entryErrors[row.id]);
@@ -336,7 +336,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     {draft.dirty ? <p role="status" className="font-medium">Cambios sin guardar</p> : null}
     {removed.length > 0 && !unconfirmedRemoval ? <p role="status">{removed.length === 1 ? "Se quitará al guardar 1 operación." : `Se quitarán al guardar ${removed.length} operaciones.`} Descarta los cambios para restaurarlas. No se borran constancias ni se revierten transferencias bancarias.</p> : null}
     {removed.length > 0 && !draft.rows.length && !unconfirmedRemoval ? <p role="alert">Se quitarán todas las operaciones guardadas del registro al guardar la devolución. El importe registrado quedará en cero.</p> : null}
-    {total === null ? <p>Total de la devolución: pendiente de completar los montos. La diferencia no se calcula todavía.</p> : <p>Total de la devolución: {currency} {refundDecimal(total)}. Diferencia frente al requerido del servidor: {currency} {refundDecimal(refundCents(baseline.required)! - total)}.</p>}
+    {total === null ? <p>Total de la devolución: pendiente de completar los montos. La diferencia no se calcula todavía.</p> : <p>Total de la devolución: {currency} {refundDecimal(total)}. Diferencia frente al total por devolver: {currency} {refundDecimal(refundCents(baseline.required)! - total)}.</p>}
     {bankMismatch && total !== null && assigned !== null ? <p role="status">Importe declarado: {currency} {refundDecimal(total)} · asignado: {currency} {refundDecimal(assigned)} · {assigned <= total ? "falta distribuir" : "excede"}: {currency} {refundDecimal(assigned <= total ? total - assigned : assigned - total)}.</p> : null}
     <GlobalRefundSourceTable rows={draft.rows} baseline={baseline} disabled={locked} moneyDisabled={moneyLocked} documentsKnown={documentsKnown && !unavailable} requestId={requestId} sourceUnitLabels={sourceUnitLabels}
       evidence={draft.evidence} entries={draft.sourceEntries} documents={documents} errors={entryErrors} onSplit={changeSplit} onChange={changeEvidence} onManageDocuments={onManageDocuments} displayOrdinal={displayOrdinal} />

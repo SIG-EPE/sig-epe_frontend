@@ -3741,7 +3741,8 @@ const MACHINE_CODE_MESSAGE = /^[A-Z0-9_:.\- ]+$/;
 const MACHINE_CODE_PREFIX = /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*:/;
 const UUID_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const SPANISH_TEXT_HINT = /[áéíóúñü¿¡]|\b(?:el|la|los|las|de|del|que|para|por|un|una|con|sin|se|su|tu|es|no|ya|al|y)\b/i;
-const ENGLISH_TEXT_HINT = /\b(?:backend|fallback|message|the|is|are|was|were|be|been|must|should|cannot|not|does|did|before|after|required|requires|exception|invalid|unknown|outcome|current|reload|retry|please|failed|fetch|found|already|exists|allowed|only|with|for|from|this|that|and|of|to|in|on|at|by|an|it|missing|unavailable|incomplete|changed|conflict|forbidden|unauthorized|expired|network|internal|server)\b/i;
+// Lookarounds with the u flag instead of \b: without it an accented letter splits a Spanish word («atómicamente»).
+const ENGLISH_TEXT_HINT = /(?<![\p{L}\p{N}_])(?:backend|fallback|message|the|is|are|was|were|be|been|must|should|cannot|not|does|did|before|after|required|requires|exception|invalid|unknown|outcome|current|reload|retry|please|failed|fetch|found|already|exists|allowed|only|with|for|from|this|that|and|of|to|in|on|at|by|an|it|missing|unavailable|incomplete|changed|conflict|forbidden|unauthorized|expired|network|internal|server)(?![\p{L}\p{N}_])/iu;
 
 // Familias sin texto propio: dicen de qué trata el error y conservan el código para soporte.
 const API_ERROR_FAMILY_MESSAGES: readonly (readonly [prefix: string, message: string])[] = [
@@ -3868,7 +3869,9 @@ const API_ERROR_CODE_MESSAGES: Readonly<Record<string, string>> = {
   GLOBAL_REFUND_PROOF_LINKED:
     "Esa constancia está en un depósito guardado. Quítala del depósito antes de borrarla.",
   GLOBAL_REFUND_COVERAGE_REQUIRED: REFUND_INCOMPLETE_MESSAGE,
-  GLOBAL_REFUND_RETURN_REQUIRED: REFUND_INCOMPLETE_MESSAGE,
+  // The server sends it when the report has NO money to return, so a return proof is not needed.
+  GLOBAL_REFUND_RETURN_REQUIRED:
+    "Esta rendición no tiene dinero por devolver, así que no necesita una constancia de devolución.",
   GLOBAL_REFUND_INCOMPLETE: REFUND_INCOMPLETE_MESSAGE,
   GLOBAL_REFUND_NOT_FINALIZED: REFUND_INCOMPLETE_MESSAGE,
   GLOBAL_REFUND_OVER_REGISTERED:
@@ -3915,9 +3918,17 @@ export function getErrorCodeExplanation(code: string): string {
   return getApiErrorCodeMessages(code)?.[0] ?? API_ERROR_GENERIC_MESSAGE;
 }
 
+// «no» is both Spanish and English: any English function word marks the text as English.
+function looksEnglish(message: string): boolean {
+  return ENGLISH_TEXT_HINT.test(message);
+}
+
+function looksSpanish(message: string): boolean {
+  return SPANISH_TEXT_HINT.test(message) && !looksEnglish(message);
+}
+
 function isTechnicalErrorText(message: string): boolean {
-  return getMachineCodeFromMessage(message) !== null || UUID_TEXT.test(message)
-    || (!SPANISH_TEXT_HINT.test(message) && ENGLISH_TEXT_HINT.test(message));
+  return getMachineCodeFromMessage(message) !== null || UUID_TEXT.test(message) || looksEnglish(message);
 }
 
 function getSupportErrorCode(code: string | null): string | null {
@@ -3957,7 +3968,7 @@ export function getApiErrorMessages(error: unknown): string[] {
       // si falta, es un código o está en inglés. Las políticas por paso conservan su propio texto.
       const serverMessage = typeof error.body.message === "string" ? error.body.message.trim() : "";
       // Se exige evidencia de español: una palabra suelta como «Foreign» deja el texto del mapa.
-      const usesServerText = SPANISH_TEXT_HINT.test(serverMessage) && !isTechnicalErrorText(serverMessage)
+      const usesServerText = looksSpanish(serverMessage) && !isTechnicalErrorText(serverMessage)
         && !Object.hasOwn(REQUEST_ERROR_POLICIES, code ?? "");
       return usesServerText ? [serverMessage] : codeMessages;
     }

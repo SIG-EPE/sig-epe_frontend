@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { confirmRefundRetirement, previewRefundRetirement, type RetirementIO, type RetirementPreview, type RetirementProgress, type RetirementSession } from "@/lib/global-refund-retirement";
-import { getApiErrorMessage } from "@/lib/requests";
+import { confirmRefundRetirement, previewRefundRetirement, RETIREMENT_UNAVAILABLE_MESSAGE, type RetirementIO, type RetirementPreview, type RetirementProgress, type RetirementSession } from "@/lib/global-refund-retirement";
+import { canWriteRefundEvidence } from "@/lib/global-refund-draft";
+import { formatRequestCurrency, getApiErrorMessage } from "@/lib/requests";
 import { ApiRequestError } from "@/lib/api-client";
 
 function rejectedStaleRetirement(progress: RetirementProgress | null): boolean {
@@ -82,6 +83,9 @@ export function RefundProofRetirementDialog({ open, io, onClose, onProgress }: R
     finally { if (alive.current) setBusy(false); }
   }
   const linked = Boolean(preview?.movements.length);
+  // A linked return is retired with a write the server may not accept yet: explain it before asking for consent.
+  const writeUnavailable = linked && !session.current && !(preview?.snapshot.refund.refund_id && canWriteRefundEvidence(preview.snapshot.refund));
+  const money = (amount: string) => formatRequestCurrency(Number(amount), preview?.snapshot.refund.currency ?? null);
   const staleRejected = rejectedStaleRetirement(progress);
   return <Dialog open={open} onOpenChange={value => { if (!value && !busy) onClose(); }}>
     <DialogContent className="max-w-xl" closeDisabled={busy}>
@@ -98,30 +102,31 @@ export function RefundProofRetirementDialog({ open, io, onClose, onProgress }: R
           return <li key={d.id} className="break-words" title={filename}>{filename}</li>;
         })}</ul>
         {preview.movements.map((m, index) => <div key={m.id} className="space-y-1 rounded-md border p-3">
-          <p className="font-medium">{progress?.receiptKnown ? "Devolución retirada" : preview.movements.length === 1 ? "Devolución vinculada" : `Devolución ${index + 1}`}: {preview.snapshot.refund.currency === "PEN" ? "S/" : preview.snapshot.refund.currency} {m.actual_amount}</p>
+          <p className="font-medium">{progress?.receiptKnown ? "Devolución retirada" : preview.movements.length === 1 ? "Devolución vinculada" : `Devolución ${index + 1}`}: {money(m.actual_amount)}</p>
           <ul className="space-y-1 text-muted-foreground">{m.splits.map(s => {
             const source = preview.snapshot.refund.sources.find(source => source.source_allocation_id === s.source_allocation_id && source.origin_execution_id === s.origin_execution_id);
             const label = [source?.line_code, source?.resource_description].filter(Boolean).join(" — ");
-            return <li key={s.source_allocation_id} className="break-words">{label || "Importe distribuido"}: {preview.snapshot.refund.currency === "PEN" ? "S/" : preview.snapshot.refund.currency} {s.amount}</li>;
+            return <li key={s.source_allocation_id} className="break-words">{label || "Importe distribuido"}: {money(s.amount)}</li>;
           })}</ul></div>)}
         {linked && <>
           <div className="space-y-2">
             <Label htmlFor="retirement-reason">Motivo del retiro *</Label>
-            <textarea id="retirement-reason" aria-label="Motivo del retiro" required aria-required="true" maxLength={1000} placeholder="Explica por qué se retira este registro." value={reason} disabled={busy || !!session.current} onChange={event => setReason(event.target.value)} className="min-h-20 w-full rounded-md border border-input bg-background p-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50" />
+            <textarea id="retirement-reason" aria-label="Motivo del retiro" required aria-required="true" maxLength={1000} placeholder="Explica por qué se retira este registro." value={reason} disabled={busy || !!session.current || writeUnavailable} onChange={event => setReason(event.target.value)} className="min-h-20 w-full rounded-md border border-input bg-background p-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50" />
           </div>
           <div className="flex items-start gap-2">
-            <Checkbox id="retirement-no-bank-transfer" checked={ack} required aria-required="true" aria-describedby="retirement-bank-help" disabled={busy || !!session.current} onCheckedChange={value => setAck(value === true)} />
+            <Checkbox id="retirement-no-bank-transfer" checked={ack} required aria-required="true" aria-describedby="retirement-bank-help" disabled={busy || !!session.current || writeUnavailable} onCheckedChange={value => setAck(value === true)} />
             <Label htmlFor="retirement-no-bank-transfer" className="leading-5">Confirmo que este registro no corresponde a una transferencia bancaria realizada.</Label>
           </div>
           {preview.movements.length > 1 && <p className="text-muted-foreground">La confirmación se aplica a todas las devoluciones listadas.</p>}
           <p id="retirement-bank-help" className="text-sm text-muted-foreground">Si el dinero sí fue transferido, no continúes con este retiro.</p>
+          {writeUnavailable && <p id="retirement-unavailable-help" className="font-medium">{RETIREMENT_UNAVAILABLE_MESSAGE}</p>}
         </>}
       </div>}
       {progress && <p role="status">{staleRejected
         ? `No se retiraron constancias. Pendientes: ${progress.pendingDocumentIds.length}. El gasto sigue sin guardar.`
         : `${progress.receiptKnown && progress.command ? "Registro de devolución retirado. " : ""}Retiro pendiente de verificación. Archivos retirados: ${progress.deletedDocumentIds.length}. Pendientes: ${progress.pendingDocumentIds.length}.${progress.receiptKnown || progress.deletedDocumentIds.length ? " Cerrar no revierte los cambios ya realizados." : ""}`}</p>}
       <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancelar</Button>
-        {!session.current ? <Button type="button" variant="destructive" disabled={busy || !preview || JSON.stringify(preview.context) !== contextKey || !preview.documents.length || linked && (!ack || !reason.trim())} onClick={() => void execute()}>Confirmar retiro</Button>
+        {!session.current ? <Button type="button" variant="destructive" aria-describedby={writeUnavailable ? "retirement-unavailable-help" : undefined} disabled={busy || !preview || JSON.stringify(preview.context) !== contextKey || !preview.documents.length || writeUnavailable || linked && (!ack || !reason.trim())} onClick={() => void execute()}>Confirmar retiro</Button>
           : staleRejected ? <Button type="button" disabled={busy} onClick={() => void refreshConfirmation()}>Actualizar confirmación</Button> : <>
             <Button type="button" disabled={busy} onClick={() => void execute("VERIFY")}>Verificar de nuevo</Button>
              {progress?.receiptKnown && progress.pendingDocumentIds.length > 0 && progress.current && <Button type="button" disabled={busy} onClick={() => void execute("RETRY_VERIFIED_DELETE")}>Continuar retiro de archivos</Button>}

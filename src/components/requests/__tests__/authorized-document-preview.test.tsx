@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthorizedDocumentPreview } from "../authorized-document-preview";
+import { ApiRequestError } from "@/lib/api-client";
 
 const pdf = () => ({ blob: new Blob(["synthetic"], { type: "application/pdf" }), filename: "receipt.pdf" });
 beforeEach(() => {
@@ -43,6 +44,29 @@ it.each(["text/html", "image/svg+xml", ""])("rejects unsupported MIME %s", async
 it("shows a safe error for rejected load", async () => {
   render(<AuthorizedDocumentPreview resourceKey="A" load={async () => { throw new Error("private storage details"); }} />);
   expect(await screen.findByRole("alert")).not.toHaveTextContent("private storage");
+});
+
+it("shows the format text only for an invalid document response", async () => {
+  const invalid = new ApiRequestError(200, { statusCode: 200, code: "INVALID_DOCUMENT_RESPONSE", message: "Formato de comprobante no válido. Solo PDF, JPEG o PNG.",
+    error: "Invalid Document Response", timestamp: "2026-11-16T00:00:00.000Z", path: "/documents/A" } as ConstructorParameters<typeof ApiRequestError>[1]);
+  render(<AuthorizedDocumentPreview resourceKey="A" load={async () => { throw invalid; }} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Solo se admiten PDF, JPEG o PNG.");
+  expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["a server error", new ApiRequestError(500, { statusCode: 500, message: "Internal server error", error: "Error", timestamp: "2026-11-16T00:00:00.000Z", path: "/documents/A" })],
+  ["a network error", new TypeError("Failed to fetch")],
+])("after %s says the document could not load and retries on demand", async (_kind, failure) => {
+  const load = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(pdf());
+  render(<AuthorizedDocumentPreview resourceKey="A" load={load} />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("No se pudo cargar el documento.");
+  expect(alert).not.toHaveTextContent(/PDF, JPEG o PNG/);
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByTitle("Vista del documento actual")).toHaveAttribute("src", "blob:private");
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("revokes a broken image and offers a fallback without retaining its bytes", async () => {

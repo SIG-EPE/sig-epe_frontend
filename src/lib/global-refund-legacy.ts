@@ -2,7 +2,7 @@ import { eligibleRefundProof, refundCents, refundDecimal, refundDraftError } fro
 import type { GlobalRefundLegacyConversion, GlobalRefundLegacyRead, GlobalRefundLegacyReference, GlobalRefundMovementInput } from "@/types/global-refund";
 import type { RequestDocument, RequestRenditionAllocationCoverage } from "@/types/requests";
 
-export const LEGACY_SNAPSHOT_BLOCKER = "Activación bloqueada: falta el snapshot autorizado o el detalle de los registros anteriores. Consulta el estado vigente antes de conciliar.";
+export const LEGACY_SNAPSHOT_BLOCKER = "No pudimos leer el detalle de los registros anteriores. Consulta el estado antes de conciliar.";
 
 export function legacyRefundDetails(data: GlobalRefundLegacyRead): Required<GlobalRefundLegacyReference>[] | null {
   if (!data.legacy_snapshot_fingerprint || !/^[a-f0-9]{64}$/.test(data.legacy_snapshot_fingerprint)

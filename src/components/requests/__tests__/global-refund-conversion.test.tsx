@@ -97,7 +97,7 @@ describe("C2c actual UI and shared hook conversion network boundary", () => {
   it("409 stale legacy blocks writes and shows review without a PATCH loop", async () => {
     vi.mocked(api.patch).mockRejectedValue(new ApiRequestError(409, { statusCode: 409, code: "GLOBAL_REFUND_LEGACY_CHANGED", message: "GLOBAL_REFUND_LEGACY_CHANGED", error: "Conflict", timestamp: "", path: "" }));
     render(<Harness />); await prepare(); await confirm();
-    expect(await screen.findByText(/Conflicto.*revisa los cambios/)).toBeInTheDocument();
+    expect(await screen.findByText(/Los datos cambiaron mientras trabajabas.*revisa los cambios/)).toBeInTheDocument();
     expect(screen.getByLabelText("Importe real 1")).toHaveValue("60");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Consultar estado antes de activar" })); });
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));

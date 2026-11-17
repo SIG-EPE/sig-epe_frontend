@@ -48,6 +48,7 @@ function setup(linked = true, message = "Quedaría en EXACTO: no requiere devolu
   let postDeleteNull = false;
   let deletionCount = 0;
   let releaseFinal: (() => void) | undefined;
+  let settlementStatus = "OBSERVED";
   if (options.reload) {
     documents = documents.filter(d => d.id !== "proof");
     refund = { ...refund, revision: "2", movements: [], registered: "0.00", captured_plan_fingerprint: "d".repeat(64) };
@@ -103,7 +104,7 @@ function setup(linked = true, message = "Quedaría en EXACTO: no requiere devolu
     }
     if (path.endsWith("/documents")) return json(documents);
     if (path.endsWith("/rendition-report")) return json(report);
-    if (path.endsWith("/settlement-context")) return json({ settlement: { id: "request", request_type: "ADVANCE_SETTLEMENT", status: "OBSERVED", currency: "PEN" }, original_advance: { id: "advance" }, rexan: { outcome: "DEVOLUCION" } });
+    if (path.endsWith("/settlement-context")) return json({ settlement: { id: "request", request_type: "ADVANCE_SETTLEMENT", status: settlementStatus, currency: "PEN" }, original_advance: { id: "advance" }, rexan: { outcome: "DEVOLUCION" } });
     throw new Error(`Unexpected ${method}:${path}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -112,7 +113,9 @@ function setup(linked = true, message = "Quedaría en EXACTO: no requiere devolu
   const onClose = vi.fn();
   render(<FileManualExpenseDialog request={request} document={document} row={row} lockedAllocationId={row.request_allocation_id} reportResource={reportResource} onClose={onClose} />);
   fireEvent.change(screen.getByLabelText("Monto *"), { target: { value: "300" } });
-  return { trace, fetchMock, onClose, documents: () => documents, releaseFinal: () => releaseFinal?.() };
+  return { trace, fetchMock, onClose, documents: () => documents, releaseFinal: () => releaseFinal?.(),
+    setRefund: (patch: Partial<typeof refund>) => { refund = { ...refund, ...patch }; },
+    setSettlementStatus: (status: string) => { settlementStatus = status; } };
 }
 async function openRetirement(filename = "constancia.pdf") {
   const user = userEvent.setup();
@@ -145,6 +148,44 @@ describe("retirement is not offered to admin or auditor on a REXAN they do not o
     setup();
     await userEvent.setup().click(screen.getByRole("button", { name: "Guardar gasto" }));
     expect(await screen.findByRole("button", { name: "Retirar constancias" })).toBeInTheDocument();
+  });
+});
+
+describe("retirement errors stay in plain language", () => {
+  const technicalText = /v2|PATCH|snapshot|TOTAL|EXACT|EXCESS|servidor/;
+  const noWrite = { supported_versions: [1, 2], readable_versions: [1, 2], writable_versions: [1], storage_state: "READY" as const, rollout_ready: true };
+
+  it("a preview that cannot be verified asks to refresh without technical words", async () => {
+    const h = setup(); const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Guardar gasto" }));
+    h.setSettlementStatus("DRAFT");
+    await user.click(await screen.findByRole("button", { name: "Retirar constancias" }));
+    const child = screen.getByRole("dialog", { name: "Retirar constancias" });
+    expect(await within(child).findByText("No pudimos verificar el retiro. Actualiza la página y vuelve a intentarlo.")).toBeVisible();
+    expect(child.textContent).not.toMatch(technicalText);
+  });
+
+  it("disables «Confirmar retiro» with a plain reason when the linked return cannot be retired yet", async () => {
+    const h = setup(); h.setRefund({ evidence_capability: noWrite });
+    const { user, child } = await openRetirement();
+    expect(within(child).getByText("Este retiro todavía no está disponible. Avisa a Finanzas (GIOF).")).toBeVisible();
+    const confirm = within(child).getByRole("button", { name: "Confirmar retiro" });
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAccessibleDescription("Este retiro todavía no está disponible. Avisa a Finanzas (GIOF).");
+    await user.click(confirm);
+    expect(child.textContent).not.toMatch(technicalText);
+    expect(h.trace.filter(t => t.startsWith("PATCH:") && t.endsWith("/refunds"))).toHaveLength(0);
+  });
+
+  it("a write capability lost after the preview blocks with a plain message and no write", async () => {
+    const h = setup(); const { user, child } = await openRetirement();
+    fireEvent.change(within(child).getByLabelText("Motivo del retiro"), { target: { value: "Registro equivocado" } });
+    await user.click(within(child).getByRole("checkbox", { name: /Confirmo/ }));
+    h.setRefund({ evidence_capability: noWrite });
+    await user.click(within(child).getByRole("button", { name: "Confirmar retiro" }));
+    expect(await within(child).findByText("Este retiro todavía no está disponible. Avisa a Finanzas (GIOF).")).toBeVisible();
+    expect(child.textContent).not.toMatch(technicalText);
+    expect(h.trace.some(t => (t.startsWith("PATCH:") && t.endsWith("/refunds")) || t.startsWith("DELETE:"))).toBe(false);
   });
 });
 

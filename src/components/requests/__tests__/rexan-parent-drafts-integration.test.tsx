@@ -538,8 +538,8 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     expect(document.getElementById("global-refund-save")).toHaveFocus();
     expect(fixture.calls.filter(call => call.method === "PATCH" && call.path.endsWith("/refunds"))).toHaveLength(0);
     await user.click(document.getElementById("global-refund-save")!);
-    await within(panel()).findByRole("listitem", { name: "Registrar devolución con justificación: Completado" });
-    expect(within(panel()).queryByRole("button", { name: "Registrar devolución con justificación" })).not.toBeInTheDocument();
+    await within(panel()).findByRole("listitem", { name: "Devolución registrada: Completado" });
+    expect(within(panel()).queryByRole("button", { name: "Devolución registrada" })).not.toBeInTheDocument();
     expect(within(panel()).getByText("Envío: Se comprobará al enviar")).toBeVisible();
     expect(fixture.calls.filter(call => call.method === "PATCH" && call.path.endsWith("/refunds"))).toHaveLength(1);
   }, 20000);
@@ -606,7 +606,7 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     expect(proof).toHaveTextContent("Paso 2");
     expect(within(proof).queryByRole("button")).not.toBeInTheDocument();
     expect(within(panel).getAllByRole("listitem").filter(item => item.textContent?.includes("Adjuntar constancia de devolución"))).toHaveLength(1);
-    if (ready) expect(within(panel).getByRole("listitem", { name: "Registrar devolución con justificación: Completado" })).toHaveTextContent("Paso 3");
+    if (ready) expect(within(panel).getByRole("listitem", { name: "Devolución registrada: Completado" })).toHaveTextContent("Paso 3");
     const before = fixture.calls.length;
     expect(task).toHaveTextContent("Paso 3");
     await user.click(task);

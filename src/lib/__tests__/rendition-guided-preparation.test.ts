@@ -218,3 +218,22 @@ describe("proyección guiada sin autoridad ni escrituras", () => {
     expect(result.send.state).toBe("review");
   });
 });
+
+describe("guided copy in plain language", () => {
+  const systemJargon = /servidor|control existente|lectura actual/;
+
+  it("names a covered return «Devolución registrada» without system jargon", () => {
+    const result = projectRenditionGuidance(snapshot({ finance: { ...snapshot().finance, canFinalize: true, pending: "0.00" } }));
+    expect(result.refund).toMatchObject({ label: "Devolución registrada", state: "complete" });
+    expect(result.refund.explanation).not.toMatch(systemJargon);
+  });
+
+  it("tells the requester they can generate and send without system jargon", () => {
+    const ready = projectRenditionGuidance(snapshot({ canGenerate: true }));
+    expect(ready.report.explanation).toBe("Ya puedes generar el informe.");
+    expect(ready.report.action?.message).toBe("Ya puedes generar el informe.");
+    const aligned = projectRenditionGuidance(snapshot({ generated: true, generatedAligned: true, finance: { ...snapshot().finance, canSend: true } }));
+    const pendingSend = projectRenditionGuidance(snapshot());
+    for (const text of [aligned.send.explanation, pendingSend.send.explanation]) expect(text).not.toMatch(systemJargon);
+  });
+});

@@ -182,8 +182,8 @@ export function refundDraftError(rows: GlobalRefundMovementInput[], data: Global
     if (distributed !== amount) return "Distribuye exactamente el importe de cada operación entre las fuentes originales.";
     registered += amount;
   }
-  if (registered > BigInt(data.required.replace(".", ""))) return "El total de la devolución supera el requerido por el servidor.";
-  if (data.sources.some(source => (totals.get(source.source_allocation_id) ?? ZERO) > BigInt(source.required_return_amount.replace(".", "")))) return "La distribución de la devolución supera el tope TOTAL de una fuente original.";
+  if (registered > BigInt(data.required.replace(".", ""))) return "El monto registrado supera lo que tienes que devolver. Revisa los montos.";
+  if (data.sources.some(source => (totals.get(source.source_allocation_id) ?? ZERO) > BigInt(source.required_return_amount.replace(".", "")))) return "El monto de una línea supera lo que corresponde devolver en esa línea. Revisa los montos.";
   return null;
 }
 

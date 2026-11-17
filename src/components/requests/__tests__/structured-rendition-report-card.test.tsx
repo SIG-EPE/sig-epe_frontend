@@ -1804,7 +1804,7 @@ describe("StructuredRenditionReportCard", () => {
     ];
     mocks.addReceiptRow
       .mockResolvedValueOnce(makeRow({ id: "row-1", request_receipt_id: "receipt-1", request_allocation_id: "allocation-1" }))
-      .mockRejectedValueOnce(new Error("Backend temporalmente no disponible"));
+      .mockRejectedValueOnce(new Error("El servicio de comprobantes no está disponible por ahora"));
 
     const user = userEvent.setup();
     render(<StructuredRenditionReportCard request={makeTwoAllocationRequest()} />);
@@ -1813,7 +1813,7 @@ describe("StructuredRenditionReportCard", () => {
     await user.click(screen.getByRole("button", { name: "Agregar seleccionados al informe" }));
 
     expect(await screen.findByText("1 de 2 comprobantes agregados · 1 con error")).toBeInTheDocument();
-    expect(screen.getByText("Backend temporalmente no disponible")).toBeInTheDocument();
+    expect(screen.getByText("El servicio de comprobantes no está disponible por ahora")).toBeInTheDocument();
     expect(mocks.toastError).toHaveBeenCalledWith("1 de 2 comprobantes no se pudieron agregar. Revisa los resultados y reintenta.");
     expect(mocks.refetchReportOrThrow).toHaveBeenCalledTimes(1);
   });
@@ -2384,7 +2384,7 @@ describe("StructuredRenditionReportCard", () => {
     await user.clear(source);
     await user.type(source, "176.00");
     expect(source).toHaveValue("176.00");
-    expect(editor.getAllByRole("alert").some(alert => /supera el (disponible|tope TOTAL)/.test(alert.textContent ?? ""))).toBe(true);
+    expect(editor.getAllByRole("alert").some(alert => /supera (el disponible|lo que corresponde devolver)/.test(alert.textContent ?? ""))).toBe(true);
     expect(editor.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
     await user.click(editor.getByRole("button", { name: "Guardar devolución" }));
     expect(api.patch).not.toHaveBeenCalled();

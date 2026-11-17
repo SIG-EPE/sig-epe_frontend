@@ -121,6 +121,37 @@ describe("API error safety net", () => {
     }
   });
 
+  it("does not take English text that contains «no» for Spanish", () => {
+    const englishWithNo = "Work item is no longer editable in this pool";
+    expect(getApiErrorMessages(apiError(409, englishWithNo, "GIOF_LIFECYCLE_CONFLICT"))).toEqual([
+      "Este trabajo no está disponible para edición en su estado actual. Actualiza la bandeja.",
+    ]);
+    expect(getApiErrorMessages(apiError(409, englishWithNo, "UNKNOWN_LIFECYCLE_RULE"))).toEqual([
+      API_ERROR_GENERIC_MESSAGE, "Código: UNKNOWN_LIFECYCLE_RULE",
+    ]);
+    expect(getApiErrorMessages(new Error(englishWithNo))).toEqual([API_ERROR_GENERIC_MESSAGE]);
+  });
+
+  it("keeps a genuine Spanish server message for a specific mapped code", () => {
+    const serverMessage = "Este trabajo ya no está en tu bandeja. Actualiza la bandeja para ver su estado.";
+    expect(getApiErrorMessages(apiError(409, serverMessage, "GIOF_LIFECYCLE_CONFLICT"))).toEqual([serverMessage]);
+  });
+
+  it.each([
+    [400, "La referencia, constancia y tipo de cambio final deben confirmarse atómicamente.", "PAYMENT_DETAILS_INCOMPLETE"],
+    [409, "Los montos no coincidían con el informe vigente.", "AMOUNTS_CHANGED"],
+    [409, "Ya existe un área con nombre 'Unidad de Análisis'.", "AREA_NAME_TAKEN"],
+    [409, "Otros cambios podrían perderse. Actualiza la bandeja antes de seguir.", "GIOF_LIFECYCLE_CONFLICT"],
+  ])("keeps a Spanish server message whose accented words contain English letters (%s)", (status, message, code) => {
+    expect(getApiErrorMessages(apiError(status, message, code))).toEqual([message]);
+  });
+
+  it("says there is no money to return for GLOBAL_REFUND_RETURN_REQUIRED, as the server means", () => {
+    expect(getApiErrorMessages(apiError(400, "Refund proof is not required", "GLOBAL_REFUND_RETURN_REQUIRED"))).toEqual([
+      "Esta rendición no tiene dinero por devolver, así que no necesita una constancia de devolución.",
+    ]);
+  });
+
   it.each([
     ["SESSION_REJECTED", "Tu sesión terminó. Vuelve a iniciar sesión."],
     ["SESSION_UNAVAILABLE", "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo."],

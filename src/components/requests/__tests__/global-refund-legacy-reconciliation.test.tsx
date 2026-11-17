@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalRefundEditor } from "@/components/requests/global-refund-editor";
 import { legacyRefundPreparationError, LEGACY_SNAPSHOT_BLOCKER } from "@/lib/global-refund-legacy";
-import { api } from "@/lib/api-client";
+import { api, ApiRequestError } from "@/lib/api-client";
 import { emptyRefund, refundProof } from "@/test-utils/global-refund";
 import type { GlobalRefundLegacyRead, GlobalRefundMovementInput, GlobalRefundLegacyConversion } from "@/types/global-refund";
 import type { RequestDocument, RequestRenditionAllocationCoverage } from "@/types/requests";
@@ -74,6 +74,35 @@ describe("C2c explicit preparation with actual legacy_conversion contract and fa
     expect(screen.getByLabelText("Importe real 2")).toHaveValue("");
   });
 
+  it.each([
+    ["conflict", new ApiRequestError(409, { statusCode: 409, code: "GLOBAL_REFUND_REVISION_STALE", message: "stale" } as never)],
+    ["lost response", new TypeError("Failed to fetch")],
+  ])("an activation %s explains the next step without technical words", async (_kind, failure) => {
+    vi.mocked(api.patch).mockRejectedValueOnce(failure);
+    render(<GlobalRefundEditor {...props()} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Preparar conciliación explícita" })); });
+    fireEvent.change(screen.getByLabelText("Motivo de conciliación"), { target: { value: conversion.justification } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar movimiento real" }));
+    fireEvent.click(screen.getByLabelText("Registro legacy-0 movimiento 1"));
+    fireEvent.click(screen.getByLabelText("Registro legacy-1 movimiento 1"));
+    fireEvent.change(screen.getByLabelText("Importe real 1"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Justificación real 1"), { target: { value: "Una transferencia real" } });
+    fireEvent.click(screen.getByRole("button", { name: "Proponer distribución movimiento 1" }));
+    fireEvent.click(screen.getByLabelText("Confirmo los movimientos reales y sus grupos"));
+    fireEvent.click(screen.getByRole("button", { name: /Activar devolución global/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirmar activación" })); });
+    const status = await screen.findByText(/Consulta el estado/);
+    expect(status.textContent).not.toMatch(/PATCH|comando|snapshot|Conflicto de revisión/);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains missing previous records without technical words", () => {
+    render(<GlobalRefundEditor {...props()} data={{ ...legacy(), legacy_count: 3 }} />);
+    const region = screen.getByRole("region", { name: "Conciliación de registros anteriores" });
+    expect(region.textContent).not.toMatch(/snapshot|TOTAL|servidor/);
+    expect(LEGACY_SNAPSHOT_BLOCKER).not.toMatch(/snapshot/);
+  });
+
   it.each(["source", "legacy"])("changed %s snapshot preserves draft and blocks its review", async kind => {
     const initial = props(); const view = render(<GlobalRefundEditor {...initial} />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Preparar conciliación explícita" })); });
@@ -119,7 +148,7 @@ describe("C2c explicit preparation with actual legacy_conversion contract and fa
   it("canonical TOTAL source caps cannot be ignored even when total100 matches", () => {
     const row = movement(); row.splits[0].amount = "60.00"; row.splits[1].amount = "40.00";
     expect(legacyRefundPreparationError(legacy(), coverage, [row], conversion, docs, "request")).toMatch(/distribución exacta/);
-    expect(legacyRefundPreparationError({ ...legacy(), sources: legacy().sources.map(source => ({ ...source, required_return_amount: "40.00" })) }, coverage, [movement()], conversion, docs, "request")).toMatch(/tope TOTAL/);
+    expect(legacyRefundPreparationError({ ...legacy(), sources: legacy().sources.map(source => ({ ...source, required_return_amount: "40.00" })) }, coverage, [movement()], conversion, docs, "request")).toMatch(/supera lo que corresponde devolver en esa línea/);
     expect(legacyRefundPreparationError(legacy(), coverage, [{ ...movement(), actual_amount: "99.00" }], conversion, docs, "request")).toMatch(/diferencia requiere revisión/);
   });
 

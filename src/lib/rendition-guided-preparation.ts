@@ -36,6 +36,7 @@ export interface RenditionGuidedItem {
 
 /** Texto único cuando la rendición no deja dinero por devolver (EXACT o EXCESS). */
 export const NO_REFUND_OWED_MESSAGE = "No tienes que devolver dinero.";
+const GENERATE_READY_MESSAGE = "Ya puedes generar el informe.";
 
 export interface RenditionGuidedFinance {
   loading: boolean;
@@ -209,8 +210,8 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
       explanation = NO_REFUND_OWED_MESSAGE;
       state = "complete";
     } else if (f.canFinalize) {
-      label = "Registrar devolución con justificación";
-      explanation = "El servidor confirma la cobertura actual; esto no autentica una transferencia bancaria.";
+      label = "Devolución registrada";
+      explanation = "La devolución registrada cubre el monto por devolver.";
       state = "complete";
     } else if (f.required !== null && f.pending !== null && Number(f.required) > 0) {
       const amount = formatRequestCurrency(Number(f.pending), f.currency);
@@ -234,16 +235,16 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
   const report: SettlementProgressTask = { id: "report", label: reportLabel,
     state: aligned ? "complete" : "pending",
     explanation: aligned ? "El informe generado coincide con la lectura actual. El envío se comprueba por separado."
-      : canGenerate ? "Genera el informe desde el control existente."
+      : canGenerate ? GENERATE_READY_MESSAGE
       : refund.state !== "complete" && pending.length === 0 ? "Antes de generar, registra la devolución."
       : "Antes de generar, resuelve los pendientes del informe.",
     ...(!aligned && canGenerate ? {
-      action: action("generate", reportLabel, "Genera el informe desde el control existente.", "rendition-generate"),
+      action: action("generate", reportLabel, GENERATE_READY_MESSAGE, "rendition-generate"),
     } : {}) };
   const sendConfirmed = aligned && f.canSend === true;
   const send: SettlementProgressTask = { id: "send", label: sendConfirmed ? "Listo para enviar a revisión" : "Se comprobará al enviar",
     state: sendConfirmed ? "complete" : "review", explanation: sendConfirmed
-      ? "El servidor confirma la vigencia para envío. Enviar es una acción separada."
-      : "La existencia del archivo o un borrador local no confirman el permiso de envío; se requiere la validación actual del servidor." };
+      ? "Ya puedes enviar el informe a revisión."
+      : "Al enviar revisaremos que todo esté en orden." };
   return { context: snapshot.context, frame: snapshot.frame, detail, proof, refund, report, send, pending };
 }

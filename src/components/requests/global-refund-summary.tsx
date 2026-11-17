@@ -42,7 +42,7 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
       {error ? <p role="alert">{error}</p> : null}
       {editableOperations && !notOwed ? <p className="text-muted-foreground">Totales guardados. Los cambios de las operaciones se aplican al guardar la devolución.</p> : null}
       {notOwed ? null : <dl className="grid gap-3 sm:grid-cols-3">
-        <div><dt>Total requerido por el servidor</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(data?.required)}</dd></div>
+        <div><dt>Total por devolver</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(data?.required)}</dd></div>
         <div><dt>Total registrado</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.registered)}</dd></div>
         <div><dt>Total pendiente</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.pending)}</dd></div>
       </dl>}
@@ -52,7 +52,7 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
       {current?.status === "CONFLICT" ? <p role="alert">Las operaciones guardadas entran en conflicto con la fuente vigente. Revisa los cambios; no se descartan ni se reducen automáticamente.</p> : null}
       {current?.blockers.includes("GLOBAL_REFUND_PLAN_CHANGED") && !notOwed ? <p role="alert">Cambió la distribución de la fuente. Se requiere revisar los cambios y conciliar explícitamente antes de continuar.</p> : null}
       {current && !notOwed ? <p>{current.can_generate_report && current.can_finalize && current.accepted_rows_coherent && current.coherence.state === "COHERENT"
-        ? "El servidor informa que los datos y vínculos de devolución permiten generar el informe."
+        ? "Ya puedes generar el informe."
         : "La devolución todavía no está habilitada para generar el informe."}</p> : null}
       {!editableOperations && current && current.movements.length > 0 ? <p className="font-medium">Operaciones guardadas (solo lectura)</p> : null}
       {!editableOperations && current?.movements.map((movement, index) => (
@@ -63,7 +63,7 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
            <p>Referencia bancaria: {movement.operation_reference ?? "Sin referencia"}</p>
            {movement.splits.map(split => {
              const index = data!.sources.findIndex(source => source.source_allocation_id === split.source_allocation_id);
-             return <p key={split.source_allocation_id}>{index >= 0 ? refundSourceLabel(data!.sources[index], index) : "Fuente original pendiente de lectura"}: {amount(split.amount)} (valoración PEN {split.amount_pen})</p>;
+             return <p key={split.source_allocation_id}>{index >= 0 ? refundSourceLabel(data!.sources[index], index) : "Fuente original pendiente de lectura"}: {amount(split.amount)}{data!.currency === "USD" ? ` (equivale a ${formatRequestCurrency(Number(split.amount_pen), "PEN")})` : ""}</p>;
            })}
         </details>
       ))}

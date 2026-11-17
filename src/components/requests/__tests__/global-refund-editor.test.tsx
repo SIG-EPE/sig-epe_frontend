@@ -123,6 +123,9 @@ describe("C2a editor and explicit save, offline only", () => {
     fireEvent.click(screen.getAllByRole("checkbox")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Cerrar selector" }));
     expect(onGuidanceChange.mock.lastCall?.[0]).toMatchObject({ reason: "save", targetId: "global-refund-save" });
+    // Plain language: no mention of the server.
+    expect(onGuidanceChange.mock.lastCall?.[0]?.explanation).toBe("Los datos están completos. Guarda la devolución.");
+    expect(screen.getByText(/Diferencia frente al total por devolver/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeEnabled();
     expect(JSON.stringify(onGuidanceChange.mock.calls)).not.toContain("synthetic-private-bank-description");
     expect(screen.queryByRole("textbox", { name: /Importe transferencia|Referencia operación|Justificación operación/ })).not.toBeInTheDocument();

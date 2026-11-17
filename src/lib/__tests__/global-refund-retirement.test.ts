@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api-client";
-import { RetirementContextError, confirmEmptyRootResume, confirmRefundRetirement, previewRefundRetirement, reconcileEmptyRootAfterExpenseSave, reconcileExpenseSave, prepareExpenseSaveReconciliation,
+import { RETIREMENT_RECHECK_MESSAGE, RetirementContextError, confirmEmptyRootResume, confirmRefundRetirement, previewRefundRetirement, reconcileEmptyRootAfterExpenseSave, reconcileExpenseSave, prepareExpenseSaveReconciliation,
   retirementApi, type RetirementConsent, type RetirementContext, type RetirementIO, type RetirementSnapshot } from "@/lib/global-refund-retirement";
 import { emptyRefund, refundProof, refundSource } from "@/test-utils/global-refund";
 import type { RequestRenditionReport, SettlementContextResponse } from "@/types/requests";
@@ -275,7 +275,8 @@ describe("Step2 retirement client orchestration (no expense writer)", () => {
     const h = wireHarness(); h.snapshot().refund.current_outcome = outcome;
     try {
       await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow(RetirementContextError);
-      await expect(previewRefundRetirement(h.io, signal())).rejects.toThrow("No se pudo confirmar el resultado actual de la rendición. Actualiza los datos antes de retirar constancias.");
+      // The requester sees a plain message; the technical reason stays in the error cause.
+      await expect(previewRefundRetirement(h.io, signal())).rejects.toMatchObject({ message: RETIREMENT_RECHECK_MESSAGE, cause: "current settlement outcome not exposed" });
       expect(h.writeCount("PATCH")).toBe(0); expect(h.writeCount("DELETE")).toBe(0);
     } finally { vi.unstubAllGlobals(); }
   });
