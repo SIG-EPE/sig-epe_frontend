@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,8 +9,10 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { api, ApiRequestError } from "@/lib/api-client";
+import { SESSION_ERROR_CODE } from "@/lib/auth/session-end";
 import { syncAuthSession, toSessionSyncInput } from "@/lib/auth/session-sync";
-import { resolvePostAuthDestination, sanitizeReturnTo } from "@/lib/auth/return-to";
+import { buildLoginPath, resolvePostAuthDestination, sanitizeReturnTo } from "@/lib/auth/return-to";
+import { API_ERROR_GENERIC_MESSAGE, getApiErrorMessages, SESSION_REJECTED_MESSAGE } from "@/lib/requests";
 import {
   ONBOARDING_EMAIL_RECOMMENDATION_MESSAGE,
   shouldShowOnboardingEmailRecommendation,
@@ -68,18 +71,13 @@ type EpeFormValues = z.infer<typeof epeSchema>;
 type LocalFormValues = z.infer<typeof localSchema>;
 type OnboardingFormValues = EpeFormValues | LocalFormValues;
 
-function getApiErrorMessage(error: ApiRequestError): string {
-  const message = Array.isArray(error.body.message)
-    ? error.body.message[0]
-    : error.body.message;
-
-  if (typeof message === "string" && message.trim().length > 0) {
-    return message.trim();
-  }
-
+// The shared safety net decides what server text is safe to show; when it can only offer
+// its generic text, the onboarding fallbacks say more about this form.
+function getOnboardingErrorMessage(error: ApiRequestError): string {
+  const messages = getApiErrorMessages(error);
+  if (messages[0] !== API_ERROR_GENERIC_MESSAGE) return messages.join("\n");
   if (error.status === 409) return "Este correo ya está en uso";
   if (error.status === 400) return "Revisa los datos ingresados e intenta nuevamente.";
-
   return "No pudimos configurar tu perfil. Intenta nuevamente.";
 }
 
@@ -98,7 +96,10 @@ export function OnboardingForm({
   authSource,
   returnTo,
 }: OnboardingFormProps) {
+  const router = useRouter();
   const safeReturnTo = sanitizeReturnTo(returnTo);
+  // The (auth) pages have no AuthGate: a rejected session is explained here, without a hard redirect.
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -139,8 +140,10 @@ export function OnboardingForm({
         normalizedUser.role?.code ?? "",
       );
     } catch (error) {
-      if (error instanceof ApiRequestError) {
-        toast.error(getApiErrorMessage(error));
+      if (error instanceof ApiRequestError && error.body.code === SESSION_ERROR_CODE.REJECTED) {
+        setSessionEnded(true);
+      } else if (error instanceof ApiRequestError) {
+        toast.error(getOnboardingErrorMessage(error));
       } else {
         toast.error("Error de conexión. Verifica tu red.");
       }
@@ -182,6 +185,25 @@ export function OnboardingForm({
             </li>
           </ul>
         </div>
+
+        {sessionEnded && (
+          <Alert variant="destructive">
+            <AlertDescription className="space-y-3">
+              <p>{SESSION_REJECTED_MESSAGE}</p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  router.replace(
+                    buildLoginPath({ returnTo: safeReturnTo }) as Parameters<typeof router.replace>[0],
+                  )
+                }
+              >
+                Volver a iniciar sesión
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
@@ -305,7 +327,7 @@ export function OnboardingForm({
             )}
 
             {/* Submit button */}
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
+            <Button type="submit" className="w-full" disabled={isSubmitting || sessionEnded}>
               {isSubmitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />

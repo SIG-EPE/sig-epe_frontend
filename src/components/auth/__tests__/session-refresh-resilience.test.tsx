@@ -103,7 +103,8 @@ describe("fallas pasajeras al renovar la sesión", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(ENTRY_TIME);
-    vi.spyOn(Math, "random").mockReturnValue(1);
+    // Jitter factor 1: each retry waits exactly the backoff.
+    vi.spyOn(Math, "random").mockReturnValue(0);
     mockReplace.mockReset();
     window.history.replaceState(null, "", "/requests?scope=mine");
     clearQueryCache();

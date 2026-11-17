@@ -36,8 +36,9 @@ vi.mock("sonner", () => ({
 
 
 const mockPush = vi.fn();
+const mockReplace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockPush }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
   usePathname: () => "/onboarding",
 }));
 
@@ -195,6 +196,55 @@ describe("OnboardingForm", () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("La contraseña debe tener al menos 8 caracteres");
     });
+  });
+
+  it("ends a rejected session softly with a way back to sign in", async () => {
+    vi.mocked(api.post).mockRejectedValue(
+      new ApiRequestError(401, {
+        statusCode: 401,
+        code: "SESSION_REJECTED",
+        message: "Session expired",
+        error: "Unauthorized",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        path: "/auth/onboarding",
+      } as ConstructorParameters<typeof ApiRequestError>[1]),
+    );
+    renderOnboardingForm("Juan Pérez", "/requests");
+
+    fillLocalOnboardingForm({ email: "andy.montes@ensenaperu.org" });
+    submitOnboardingForm();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Tu sesión terminó. Vuelve a iniciar sesión.");
+    expect(document.body).not.toHaveTextContent(/Session expired|SESSION_REJECTED|Código/);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText(/usuario@correo.com/i)).toHaveValue("andy.montes@ensenaperu.org");
+    expect(mockReplace).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Volver a iniciar sesión" }));
+    expect(mockReplace).toHaveBeenCalledWith("/login?returnTo=%2Frequests");
+  });
+
+  it("explains an unavailable session refresh in Spanish without a code", async () => {
+    vi.mocked(api.post).mockRejectedValue(
+      new ApiRequestError(401, {
+        statusCode: 401,
+        code: "SESSION_UNAVAILABLE",
+        message: "Session expired",
+        error: "Unauthorized",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        path: "/auth/onboarding",
+      } as ConstructorParameters<typeof ApiRequestError>[1]),
+    );
+    renderOnboardingForm();
+
+    fillLocalOnboardingForm({ email: "andy.montes@ensenaperu.org" });
+    submitOnboardingForm();
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("No pudimos conectar. Revisa tu conexión y vuelve a intentarlo.");
+    });
+    expect(screen.queryByRole("button", { name: "Volver a iniciar sesión" })).not.toBeInTheDocument();
   });
 
   it("acepta el dominio permitido sin importar mayúsculas ni espacios", async () => {

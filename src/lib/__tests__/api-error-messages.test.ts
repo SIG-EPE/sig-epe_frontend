@@ -121,6 +121,13 @@ describe("API error safety net", () => {
     }
   });
 
+  it.each([
+    ["SESSION_REJECTED", "Tu sesión terminó. Vuelve a iniciar sesión."],
+    ["SESSION_UNAVAILABLE", "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo."],
+  ])("explains an ended session (%s) without a support code", (code, message) => {
+    expect(getApiErrorMessages(apiError(401, "Session expired", code))).toEqual([message]);
+  });
+
   it("names any file, not a payment proof, when the upload is too large", () => {
     const message = getApiErrorMessage(apiError(413, "Document file exceeds the maximum allowed size", "DOCUMENT_FILE_TOO_LARGE"));
     expect(message).toBe("El archivo supera el máximo permitido de 10 MB.");

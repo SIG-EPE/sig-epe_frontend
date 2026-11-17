@@ -36,8 +36,8 @@ async function advance(ms: number): Promise<void> {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  // Jitter determinista: el retraso es el exponencial completo.
-  vi.spyOn(Math, "random").mockReturnValue(1);
+  // Deterministic jitter: factor 1, so each wait is exactly the backoff.
+  vi.spyOn(Math, "random").mockReturnValue(0);
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   useSessionStatus.getState().reset();
@@ -152,6 +152,23 @@ describe("renewSession: solo un rechazo del servidor termina la sesión", () => 
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("applies jitter on top of Retry-After: 2 so tabs do not retry together", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    fetchMock.mockImplementation(async () => respond(503, { "Retry-After": "2" }));
+
+    const pending = renewSession({ reason: "proactive" });
+    await advance(2_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await advance(2_999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    await expect(pending).resolves.toEqual({ outcome: REFRESH_OUTCOME.UNAVAILABLE });
+  });
+
   it("el temporizador, la visibilidad y el 401 comparten un solo ciclo de reintentos", async () => {
     fetchMock.mockImplementation(async () => respond(503));
 
@@ -190,13 +207,22 @@ describe("renewSession: solo un rechazo del servidor termina la sesión", () => 
 });
 
 describe("getRetryDelayMs", () => {
-  it("crece en forma exponencial con jitter y respeta el tope", () => {
-    vi.spyOn(Math, "random").mockReturnValue(0);
-    expect(getRetryDelayMs(1, null)).toBe(500);
-    expect(getRetryDelayMs(2, null)).toBe(1_000);
-    vi.spyOn(Math, "random").mockReturnValue(1);
+  it("grows exponentially, adds a jitter factor between 1 and 1.5 and respects the cap", () => {
     expect(getRetryDelayMs(1, null)).toBe(1_000);
+    expect(getRetryDelayMs(2, null)).toBe(2_000);
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    expect(getRetryDelayMs(1, null)).toBe(1_500);
+    expect(getRetryDelayMs(2, null)).toBe(3_000);
     expect(getRetryDelayMs(10, null)).toBe(REFRESH_RETRY_POLICY.MAX_DELAY_MS);
+  });
+
+  it("waits the longer of Retry-After and the backoff, with jitter, capped at 8 s", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    expect(getRetryDelayMs(1, 2_000)).toBe(2_500);
+    expect(getRetryDelayMs(2, 1_000)).toBe(2_500);
+    vi.spyOn(Math, "random").mockReturnValue(1);
+    expect(getRetryDelayMs(1, 7_000)).toBe(REFRESH_RETRY_POLICY.MAX_DELAY_MS);
+    expect(REFRESH_RETRY_POLICY.MAX_DELAY_MS).toBe(8_000);
   });
 
   it("acota Retry-After entre el mínimo y el tope del cliente", () => {

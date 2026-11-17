@@ -30,6 +30,7 @@ export const REFRESH_RETRY_POLICY = {
   MAX_ATTEMPTS: 3,
   BASE_DELAY_MS: 1_000,
   MAX_DELAY_MS: 8_000,
+  MAX_JITTER_FACTOR: 1.5,
   ATTEMPT_TIMEOUT_MS: 15_000,
 } as const;
 
@@ -69,12 +70,16 @@ export async function refreshSession(options: RefreshSessionOptions = {}): Promi
   throw new RefreshSessionError(result.outcome);
 }
 
+/**
+ * Wait before the next attempt: the longer of Retry-After and the exponential backoff,
+ * times a jitter factor between 1 and 1.5 so several tabs do not retry together, capped.
+ */
 export function getRetryDelayMs(attempt: number, retryAfterMs: number | null): number {
-  const { BASE_DELAY_MS, MAX_DELAY_MS } = REFRESH_RETRY_POLICY;
-  if (retryAfterMs !== null) return Math.min(Math.max(retryAfterMs, BASE_DELAY_MS), MAX_DELAY_MS);
-  const exponential = Math.min(BASE_DELAY_MS * 2 ** (attempt - 1), MAX_DELAY_MS);
-  // Jitter: entre la mitad y el total, para que varias pestañas no reintenten juntas.
-  return Math.round(exponential / 2 + (Math.random() * exponential) / 2);
+  const { BASE_DELAY_MS, MAX_DELAY_MS, MAX_JITTER_FACTOR } = REFRESH_RETRY_POLICY;
+  const backoff = BASE_DELAY_MS * 2 ** (attempt - 1);
+  const base = Math.max(retryAfterMs ?? 0, backoff);
+  const jitter = 1 + Math.random() * (MAX_JITTER_FACTOR - 1);
+  return Math.min(Math.round(base * jitter), MAX_DELAY_MS);
 }
 
 function parseRetryAfterMs(value: string | null): number | null {

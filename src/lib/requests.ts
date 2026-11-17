@@ -1,4 +1,5 @@
 import { api, ApiRequestError, type ApiDownloadResult } from "@/lib/api-client";
+import { SESSION_ERROR_CODE } from "@/lib/auth/session-end";
 import { parseWorkbookPreview, parseBusinessWorkbookPreview, type WorkbookPreviewDto, type BusinessWorkbookPreviewDto } from "@/types/workbook-preview";
 import type { ReviewActionResponse, ReviewActionReceipt } from "@/types/requests";
 import {
@@ -3722,6 +3723,10 @@ function getRequestErrorPolicy(error: unknown): RequestErrorPolicy | null {
 export const API_ERROR_GENERIC_MESSAGE =
   "No pudimos completar la acción. Recarga la página y, si vuelve a pasar, avisa a Finanzas (GIOF).";
 
+/** A session that ended is explained in plain words: the soft session end already offers to sign in again. */
+export const SESSION_REJECTED_MESSAGE = "Tu sesión terminó. Vuelve a iniciar sesión.";
+export const SESSION_UNAVAILABLE_MESSAGE = "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo.";
+
 /** Devolución registrada con el modelo anterior: la revisa GIOF, el solicitante no puede resolverla. */
 export const REFUND_LEGACY_REVIEW_MESSAGE =
   "Esta rendición tiene devoluciones registradas con el sistema anterior. Finanzas (GIOF) tiene que revisarlas antes de continuar.";
@@ -3745,6 +3750,8 @@ const API_ERROR_FAMILY_MESSAGES: readonly (readonly [prefix: string, message: st
 ];
 
 const API_ERROR_CODE_MESSAGES: Readonly<Record<string, string>> = {
+  [SESSION_ERROR_CODE.REJECTED]: SESSION_REJECTED_MESSAGE,
+  [SESSION_ERROR_CODE.UNAVAILABLE]: SESSION_UNAVAILABLE_MESSAGE,
   OTHER_DISPLAY_NAME_REQUIRED:
     "Ingresa un nombre personalizado para el documento Otro documento.",
   OTHER_DISPLAY_NAME_INVALID:
