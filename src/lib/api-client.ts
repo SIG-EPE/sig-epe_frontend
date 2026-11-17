@@ -1,9 +1,13 @@
 import type { ApiResponse, ApiError } from "@/types/api";
 import { useAuthStore } from "@/stores/auth-store";
-import { clearClientAuthSession } from "@/lib/auth/session-sync";
+import { REFRESH_OUTCOME, type RefreshResult } from "@/lib/auth/refresh-outcome";
 import { refreshSession } from "@/lib/auth/refresh-session";
+import {
+  getSessionErrorCode,
+  settleRefreshAfterUnauthorized,
+  toRefreshResult,
+} from "@/lib/auth/session-end";
 import { getGiofMutationHeaders } from "@/lib/giof-work-lease-session";
-import { buildLoginPathForCurrentLocation } from "@/lib/auth/return-to";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
 
 // -------------------------------------------------------
@@ -47,6 +51,26 @@ export class ApiRequestError extends Error {
     super(typeof body.message === "string" ? body.message : body.message[0]);
     this.name = "ApiRequestError";
   }
+}
+
+// Un solo ciclo de renovación para todos los 401: refreshSession comparte el pedido en curso.
+async function renewAfterUnauthorized(): Promise<RefreshResult> {
+  const [settled] = await Promise.allSettled([refreshSession({ reason: "api-401" })]);
+  const result = toRefreshResult(settled);
+  settleRefreshAfterUnauthorized(result);
+  return result;
+}
+
+// El código dice si el refresh fue rechazado o no estuvo disponible, para quien hidrata.
+function sessionExpiredError(path: string, refreshResult: RefreshResult): ApiRequestError {
+  return new ApiRequestError(401, {
+    statusCode: 401,
+    code: getSessionErrorCode(refreshResult),
+    message: "Session expired",
+    error: "Unauthorized",
+    timestamp: new Date().toISOString(),
+    path,
+  });
 }
 
 /**
@@ -96,11 +120,12 @@ async function apiFetch<T>(
 
   // --- 401: attempt token refresh + retry ---
   if (res.status === 401 && retryUnauthorized && shouldAttachAuthHeader(path)) {
-    const refreshResult = await refreshSession({ reason: "api-401" }).catch(
-      () => null,
-    );
+    // La política se aplica aunque este pedido ya se haya cancelado: un rechazo
+    // termina la sesión para todos.
+    const refreshResult = await renewAfterUnauthorized();
     checkActiveRequest();
-    const newToken = refreshResult?.accessToken ?? null;
+    const newToken =
+      refreshResult.outcome === REFRESH_OUTCOME.RENEWED ? refreshResult.data.accessToken : null;
 
     if (newToken) {
       // Retry original request with new token
@@ -134,18 +159,8 @@ async function apiFetch<T>(
       return retryJson.data;
     }
 
-    // Refresh failed — clear auth + redirect to login
-    clearClientAuthSession();
-    if (typeof window !== "undefined") {
-      window.location.href = buildLoginPathForCurrentLocation();
-    }
-    throw new ApiRequestError(401, {
-      statusCode: 401,
-      message: "Session expired",
-      error: "Unauthorized",
-      timestamp: new Date().toISOString(),
-      path,
-    });
+    // Sin recarga: el final suave ya quedó marcado y la página lo muestra.
+    throw sessionExpiredError(path, refreshResult);
   }
 
   // --- Non-401 errors ---
@@ -220,27 +235,13 @@ async function apiDownload(
   let res = await fetch(`${API_URL}${path}`, requestOptions);
 
   if (res.status === 401 && shouldAttachAuthHeader(path)) {
-    const refreshResult = await refreshSession({ reason: "api-401" }).catch(
-      () => null,
-    );
-    const newToken = refreshResult?.accessToken ?? null;
+    const refreshResult = await renewAfterUnauthorized();
 
-    if (newToken) {
-      headers.set("Authorization", `Bearer ${newToken}`);
-      res = await fetch(`${API_URL}${path}`, requestOptions);
-    } else {
-      clearClientAuthSession();
-      if (typeof window !== "undefined") {
-        window.location.href = buildLoginPathForCurrentLocation();
-      }
-      throw new ApiRequestError(401, {
-        statusCode: 401,
-        message: "Session expired",
-        error: "Unauthorized",
-        timestamp: new Date().toISOString(),
-        path,
-      });
+    if (refreshResult.outcome !== REFRESH_OUTCOME.RENEWED) {
+      throw sessionExpiredError(path, refreshResult);
     }
+    headers.set("Authorization", `Bearer ${refreshResult.data.accessToken}`);
+    res = await fetch(`${API_URL}${path}`, requestOptions);
   }
 
   if (!res.ok) {

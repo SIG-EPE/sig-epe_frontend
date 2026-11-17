@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiRequestError } from "@/lib/api-client";
+import { REFRESH_OUTCOME, RefreshSessionError } from "@/lib/auth/refresh-outcome";
+import { SESSION_ERROR_CODE } from "@/lib/auth/session-end";
+import { SESSION_END_REASON, useSessionStatus } from "@/lib/auth/session-status";
 import { useAuthStore } from "@/stores/auth-store";
+import type { AuthUser } from "@/types/auth";
 
 const { mockRefreshSession, mockBuildCurrentLoginPath } = vi.hoisted(() => ({
   mockRefreshSession: vi.fn(),
@@ -54,6 +58,7 @@ describe("api client auth headers", () => {
     vi.stubGlobal("fetch", vi.fn());
     mockRefreshSession.mockReset();
     mockBuildCurrentLoginPath.mockClear();
+    useSessionStatus.getState().reset();
     useAuthStore.setState({
       user: null,
       accessToken: "stale-admin-token",
@@ -61,17 +66,58 @@ describe("api client auth headers", () => {
     });
   });
 
-  it("preserves current intent after a terminal API refresh failure", async () => {
+  it.each([
+    [REFRESH_OUTCOME.REJECTED, SESSION_ERROR_CODE.REJECTED, SESSION_END_REASON.REJECTED],
+    [REFRESH_OUTCOME.UNAVAILABLE, SESSION_ERROR_CODE.UNAVAILABLE, SESSION_END_REASON.UNAVAILABLE],
+  ] as const)("un refresh %s tras un 401 termina la sesión en forma suave, sin recargar la página", async (outcome, code, reason) => {
+    useAuthStore.setState({ user: { id: "user-1" } as AuthUser });
     vi.mocked(fetch).mockResolvedValue(mockJsonResponse({ message: "Unauthorized" }, 401));
-    mockRefreshSession.mockRejectedValue(new Error("refresh failed"));
+    mockRefreshSession.mockRejectedValue(new RefreshSessionError(outcome));
 
-    await expect(api.get("/requests/abc")).rejects.toMatchObject({ status: 401 });
+    await expect(api.get("/requests/abc")).rejects.toMatchObject({ status: 401, body: { code } });
 
-    expect(mockBuildCurrentLoginPath).toHaveBeenCalledTimes(1);
+    expect(mockBuildCurrentLoginPath).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/");
+    expect(useAuthStore.getState()).toMatchObject({ user: null, accessToken: null });
+    expect(useSessionStatus.getState().ended).toEqual({ reason, wasActive: true });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("la descarga sigue la misma política: sin recarga y con final suave", async () => {
+    useAuthStore.setState({ user: { id: "user-1" } as AuthUser });
+    vi.mocked(fetch).mockResolvedValue(mockJsonResponse({ message: "Unauthorized" }, 401));
+    mockRefreshSession.mockRejectedValue(new RefreshSessionError(REFRESH_OUTCOME.REJECTED));
+
+    await expect(api.download("/reports/requests-by-status/export.xlsx")).rejects.toMatchObject({ status: 401 });
+
+    expect(mockBuildCurrentLoginPath).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().user).toBeNull();
+    expect(useSessionStatus.getState().ended).toEqual({ reason: SESSION_END_REASON.REJECTED, wasActive: true });
+  });
+
+  it("la descarga reintenta una vez con el token renovado", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(mockJsonResponse({ message: "Unauthorized" }, 401))
+      .mockResolvedValueOnce(mockXlsxResponse());
+    mockRefreshSession.mockResolvedValue({ accessToken: "new-token" });
+
+    await expect(api.download("/reports/requests-by-status/export.xlsx")).resolves.toMatchObject({ filename: "report.xlsx" });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(getLastRequestHeaders().get("Authorization")).toBe("Bearer new-token");
+  });
+
+  it("sin sesión activa (al entrar) la API no termina la sesión: decide quien hidrata", async () => {
+    vi.mocked(fetch).mockResolvedValue(mockJsonResponse({ message: "Unauthorized" }, 401));
+    mockRefreshSession.mockRejectedValue(new RefreshSessionError(REFRESH_OUTCOME.UNAVAILABLE));
+
+    await expect(api.get("/auth/me")).rejects.toMatchObject({ status: 401, body: { code: SESSION_ERROR_CODE.UNAVAILABLE } });
+
+    expect(useSessionStatus.getState().ended).toBeNull();
   });
 
   it("no reintenta ni cierra la sesión si se aborta el GET mientras espera el refresh 401", async () => {
-    let finishRefresh!: (value: { accessToken: string }) => void;
+    let finishRefresh!: (value: unknown) => void;
     mockRefreshSession.mockReturnValue(
       new Promise((resolve) => {
         finishRefresh = resolve;
