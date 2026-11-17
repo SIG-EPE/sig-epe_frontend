@@ -344,6 +344,7 @@ describe("RenditionsInboxPage", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Exportar Excel" }));
     expect(screen.getByRole("button", { name: "Exportando Excel..." })).toBeDisabled();
     expect(screen.getByText(/Preparando el Excel/)).toHaveAttribute("role", "status");
+    expect(screen.getByText(/Preparando el Excel/)).not.toHaveTextContent(/best-effort/);
     const signal = vi.mocked(downloadRenditionsExport).mock.calls[0][1];
     await userEvent.setup().click(screen.getByRole("button", { name: "Cancelar descarga" }));
     expect(signal.aborted).toBe(true);
@@ -541,10 +542,10 @@ describe("RenditionsInboxPage", () => {
       screen.getByText("Aplica todos los filtros activos."),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByText("Facet: ignora solo el filtro de estado.").length,
+      screen.getAllByText("Este número no usa el filtro de estado.").length,
     ).toBeGreaterThan(0);
     expect(
-      screen.getByText("Facet: ignora solo el filtro de plazo."),
+      screen.getByText("Este número no usa el filtro de plazo."),
     ).toBeInTheDocument();
   });
 

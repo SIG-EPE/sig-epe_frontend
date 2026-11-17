@@ -1057,7 +1057,9 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     const generate = await findGenerate();
     await waitFor(() => expect(generate).toBeEnabled());
     await user.click(generate); await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("GLOBAL_REFUND_SOURCE_NOT_COHERENT: Revisa las filas aceptadas"));
+    // El prefijo técnico no se muestra: el usuario ve un texto en español y el código aparte.
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Código: GLOBAL_REFUND_SOURCE_NOT_COHERENT")));
+    expect(vi.mocked(toast.error).mock.calls.flat().join(" ")).not.toContain("GLOBAL_REFUND_SOURCE_NOT_COHERENT:");
     await waitFor(() => expect(generationActions().getByRole("button", { name: "Generar informe" })).toBeDisabled());
     expect(fixture.calls.filter(call => call.path.endsWith("/generate"))).toHaveLength(1);
     expect(fixture.calls.filter(call => call.method === "GET" && call.path.endsWith("/refunds"))).toHaveLength(2);

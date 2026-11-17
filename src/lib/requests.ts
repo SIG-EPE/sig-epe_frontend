@@ -3678,6 +3678,214 @@ function getRequestErrorPolicy(error: unknown): RequestErrorPolicy | null {
     : null;
 }
 
+/** Reemplaza cualquier texto técnico: un código, un UUID o un mensaje en inglés nunca llegan al usuario. */
+export const API_ERROR_GENERIC_MESSAGE =
+  "No pudimos completar la acción. Recarga la página y, si vuelve a pasar, avisa a Finanzas (GIOF).";
+
+/** Devolución registrada con el modelo anterior: la revisa GIOF, el solicitante no puede resolverla. */
+export const REFUND_LEGACY_REVIEW_MESSAGE =
+  "Esta rendición tiene devoluciones registradas con el sistema anterior. Finanzas (GIOF) tiene que revisarlas antes de continuar.";
+const REFUND_CHANGED_MESSAGE =
+  "La rendición cambió mientras trabajabas. Recarga la página y revisa la devolución antes de guardar.";
+const REFUND_INCOMPLETE_MESSAGE =
+  "Falta registrar toda la devolución. Revisa el monto pendiente y su constancia.";
+
+// El filtro HTTP del servidor asigna estos códigos por estado: no identifican la regla para soporte.
+const HTTP_STATUS_ERROR_CODES = new Set(["BAD_REQUEST", "CONFLICT", "RATE_LIMITED", "SERVICE_UNAVAILABLE"]);
+const MACHINE_CODE_MESSAGE = /^[A-Z0-9_:.\- ]+$/;
+const MACHINE_CODE_PREFIX = /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*:/;
+const UUID_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const SPANISH_TEXT_HINT = /[áéíóúñü¿¡]|\b(?:el|la|los|las|de|del|que|para|por|un|una|con|sin|se|su|tu|es|no|ya|al|y)\b/i;
+const ENGLISH_TEXT_HINT = /\b(?:backend|fallback|message|the|is|are|was|were|be|been|must|should|cannot|not|does|did|before|after|required|requires|exception|invalid|unknown|outcome|current|reload|retry|please|failed|fetch|found|already|exists|allowed|only|with|for|from|this|that|and|of|to|in|on|at|by|an|it|missing|unavailable|incomplete|changed|conflict|forbidden|unauthorized|expired|network|internal|server)\b/i;
+
+// Familias sin texto propio: dicen de qué trata el error y conservan el código para soporte.
+const API_ERROR_FAMILY_MESSAGES: readonly (readonly [prefix: string, message: string])[] = [
+  ["GLOBAL_REFUND_", "Hubo un problema con la devolución. Recarga la página y revísala. Si vuelve a pasar, avisa a Finanzas (GIOF)."],
+  ["SETTLEMENT_FUNDING_", "No pudimos revisar el anticipo pagado. Recarga la página y, si vuelve a pasar, avisa a Finanzas (GIOF)."],
+];
+
+const API_ERROR_CODE_MESSAGES: Readonly<Record<string, string>> = {
+  OTHER_DISPLAY_NAME_REQUIRED:
+    "Ingresa un nombre personalizado para el documento Otro documento.",
+  OTHER_DISPLAY_NAME_INVALID:
+    "El nombre personalizado de Otro documento no es válido. Usa de 3 a 120 caracteres permitidos.",
+  PAYMENT_ALREADY_EXISTS:
+    "Esta solicitud ya tiene un pago registrado. Actualiza la cola para ver su estado.",
+  PAYMENT_PROOF_ALREADY_EXISTS:
+    "Esta solicitud ya tiene una constancia global de pago.",
+  PAYMENT_STATE_UNRESOLVED:
+    "La constancia de pago requiere un pago registrado en esta solicitud. Gestiona la constancia desde el pago correspondiente.",
+  PAYMENT_COMPLETION_COMMAND_CONFLICT:
+    "La finalización del pago ya fue aceptada con otro comando o contenido.",
+  PAYMENT_ALREADY_COMPLETED:
+    "La finalización del pago ya fue aceptada con otro comando o contenido.",
+  PAYMENT_COMPLETION_CAS_CONFLICT:
+    "La finalización cambió concurrentemente; vuelve a consultar el pago.",
+  PAYMENT_AMOUNT_MISMATCH:
+    "El pago debe cubrir el importe completo de la solicitud; no se admiten pagos parciales.",
+  REQUEST_STATE_CONFLICT:
+    "La solicitud cambió de estado. Actualiza la cola antes de continuar.",
+  GIOF_WORK_ASSIGNMENT_REQUIRED:
+    "Este trabajo debe estar asignado a tu usuario antes de procesarlo.",
+  GIOF_WORK_LEASE_REQUIRED:
+    "Tu sesión de trabajo venció o no corresponde. Vuelve a abrir este trabajo desde la bandeja.",
+  GIOF_ASSIGNMENT_VERSION_REQUIRED:
+    "Falta el contexto vigente de asignación. Actualiza la bandeja y vuelve a abrir este trabajo.",
+  GIOF_ASSIGNMENT_VERSION_STALE:
+    "La asignación cambió mientras procesabas este trabajo. Actualiza la bandeja y vuelve a adquirir la sesión.",
+  GIOF_LEASE_TOKEN_REQUIRED:
+    "Falta la sesión operativa de este trabajo. Vuelve a abrirlo desde la bandeja.",
+  GIOF_LEASE_EXPIRED:
+    "La sesión operativa venció. Actualiza la bandeja y vuelve a abrir este trabajo.",
+  GIOF_LEASE_FOREIGN:
+    "La sesión de este trabajo pertenece a otra persona o a otro proceso. Actualiza la bandeja antes de continuar.",
+  GIOF_NOT_ASSIGNED_OWNER:
+    "Este trabajo no está asignado a tu usuario o cambió de responsable. Actualiza la bandeja.",
+  GIOF_OPERATION_FORBIDDEN:
+    "Tu usuario no puede ejecutar este trabajo. Actualiza la bandeja o solicita una nueva asignación.",
+  GIOF_LIFECYCLE_CONFLICT:
+    "Este trabajo no está disponible para edición en su estado actual. Actualiza la bandeja.",
+  PAYMENT_PAID_AT_IN_FUTURE:
+    "La fecha efectiva del pago supera el máximo permitido por la política vigente. Revisa la fecha y hora de pago.",
+  PAYMENT_ROUTE_POLICY_UNAVAILABLE:
+    "El registro de pagos está temporalmente cerrado porque la política de destino no está disponible. No reintentes hasta que Operaciones confirme la configuración.",
+  PAYMENT_BULK_DAILY_UNAVAILABLE:
+    "El pago masivo no está disponible con destinos diarios. Registra cada pago individualmente con su cuenta de origen y constancia.",
+  PAYMENT_REJECTION_STATE_CONFLICT:
+    "La solicitud ya no está aprobada para pago. Actualiza la cola antes de continuar.",
+  PAYMENT_REJECTION_STATUS_CONFLICT:
+    "La solicitud ya no está aprobada para pago. Actualiza la cola antes de continuar.",
+  PAYMENT_EXECUTION_EXISTS:
+    "La solicitud ya tiene ejecución de pago y no puede rechazarse. Actualiza la cola.",
+  PAYMENT_PROOF_EMPTY:
+    "La constancia está vacía. Adjunta un archivo PDF, JPG o PNG válido.",
+  PAYMENT_PROOF_UNSUPPORTED_CONTENT:
+    "El contenido de la constancia debe ser PDF, JPG o PNG.",
+  PAYMENT_PROOF_EXTENSION_MISMATCH:
+    "La extensión de la constancia no coincide con su contenido.",
+  PAYMENT_PROOF_MIME_MISMATCH:
+    "El tipo declarado de la constancia no coincide con su contenido.",
+  PAYMENT_PROOF_MALFORMED_PDF:
+    "La constancia PDF está dañada o no se puede leer.",
+  PAYMENT_PROOF_MALFORMED_JPEG:
+    "La constancia JPG está dañada o no se puede leer.",
+  PAYMENT_PROOF_MALFORMED_PNG:
+    "La constancia PNG está dañada o no se puede leer.",
+  DOCUMENT_FILE_TOO_LARGE:
+    "El archivo supera el máximo permitido de 10 MB.",
+  DOCUMENT_FILE_EMPTY: "El archivo está vacío. Elige otro archivo.",
+  DOCUMENT_CATEGORY_NOT_ALLOWED_FOR_REQUEST:
+    "Este tipo de documento no se puede adjuntar en esta solicitud. Elige otro tipo.",
+  INSTITUTIONAL_ISSUER_EXCLUDED:
+    "El RUC institucional no puede registrarse como emisor de este comprobante. Corrige el proveedor antes de confirmar.",
+  OCR_RETRY_IN_PROGRESS:
+    "Ya hay una lectura en curso para este comprobante. Espera su resultado antes de reintentar.",
+  // REXAN source guards reject inside the transaction, so nothing was saved.
+  RECEIPT_SOURCE_STALE:
+    "El comprobante cambió desde que lo abriste. Recarga el comprobante para ver los datos vigentes antes de volver a guardar.",
+  RECEIPT_SOURCE_REPAIR_REQUIRED:
+    "No pudimos revisar este comprobante. Recarga el comprobante y revisa su gasto en el informe antes de corregirlo.",
+  RECEIPT_SOURCE_NOT_INCLUDED:
+    "Este comprobante todavía no está en el informe. Agrégalo al informe y vuelve a intentarlo.",
+  RECEIPT_OCR_BUSY:
+    "Todavía estamos leyendo este comprobante. Espera un momento y vuelve a intentarlo.",
+  REXAN_REFUND_RECONCILIATION_REQUIRED:
+    "Este cambio no coincide con la devolución que registraste. Corrige primero la devolución en el paso 3 y vuelve a guardar.",
+  REXAN_REFUND_TRANSITION_STALE:
+    "La rendición o su devolución cambió mientras guardabas. Recarga los datos y revisa el cambio antes de reintentar.",
+  REXAN_REFUND_SOURCE_UNAVAILABLE:
+    "No se pudo verificar el anticipo pagado ni la devolución vigente, así que no se guardó el cambio. Recarga la rendición e inténtalo de nuevo.",
+  REXAN_REFUND_BANK_RECONCILIATION_REQUIRED:
+    "Para quitar un depósito guardado, confirma que no fue una transferencia real y escribe el motivo.",
+  REXAN_REFUND_PROOF_RETIREMENT_REQUIRED:
+    "Revisa la devolución y sus constancias antes de guardar este cambio.",
+  NO_RETURN_EVIDENCE:
+    "Falta registrar la devolución del dinero que no usaste. Adjunta la constancia en el paso 2 «Registra comprobantes» y regístrala en el paso 3 «Genera y envía».",
+  GLOBAL_REFUND_NOT_EDITABLE:
+    "La devolución ya no se puede cambiar en el estado actual de la rendición. Recarga la página para ver su estado.",
+  GLOBAL_REFUND_REPORT_NOT_EDITABLE:
+    "El informe ya no se puede cambiar en el estado actual de la rendición. Recarga la página para ver su estado.",
+  GLOBAL_REFUND_NOT_READY:
+    "La devolución todavía no está completa. Revisa los pasos pendientes y vuelve a intentarlo.",
+  GLOBAL_REFUND_REVISION_STALE: REFUND_CHANGED_MESSAGE,
+  GLOBAL_REFUND_PLAN_CHANGED: REFUND_CHANGED_MESSAGE,
+  GLOBAL_REFUND_GENERATED_STALE: REFUND_CHANGED_MESSAGE,
+  GLOBAL_REFUND_DISTRIBUTION_CHANGED: REFUND_CHANGED_MESSAGE,
+  GLOBAL_REFUND_LEGACY_CHANGED: REFUND_CHANGED_MESSAGE,
+  GLOBAL_REFUND_PROOF_REQUIRED:
+    "Primero adjunta la constancia de la devolución en el paso 2 «Registra comprobantes».",
+  GLOBAL_REFUND_PROOF_INELIGIBLE:
+    "Esa constancia no se puede usar en esta devolución. Adjunta la constancia del depósito de esta rendición.",
+  GLOBAL_REFUND_PROOF_REUSED:
+    "Esa constancia ya está en otro depósito. Elige otra constancia.",
+  GLOBAL_REFUND_PROOF_LINKED:
+    "Esa constancia está en un depósito guardado. Quítala del depósito antes de borrarla.",
+  GLOBAL_REFUND_COVERAGE_REQUIRED: REFUND_INCOMPLETE_MESSAGE,
+  GLOBAL_REFUND_RETURN_REQUIRED: REFUND_INCOMPLETE_MESSAGE,
+  GLOBAL_REFUND_INCOMPLETE: REFUND_INCOMPLETE_MESSAGE,
+  GLOBAL_REFUND_NOT_FINALIZED: REFUND_INCOMPLETE_MESSAGE,
+  GLOBAL_REFUND_OVER_REGISTERED:
+    "El monto registrado supera lo que tienes que devolver. Revisa los montos.",
+  GLOBAL_REFUND_SPLIT_SUM_MISMATCH:
+    "La suma por línea no coincide con el monto del depósito. Revisa los montos.",
+  GLOBAL_REFUND_SOURCE_CAP_EXCEEDED:
+    "El monto de una línea supera lo que corresponde devolver en esa línea. Revisa los montos.",
+  GLOBAL_REFUND_LINE_NOTE_REQUIRED: "Escribe el motivo de la devolución.",
+  GLOBAL_REFUND_POSITIVE_AMOUNT_REQUIRED: "Ingresa un monto mayor a cero.",
+  GLOBAL_REFUND_ACCESS_DENIED: "No tienes permiso para cambiar esta devolución.",
+  GLOBAL_REFUND_EXPORT_PENDING:
+    "El informe se está preparando. Espera unos minutos y recarga la página.",
+  GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED: REFUND_LEGACY_REVIEW_MESSAGE,
+  SETTLEMENT_FUNDING_UNAVAILABLE:
+    "No pudimos revisar el anticipo pagado en este momento. Espera un momento y vuelve a intentarlo.",
+  SETTLEMENT_FUNDING_CURRENT_REPORT_CONFLICT:
+    "La rendición cambió mientras trabajabas. Recarga la página y vuelve a intentarlo.",
+  DUPLICATE_REVIEW_STALE:
+    "El comprobante cambió mientras lo revisabas. Recarga la página y vuelve a revisarlo.",
+  DUPLICATE_REVIEW_LOCKED:
+    "Este comprobante ya forma parte de un informe generado y no se puede volver a revisar.",
+  DUPLICATE_REVIEW_INVALID:
+    "Elige una decisión y escribe un motivo de 10 a 1000 caracteres.",
+};
+
+/** El código que el servidor puso como mensaje completo o como prefijo «CODIGO: …». */
+function getMachineCodeFromMessage(message: string): string | null {
+  const text = message.trim();
+  if (MACHINE_CODE_MESSAGE.test(text) && /[A-Z]{2}/.test(text)) return text.replace(/[\s:.-]+$/, "");
+  return MACHINE_CODE_PREFIX.exec(text)?.[1] ?? null;
+}
+
+function getApiErrorCodeMessages(code: string | null): string[] | null {
+  if (!code) return null;
+  if (Object.hasOwn(REQUEST_ERROR_POLICIES, code)) return [REQUEST_ERROR_POLICIES[code].message];
+  if (Object.hasOwn(API_ERROR_CODE_MESSAGES, code)) return [API_ERROR_CODE_MESSAGES[code]];
+  const family = API_ERROR_FAMILY_MESSAGES.find(([prefix]) => code.startsWith(prefix));
+  return family ? [family[1], `Código: ${code}`] : null;
+}
+
+/** Texto en español para un código del servidor mostrado fuera de un error, por ejemplo en un pendiente. */
+export function getErrorCodeExplanation(code: string): string {
+  return getApiErrorCodeMessages(code)?.[0] ?? API_ERROR_GENERIC_MESSAGE;
+}
+
+function isTechnicalErrorText(message: string): boolean {
+  return getMachineCodeFromMessage(message) !== null || UUID_TEXT.test(message)
+    || (!SPANISH_TEXT_HINT.test(message) && ENGLISH_TEXT_HINT.test(message));
+}
+
+function getSupportErrorCode(code: string | null): string | null {
+  return code && !HTTP_STATUS_ERROR_CODES.has(code) ? code : null;
+}
+
+/** Cambia los textos técnicos por el mensaje genérico y deja el código solo como dato para soporte. */
+function withoutTechnicalErrorText(messages: string[], code: string | null): string[] {
+  const safe = messages.map(message => isTechnicalErrorText(message) ? API_ERROR_GENERIC_MESSAGE : message);
+  if (!safe.includes(API_ERROR_GENERIC_MESSAGE)) return safe;
+  const supportCode = getSupportErrorCode(code)
+    ?? messages.map(getMachineCodeFromMessage).map(getSupportErrorCode).find(Boolean) ?? null;
+  return [...new Set(safe), ...(supportCode ? [`Código: ${supportCode}`] : [])];
+}
+
 export function getApiErrorMessages(error: unknown): string[] {
   const policy = getRequestErrorPolicy(error);
   if (policy) return [policy.message];
@@ -3696,92 +3904,16 @@ export function getApiErrorMessages(error: unknown): string[] {
           : "Revisa la devolución y sus constancias antes de guardar este cambio.",
       ];
     }
-    const paymentErrorMessages: Record<string, string> = {
-      OTHER_DISPLAY_NAME_REQUIRED:
-        "Ingresa un nombre personalizado para el documento Otro documento.",
-      OTHER_DISPLAY_NAME_INVALID:
-        "El nombre personalizado de Otro documento no es válido. Usa de 3 a 120 caracteres permitidos.",
-      PAYMENT_ALREADY_EXISTS:
-        "Esta solicitud ya tiene un pago registrado. Actualiza la cola para ver su estado.",
-      PAYMENT_PROOF_ALREADY_EXISTS:
-        "Esta solicitud ya tiene una constancia global de pago.",
-      PAYMENT_STATE_UNRESOLVED:
-        "La constancia de pago requiere un pago registrado en esta solicitud. Gestiona la constancia desde el pago correspondiente.",
-      PAYMENT_COMPLETION_COMMAND_CONFLICT:
-        "La finalización del pago ya fue aceptada con otro comando o contenido.",
-      PAYMENT_ALREADY_COMPLETED:
-        "La finalización del pago ya fue aceptada con otro comando o contenido.",
-      PAYMENT_COMPLETION_CAS_CONFLICT:
-        "La finalización cambió concurrentemente; vuelve a consultar el pago.",
-      PAYMENT_AMOUNT_MISMATCH:
-        "El pago debe cubrir el importe completo de la solicitud; no se admiten pagos parciales.",
-      REQUEST_STATE_CONFLICT:
-        "La solicitud cambió de estado. Actualiza la cola antes de continuar.",
-      GIOF_WORK_ASSIGNMENT_REQUIRED:
-        "Este trabajo debe estar asignado a tu usuario antes de procesarlo.",
-      GIOF_WORK_LEASE_REQUIRED:
-        "Tu sesión de trabajo venció o no corresponde. Vuelve a abrir este trabajo desde la bandeja.",
-      GIOF_ASSIGNMENT_VERSION_REQUIRED:
-        "Falta el contexto vigente de asignación. Actualiza la bandeja y vuelve a abrir este trabajo.",
-      GIOF_ASSIGNMENT_VERSION_STALE:
-        "La asignación cambió mientras procesabas este trabajo. Actualiza la bandeja y vuelve a adquirir la sesión.",
-      GIOF_LEASE_TOKEN_REQUIRED:
-        "Falta la sesión operativa de este trabajo. Vuelve a abrirlo desde la bandeja.",
-      GIOF_LEASE_EXPIRED:
-        "La sesión operativa venció. Actualiza la bandeja y vuelve a abrir este trabajo.",
-      GIOF_LEASE_FOREIGN:
-        "La sesión de este trabajo pertenece a otra persona o a otro proceso. Actualiza la bandeja antes de continuar.",
-      GIOF_NOT_ASSIGNED_OWNER:
-        "Este trabajo no está asignado a tu usuario o cambió de responsable. Actualiza la bandeja.",
-      GIOF_OPERATION_FORBIDDEN:
-        "Tu usuario no puede ejecutar este trabajo. Actualiza la bandeja o solicita una nueva asignación.",
-      GIOF_LIFECYCLE_CONFLICT:
-        "Este trabajo no está disponible para edición en su estado actual. Actualiza la bandeja.",
-      PAYMENT_PAID_AT_IN_FUTURE:
-        "La fecha efectiva del pago supera el máximo permitido por la política vigente. Revisa la fecha y hora de pago.",
-      PAYMENT_ROUTE_POLICY_UNAVAILABLE:
-        "El registro de pagos está temporalmente cerrado porque la política de destino no está disponible. No reintentes hasta que Operaciones confirme la configuración.",
-      PAYMENT_BULK_DAILY_UNAVAILABLE:
-        "El pago masivo no está disponible con destinos diarios. Registra cada pago individualmente con su cuenta de origen y constancia.",
-      PAYMENT_REJECTION_STATE_CONFLICT:
-        "La solicitud ya no está aprobada para pago. Actualiza la cola antes de continuar.",
-      PAYMENT_REJECTION_STATUS_CONFLICT:
-        "La solicitud ya no está aprobada para pago. Actualiza la cola antes de continuar.",
-      PAYMENT_EXECUTION_EXISTS:
-        "La solicitud ya tiene ejecución de pago y no puede rechazarse. Actualiza la cola.",
-      PAYMENT_PROOF_EMPTY:
-        "La constancia está vacía. Adjunta un archivo PDF, JPG o PNG válido.",
-      PAYMENT_PROOF_UNSUPPORTED_CONTENT:
-        "El contenido de la constancia debe ser PDF, JPG o PNG.",
-      PAYMENT_PROOF_EXTENSION_MISMATCH:
-        "La extensión de la constancia no coincide con su contenido.",
-      PAYMENT_PROOF_MIME_MISMATCH:
-        "El tipo declarado de la constancia no coincide con su contenido.",
-      PAYMENT_PROOF_MALFORMED_PDF:
-        "La constancia PDF está dañada o no se puede leer.",
-      PAYMENT_PROOF_MALFORMED_JPEG:
-        "La constancia JPG está dañada o no se puede leer.",
-      PAYMENT_PROOF_MALFORMED_PNG:
-        "La constancia PNG está dañada o no se puede leer.",
-      DOCUMENT_FILE_TOO_LARGE:
-        "La constancia supera el máximo permitido de 10 MB.",
-      INSTITUTIONAL_ISSUER_EXCLUDED:
-        "El RUC institucional no puede registrarse como emisor de este comprobante. Corrige el proveedor antes de confirmar.",
-      OCR_RETRY_IN_PROGRESS:
-        "Ya hay una lectura en curso para este comprobante. Espera su resultado antes de reintentar.",
-      // REXAN source guards reject inside the transaction, so nothing was saved.
-      RECEIPT_SOURCE_STALE:
-        "El comprobante cambió desde que lo abriste. Recarga el comprobante para ver los datos vigentes antes de volver a guardar.",
-      RECEIPT_SOURCE_REPAIR_REQUIRED:
-        "No se pudo verificar la fuente de este comprobante. Recarga y revisa explícitamente la fila del informe antes de corregirla.",
-      REXAN_REFUND_RECONCILIATION_REQUIRED:
-        "Este cambio no coincide con la devolución registrada. Concilia explícitamente la devolución antes de guardarlo.",
-      REXAN_REFUND_TRANSITION_STALE:
-        "La rendición o su devolución cambió mientras guardabas. Recarga los datos y revisa el cambio antes de reintentar.",
-      REXAN_REFUND_SOURCE_UNAVAILABLE:
-        "No se pudo verificar el anticipo pagado ni la devolución vigente, así que no se guardó el cambio. Recarga la rendición e inténtalo de nuevo.",
-    };
-    if (code && paymentErrorMessages[code]) return [paymentErrorMessages[code]];
+    const codeMessages = getApiErrorCodeMessages(code);
+    if (codeMessages) {
+      // El texto en español del servidor es más preciso (nombra el paso exacto): el mapa solo lo reemplaza
+      // si falta, es un código o está en inglés. Las políticas por paso conservan su propio texto.
+      const serverMessage = typeof error.body.message === "string" ? error.body.message.trim() : "";
+      // Se exige evidencia de español: una palabra suelta como «Foreign» deja el texto del mapa.
+      const usesServerText = SPANISH_TEXT_HINT.test(serverMessage) && !isTechnicalErrorText(serverMessage)
+        && !Object.hasOwn(REQUEST_ERROR_POLICIES, code ?? "");
+      return usesServerText ? [serverMessage] : codeMessages;
+    }
     if (error.status === 403)
       return [
         "No tienes permiso para realizar esta acción o tu asignación ya no está vigente.",
@@ -3789,16 +3921,22 @@ export function getApiErrorMessages(error: unknown): string[] {
     const message = error.body.message;
     const allowValidationFallback =
       (error.status === 400 || error.status === 422) && !code;
-    if (Array.isArray(message))
-      return message
-        .filter((item): item is string => typeof item === "string")
-        .map((item) => mapApiValidationMessage(item, allowValidationFallback));
-    if (typeof message === "string")
-      return [mapApiValidationMessage(message, allowValidationFallback)];
+    const messages = Array.isArray(message)
+      ? message.filter((item): item is string => typeof item === "string")
+      : typeof message === "string" ? [message] : null;
+    if (messages) {
+      // El servidor a veces manda el código como mensaje de un 409/400 genérico.
+      const derived = messages.map(item => getApiErrorCodeMessages(getMachineCodeFromMessage(item)));
+      if (messages.length > 0 && derived.every(Boolean)) return [...new Set(derived.flatMap(item => item ?? []))];
+      return withoutTechnicalErrorText(
+        messages.map((item) => mapApiValidationMessage(item, allowValidationFallback)),
+        code,
+      );
+    }
   }
 
   if (error instanceof Error && error.message.trim().length > 0) {
-    return [mapApiValidationMessage(error.message)];
+    return withoutTechnicalErrorText([mapApiValidationMessage(error.message)], null);
   }
 
   return ["Ocurrió un error inesperado. Intenta nuevamente."];

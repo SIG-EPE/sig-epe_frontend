@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasKnownNoRefund } from "@/lib/global-refund";
-import { formatRequestCurrency } from "@/lib/requests";
+import { formatRequestCurrency, REFUND_LEGACY_REVIEW_MESSAGE } from "@/lib/requests";
 import type { GlobalRefundRead } from "@/types/global-refund";
 import { refundSourceLabel } from "@/lib/global-refund-draft";
 import { GlobalRefundEditor, type GlobalRefundEditorProps } from "./global-refund-editor";
@@ -42,7 +42,7 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
         <div><dt>Total registrado</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.registered)}</dd></div>
         <div><dt>Total pendiente</dt><dd>{loading ? <Skeleton className="mt-1 h-5 w-24" /> : amount(current?.pending)}</dd></div>
       </dl>
-      {data?.legacy_blocked ? <p role="alert">GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED: Hay {data.legacy_count} registro(s) anterior(es) que requieren conciliación explícita. Se conservan en solo lectura; no se crean nuevas operaciones ni se convierten automáticamente.</p> : null}
+      {data?.legacy_blocked ? <p role="alert">{REFUND_LEGACY_REVIEW_MESSAGE}</p> : null}
       {current?.coherence.state === "DIFF" ? <p role="alert">Hay diferencias entre las filas del informe y sus comprobantes. Revisa los cambios y corrige la fuente antes de continuar. No se sincronizan importes automáticamente.</p> : null}
       {current && (!current.accepted_rows_coherent || current.coherence.state === "UNKNOWN") && current.coherence.state !== "DIFF" ? <p role="alert">Coherencia de la fuente pendiente de revisión. Estos importes no confirman que el informe esté listo.</p> : null}
       {current?.status === "CONFLICT" ? <p role="alert">Las operaciones guardadas entran en conflicto con la fuente vigente. Revisa los cambios; no se descartan ni se reducen automáticamente.</p> : null}

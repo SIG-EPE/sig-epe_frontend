@@ -620,7 +620,7 @@ describe("C2a editor and explicit save, offline only", () => {
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" }));
-    await screen.findByText(/Lectura revisada sin cambio/);
+    await screen.findByText(/Todavía no vemos tu último guardado/);
     expect(refresh).toHaveBeenCalledOnce();
     expect(storage.current?.pendingCommand).toEqual(first);
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
@@ -634,7 +634,7 @@ describe("C2a editor and explicit save, offline only", () => {
 
   it("409 keeps draft and review never repeats PATCH or merges new server operations", async () => {
     vi.mocked(api.patch).mockRejectedValueOnce(error409()); render(<Harness />); await add();
-    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" })); await screen.findByText(/conflicto de revisión/);
+    fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" })); await screen.findByText(/La rendición cambió mientras guardabas/);
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toHaveValue("50.00");
     expect(screen.getByRole("textbox", { name: "Importe asignado D" })).toHaveValue("10.00");
     vi.mocked(api.get).mockResolvedValueOnce({ ...emptyRefund(), revision: "2" });

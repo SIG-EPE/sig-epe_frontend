@@ -28,6 +28,7 @@ import {
   getBeneficiaryDocumentInputMode,
   getBeneficiaryDocumentMaxLength,
   getBeneficiaryDocumentPlaceholder,
+  API_ERROR_GENERIC_MESSAGE,
   getApiErrorMessage,
   getApiErrorMessages,
   getRequestErrorStep,
@@ -772,7 +773,7 @@ describe("requests helpers", () => {
       "Este trabajo no está asignado a tu usuario o cambió de responsable. Actualiza la bandeja.",
     );
     expect(getApiErrorMessage(makeApiError("UNKNOWN_CONFLICT"))).toBe(
-      "Backend message",
+      [API_ERROR_GENERIC_MESSAGE, "Código: UNKNOWN_CONFLICT"].join("\n"),
     );
     expect(getApiErrorMessage(makeApiError("PAYMENT_ALREADY_EXISTS"))).toBe(
       "Esta solicitud ya tiene un pago registrado. Actualiza la cola para ver su estado.",
@@ -826,7 +827,7 @@ describe("requests helpers", () => {
     ],
     [
       "DOCUMENT_FILE_TOO_LARGE",
-      "La constancia supera el máximo permitido de 10 MB.",
+      "El archivo supera el máximo permitido de 10 MB.",
     ],
   ])(
     "mapea el código de finalización %s sin colapsar el 409",
@@ -850,11 +851,11 @@ describe("requests helpers", () => {
     ],
     [
       "RECEIPT_SOURCE_REPAIR_REQUIRED",
-      "No se pudo verificar la fuente de este comprobante. Recarga y revisa explícitamente la fila del informe antes de corregirla.",
+      "No pudimos revisar este comprobante. Recarga el comprobante y revisa su gasto en el informe antes de corregirlo.",
     ],
     [
       "REXAN_REFUND_RECONCILIATION_REQUIRED",
-      "Este cambio no coincide con la devolución registrada. Concilia explícitamente la devolución antes de guardarlo.",
+      "Este cambio no coincide con la devolución que registraste. Corrige primero la devolución en el paso 3 y vuelve a guardar.",
     ],
     [
       "REXAN_REFUND_TRANSITION_STALE",
@@ -2167,7 +2168,8 @@ describe("requests helpers", () => {
     expect(getApiErrorMessages(error)).toEqual([
       code === "REXAN_REFUND_PROOF_RETIREMENT_REQUIRED"
         ? "Revisa la devolución y sus constancias antes de guardar este cambio."
-        : message,
+        : API_ERROR_GENERIC_MESSAGE,
+      ...(code === "UNKNOWN_CONFLICT" ? ["Código: UNKNOWN_CONFLICT"] : []),
     ]);
     expect(error.status).toBe(409);
     expect(error.body).toMatchObject({ statusCode: 409, code, message, retryable: false });
@@ -2199,12 +2201,12 @@ describe("requests helpers", () => {
     [409, "UNKNOWN_BUSINESS_CONFLICT", "A registered payment is required."],
     [400, "UNKNOWN_BUSINESS_RULE", "payment must match the approved amount"],
     [400, undefined, "A registered payment is required."],
-  ])("preserva el significado del error de negocio %s/%s", (status, code, message) => {
+  ])("no muestra en inglés ni como error de campo el error de negocio %s/%s", (status, code, message) => {
     const error = new ApiRequestError(status, {
       statusCode: status, code, message, error: "Business error",
       timestamp: "2026-05-01T10:00:00.000Z", path: "/requests/req-1/documents",
     });
-    expect(getApiErrorMessages(error)).toEqual([message]);
+    expect(getApiErrorMessages(error)).toEqual([API_ERROR_GENERIC_MESSAGE, ...(code ? [`Código: ${code}`] : [])]);
   });
 
   it.each([400, 422])("conserva el fallback para validación real HTTP %s", (status) => {

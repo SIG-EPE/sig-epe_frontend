@@ -66,7 +66,7 @@ import {
   useUpdateRequestReceiptReview,
   useUploadRequestDocument,
 } from "@/hooks/use-requests";
-import { ROLE_CODE } from "@/lib/constants";
+import { ROLE_CODE, ROLE_LABELS, type RoleCode } from "@/lib/constants";
 import { isGiofOperationalRole } from "@/lib/role-capabilities";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
@@ -410,7 +410,8 @@ function ReceiptDuplicateSummary({ review }: { review: RequestReceiptReview }) {
           ? "No es duplicado"
           : "Duplicado confirmado"} · {formatRequestDateTime(decision.decided_at)}
       </p>
-      <p className="break-words">{decision.actor_role} · {decision.actor_id}</p>
+      {/* El servidor no envía el nombre de quien decidió: se muestra su rol, nunca el código ni el ID. */}
+      <p className="break-words">Revisado por: {ROLE_LABELS[decision.actor_role as RoleCode] ?? "Finanzas (GIOF)"}</p>
       <p className="break-words">{decision.reason}</p>
       <p>
         {decision.fresh

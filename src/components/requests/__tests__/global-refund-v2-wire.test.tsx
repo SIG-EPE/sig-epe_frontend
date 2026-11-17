@@ -89,7 +89,7 @@ describe("actual hook GET/editor PATCH v2 wire", () => {
     const data = initial(); data.evidence_capability = { ...data.evidence_capability!, writable_versions: [], rollout_ready: false };
     vi.mocked(api.get).mockResolvedValue(data); render(<Harness />); await add();
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
-    expect(screen.getByText(/writable_versions debe incluir 2/)).toBeInTheDocument(); expect(api.patch).not.toHaveBeenCalled();
+    expect(screen.getByText(/Todavía no se puede guardar este detalle de la devolución/).textContent).not.toMatch(/writable_versions|rollout_ready|PATCH|\bv[12]\b/); expect(api.patch).not.toHaveBeenCalled();
     expect(screen.queryByText(/Adjunta una constancia permanente elegible/)).not.toBeInTheDocument();
   });
 
@@ -114,7 +114,7 @@ describe("actual hook GET/editor PATCH v2 wire", () => {
     vi.mocked(api.get).mockResolvedValue(initial());
     vi.mocked(api.patch).mockRejectedValue(new ApiRequestError(409, { statusCode: 409, code: "GLOBAL_REFUND_EVIDENCE_UNAVAILABLE", message: "Unavailable", error: "Conflict", timestamp: "", path: "" }));
     render(<Harness />); await add(); fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
-    await screen.findByText(/ni se degrada a v1/); expect(screen.getByText("Nota fuente")).toBeInTheDocument();
+    expect((await screen.findByText(/No se pudo guardar este detalle de la devolución/)).textContent).not.toMatch(/PATCH|\bv[12]\b/); expect(screen.getByText("Nota fuente")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Revisar cambios de devolución" }));
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2)); expect(api.patch).toHaveBeenCalledOnce(); expect(api.post).not.toHaveBeenCalled();
   });

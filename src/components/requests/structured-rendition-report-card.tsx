@@ -2,7 +2,7 @@
 import { currentPaidPrincipal, globalRefundReportSource, hasKnownNoRefund } from "@/lib/global-refund";
 import { isRenditionCollectionReady } from "@/lib/rendition-resource-availability";
 import { eligibleRefundProof } from "@/lib/global-refund-draft";
-import { hasGuidedChecklistCoverage, readPersistedRefundProof, type RenditionGuidedProjection, type RenditionGuidedSnapshot, type RefundDraftGuidance } from "@/lib/rendition-guided-preparation";
+import { hasGuidedChecklistCoverage, readPersistedRefundProof, ROW_SOURCE_REVIEW_TITLE, type RenditionGuidedProjection, type RenditionGuidedSnapshot, type RefundDraftGuidance } from "@/lib/rendition-guided-preparation";
 
 import { useEffect, useId, useRef, useState, type ReactNode, type MutableRefObject } from "react";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, XCircle } from "lucide-react";
@@ -24,7 +24,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { GeneratedReportWorkbookPreview } from "@/components/requests/generated-report-workbook-preview";
 import type { ReportPresentationContext } from "@/types/workbook-preview";
 import { getSafeDocumentUrl } from "@/lib/safe-url";
-import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName, getRequestDocumentDisplayName, getRequestStatusLabel, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
+import { formatRequestCurrency, formatRequestDate, getApiErrorMessage, getErrorCodeExplanation, getPlanningLineDisplay, getRequestDocumentBusinessDisplayName, getRequestDocumentDisplayName, getRequestStatusLabel, normalizeMoneyAmount, toMoneyCents } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { getRenditionReportReadiness } from "@/lib/rendition-report-readiness";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
@@ -407,6 +407,22 @@ function isReportGeneratedForReview(report: RequestRenditionReport | null): bool
 function toMoneyInput(value: number | string | null | undefined): string {
   const amount = Number(value ?? 0);
   return Number.isFinite(amount) ? amount.toFixed(2) : "0.00";
+}
+
+// Motivos del servidor para un gasto que ya no coincide con su comprobante, en palabras del solicitante.
+const ROW_COHERENCE_EXPLANATIONS: Readonly<Record<string, string>> = {
+  SOURCE_REQUIRED: "Este gasto no tiene su comprobante. Vuelve a agregarlo desde el paso 2.",
+  EVIDENCE_INELIGIBLE: "El comprobante de este gasto ya no se puede usar. Revísalo en el paso 2.",
+  RECEIPT_INELIGIBLE: "El comprobante de este gasto ya no se puede usar. Revísalo en el paso 2.",
+  SOURCE_LINK_CHANGED: "El comprobante cambió después de agregarlo al informe. Revísalo en el paso 2 y vuelve a confirmarlo.",
+  SOURCE_FIELDS_CHANGED: "El comprobante cambió después de agregarlo al informe. Revísalo en el paso 2 y vuelve a confirmarlo.",
+  FISCAL_IDENTITY_CHANGED: "El comprobante cambió después de agregarlo al informe. Revísalo en el paso 2 y vuelve a confirmarlo.",
+  MANUAL_FIELDS_REQUIRED: "Faltan datos de este gasto. Complétalos en el paso 2.",
+  ALLOCATION_COVERAGE_REQUIRED: "Falta asignar este gasto a una línea POA.",
+};
+
+function getRowCoherenceExplanation(code: string): string {
+  return Object.hasOwn(ROW_COHERENCE_EXPLANATIONS, code) ? ROW_COHERENCE_EXPLANATIONS[code] : "Revisa este gasto en el paso 2.";
 }
 
 function getReturnValidationLabel(status?: string | null): string {
@@ -967,9 +983,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     items: [
       ...checklistItems.map(item => ({ ...item, code: item.code ?? item.id })),
       ...(globalRefundCurrent?.blockers ?? []).map(code => ({ id: `refund-${code}`, code, title: "Pendiente de devolución",
-        description: code, responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM, status: RENDITION_CHECKLIST_STATUS.BLOCKER })),
+        description: getErrorCodeExplanation(code), responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM, status: RENDITION_CHECKLIST_STATUS.BLOCKER })),
       ...(globalRefundCurrent?.coherence.rows ?? []).map(issue => ({ id: `source-${issue.code}-${issue.row_id ?? issue.request_allocation_id}`,
-        code: issue.code, title: "Revisar fuente del gasto", description: `${issue.code}: ${issue.state}`,
+        code: issue.code, title: ROW_SOURCE_REVIEW_TITLE, description: getRowCoherenceExplanation(issue.code),
         responsible: RENDITION_CHECKLIST_RESPONSIBLE.SYSTEM, status: RENDITION_CHECKLIST_STATUS.BLOCKER,
         allocationId: issue.request_allocation_id, rowId: issue.row_id ?? undefined,
         documentId: rows.find(row => row.id === issue.row_id)?.request_document_id })),
@@ -2057,7 +2073,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                       <TableCell>{row.receipt_number ?? "—"}</TableCell>
                       <TableCell>{row.detail}</TableCell>
                       <TableCell>{allocationOption ? allocationOption.label : "Línea POA no disponible"}</TableCell>
-                      <TableCell>{document ? getRequestDocumentBusinessDisplayName(document) : row.request_document_id}</TableCell>
+                      <TableCell>{document ? getRequestDocumentBusinessDisplayName(document) : "Sustento no disponible"}</TableCell>
                       <TableCell>{formatRequestCurrency(row.amount, row.currency)}</TableCell>
                       <TableCell><Badge variant="outline">{getRowSourceLabel(row)}</Badge></TableCell>
                       {hasRowActions ? (

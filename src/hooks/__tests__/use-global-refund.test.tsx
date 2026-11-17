@@ -118,7 +118,8 @@ describe("C2a global refund read boundary", () => {
   it("legacy branch has unknown registered/pending and no automatic adoption", () => {
     const data = parseGlobalRefundRead({ ...refundReadFacts(), sources: [], refund_id: null, revision: "0", report_revision: "a".repeat(64), currency: "USD", required: "10.00", legacy_blocked: true, legacy_count: 2, legacy_references: [{ id: "legacy-hidden" }], movements: [], can_finalize: false });
     render(<GlobalRefundSummary data={data} error={null} loading={false} onRefresh={vi.fn()} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED");
+    expect(screen.getByRole("alert")).toHaveTextContent("devoluciones registradas con el sistema anterior");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED");
     expect(screen.getAllByText("Pendiente de lectura")).toHaveLength(2);
     expect(document.body).not.toHaveTextContent("legacy-hidden");
     expect(screen.queryByRole("button", { name: /Guardar|Conciliar|Usar este registro/ })).not.toBeInTheDocument();

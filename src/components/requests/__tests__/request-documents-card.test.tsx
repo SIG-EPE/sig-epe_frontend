@@ -4147,6 +4147,17 @@ describe("RequestDocumentsCard", () => {
     expect(screen.queryByText("No se pudo identificar un comprobante")).not.toBeInTheDocument();
   });
 
+  it("names who decided a duplicate by role, never by internal role code or user id", async () => {
+    const review = makeReceiptReview();
+    review.receipt.duplicate_status = REQUEST_RECEIPT_DUPLICATE_STATUS.DUPLICATE_CONFIRMED;
+    review.duplicate_resolution = { action: "DUPLICATE_CONFIRMED", reason: "Mismo comprobante que otra solicitud", actor_id: "3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b", actor_role: "GIOF_GESTOR", decided_at: "2026-10-01", fresh: true };
+    vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review] : []);
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.SUPPLIER_PAYMENT })}
+      documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.INVOICE })]} />);
+    expect(await screen.findByText("Revisado por: GIOF Gestor")).toBeInTheDocument();
+    expect(screen.queryByText(/3f2a9c1e-8b7d|GIOF_GESTOR/)).not.toBeInTheDocument();
+  });
+
   it("reviews a supplier boleta through the existing PATCH without removing duplicate warnings", async () => {
     const duplicate = makeReceiptReview();
     duplicate.receipt.receipt_type = REQUEST_RECEIPT_TYPE.SALES_RECEIPT;

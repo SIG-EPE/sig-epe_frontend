@@ -123,7 +123,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
   // Sin contrato v2 confirmado no se serializan ni se descartan notas/alcances.
   const evidenceRequired = Boolean(draft && baseline && refundRequiresEvidenceContract(draft.rows, baseline, draft.evidence));
   const capabilityError = draft?.dirty && evidenceRequired && !canWriteRefundEvidence(data)
-    ? "El registro detallado requiere el contrato de evidencias v2 del servidor habilitado para escritura (writable_versions debe incluir 2 y rollout_ready debe ser true). El borrador se conserva; todavía no se puede guardar este cambio." : null;
+    ? "Todavía no se puede guardar este detalle de la devolución. Tus cambios se conservan. Si lo necesitas ahora, avisa a Finanzas (GIOF)." : null;
   const entryError = draft?.rows.flatMap(row => Object.entries(entryErrors).filter(([key, value]) => value && (key === row.id || key.startsWith(`${row.id}:`)))).length;
   const removed = baseline?.movements.filter(row => !draft?.rows.some(current => current.id === row.id)) ?? [];
   // Una lista vacía restaurada o un refresco nunca autorizan por sí solos una retirada.
@@ -246,7 +246,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
         || fresh.plan_fingerprint !== baseline.plan_fingerprint || fresh.source_fingerprint !== baseline.source_fingerprint)) {
         setHold("conflict"); setMessage("El servidor tiene cambios. Conservamos tus cambios locales sin sobrescribir operaciones. Compara el estado y descarta los cambios locales para cargar la versión vigente.");
       } else if (hold === "uncertain") {
-        setMessage("Lectura revisada sin cambio de revisión. Conservamos el comando pendiente; revisa los cambios y descarta el borrador antes de preparar un nuevo envío. No se reenvía automáticamente.");
+        setMessage("Todavía no vemos tu último guardado. Tus cambios se conservan. Para intentarlo de nuevo, descarta los cambios y vuelve a registrarlos.");
       }
     } finally { if (mounted.current) { inFlight.current = false; setBusy(false); } }
   }
@@ -286,8 +286,8 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
       setReviewed(false);
       if (error instanceof ApiRequestError && error.status === 409) {
         setHold("conflict"); setMessage(error.body.code === "GLOBAL_REFUND_EVIDENCE_UNAVAILABLE" || error.body.code === "GLOBAL_REFUND_CONTRACT_UPGRADE_REQUIRED"
-          ? "El servidor no permite guardar este contrato de evidencias. Conservamos tus cambios locales. Consulta el estado; no se repite el PATCH ni se degrada a v1."
-          : "Hay un conflicto de revisión, fuente o vínculos. Conservamos tus cambios locales. Revisa los cambios antes de continuar; no se repite el PATCH.");
+          ? "No se pudo guardar este detalle de la devolución. Tus cambios se conservan. Avisa a Finanzas (GIOF) para continuar."
+          : "La rendición cambió mientras guardabas. Tus cambios se conservan. Revisa los cambios antes de continuar.");
       } else if (error instanceof ApiRequestError && [400, 401, 403, 404, 503].includes(error.status)) {
         setHold("conflict"); setMessage(error.status === 403 ? "No tienes permiso para guardar este registro. Consulta el estado vigente." : "No se pudo registrar la devolución. Consulta el estado y revisa los datos antes de continuar.");
       } else {

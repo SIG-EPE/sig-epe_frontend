@@ -130,9 +130,12 @@ export function hasGuidedChecklistCoverage(snapshot: RenditionGuidedSnapshot, re
     && snapshot.items.every(item => keys.has(guidedItemKey(item)));
 }
 
+/** Título del pendiente de un gasto que ya no coincide con su comprobante; también decide adónde lleva. */
+export const ROW_SOURCE_REVIEW_TITLE = "Revisar comprobante del gasto";
+
 function itemTask(item: RenditionGuidedItem, editable: boolean): SettlementProgressTask {
   const STEP = SETTLEMENT_PREPARATION_STEP;
-  const source = item.title === "Revisar fuente del gasto";
+  const source = item.title === ROW_SOURCE_REVIEW_TITLE;
   const documentCodes = ["ALLOCATION_WITHOUT_ROWS", "MISSING_ALLOCATION_COVERAGE", "UNCONFIRMED_RECEIPTS_PENDING", "UNCONFIRMED_RECEIPT_EVIDENCE"];
   const documents = documentCodes.includes(item.code);
     const label = documents ? "Revisar comprobantes" : item.code === "LINE_RETURN_MISSING_EXECUTION"

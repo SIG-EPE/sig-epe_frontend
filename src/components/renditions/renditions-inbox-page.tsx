@@ -305,8 +305,8 @@ export function RenditionsInboxPage() {
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {isDeadlineFacet
-                  ? "Facet: ignora solo el filtro de plazo."
-                  : "Facet: ignora solo el filtro de estado."}
+                  ? "Este número no usa el filtro de plazo."
+                  : "Este número no usa el filtro de estado."}
               </p>
             </button>
           );
@@ -350,7 +350,7 @@ export function RenditionsInboxPage() {
               {isExporting && <Button type="button" variant="ghost" onClick={() => exportControllerRef.current?.abort()}>Cancelar descarga</Button>}
               <span id="renditions-export-state" role={isExporting ? "status" : undefined}
                 aria-live="polite" className={isExporting ? "text-sm text-muted-foreground" : "sr-only"}>
-                {isExporting ? "Preparando el Excel. La cancelación es best-effort." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última rendición vinculada que coinciden con los filtros activos."}
+                {isExporting ? "Preparando el Excel. Si cancelas, puede tardar unos segundos en detenerse." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última rendición vinculada que coinciden con los filtros activos."}
               </span>
             </div>
           )}

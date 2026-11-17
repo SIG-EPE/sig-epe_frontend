@@ -7,6 +7,7 @@ import { useRequestDocuments, useRequestReceiptReviews, useRequestRenditionRepor
 import { buildSettlementPreparationVm, SETTLEMENT_PREPARATION_STEP } from "@/lib/settlement-preparation-vm";
 import { clearQueryCache } from "@/lib/query-cache";
 import { ApiRequestError } from "@/lib/api-client";
+import { API_ERROR_GENERIC_MESSAGE } from "@/lib/requests";
 import { toast } from "sonner";
 import { isAcceptedFileManualRow, isFileManualEligible, isStrictExpenseDay, strictExpenseAmount } from "@/lib/file-manual-expense";
 import { useAuthStore } from "@/stores/auth-store";
@@ -188,7 +189,12 @@ describe("gasto manual desde archivo REXAN", () => {
           ? "Revisa la devolución y sus constancias antes de guardar este cambio." : amount === 300
             ? "Quedaría en EXACTO: no necesita constancias de devolución." : "Quedaría en EXCESO: no admite constancias de devolución.");
       expect(alert).not.toHaveTextContent("Conflict Exception");
-    } else expect(alert).toHaveTextContent("Conflict Exception");
+    } else {
+      // Un mensaje en inglés del servidor nunca llega al usuario: se muestra el genérico con el código.
+      expect(alert).toHaveTextContent(API_ERROR_GENERIC_MESSAGE);
+      expect(alert).toHaveTextContent("Código: UNKNOWN_CONFLICT");
+      expect(alert).not.toHaveTextContent("Conflict Exception");
+    }
     expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
     expect(within(dialog).getByLabelText("Monto *")).toHaveValue(String(amount));
     expect(within(dialog).getByLabelText("Concepto del gasto *")).toHaveValue("Movilidad");

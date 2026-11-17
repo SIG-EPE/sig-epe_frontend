@@ -108,7 +108,8 @@ describe("C2a real structured card gateway", () => {
   it("legacy flag shows explicit review hold without inventing another bank operation", () => {
     mocks.data = legacyRead();
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByText(/GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED/)).toBeInTheDocument();
+    expect(screen.getByText(/devoluciones registradas con el sistema anterior/)).toBeInTheDocument();
+    expect(screen.queryByText(/GLOBAL_REFUND_LEGACY_REVIEW_REQUIRED/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Operación 1/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Guardar|Conciliar|Usar este registro/ })).not.toBeInTheDocument();
   });
@@ -123,6 +124,22 @@ describe("C2a real structured card gateway", () => {
     expect(screen.getByText(/no se descartan ni se reducen/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
     expect(document.body).not.toHaveTextContent("movement-hidden");
+  });
+
+  it("explains refund blockers and changed receipts in Spanish without codes or ids", () => {
+    mocks.outcome = REXAN_OUTCOME.EXACT;
+    mocks.report = { id: "report", request_id: "request", status: "DRAFT", currency: "PEN", total_amount: 0, settlement_report_document_id: null,
+      drive_sync_status: "PENDING", drive_sync_error: null, submitted_at: null, exported_at: null, allocation_coverage: [],
+      totals: { total_amount: 0, by_allocation: [], missing_allocations: [] },
+      rows: [{ id: "row-1", request_id: "request", request_allocation_id: "alloc-1", request_document_id: "3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b",
+        purchase_date: "2026-06-02", provider_name: "Proveedor", receipt_number: "F001-1", detail: "Gasto", amount: 10, currency: "PEN" }] } as unknown as RequestRenditionReport;
+    mocks.data = { ...current(), legacy_blocked: false, registered: "10.00", pending: "0.00", required: "0.00", status: "CONFLICT",
+      blockers: ["GLOBAL_REFUND_OVER_REGISTERED"], accepted_rows_coherent: false,
+      coherence: { state: "DIFF", accepted_rows_coherent: false, rows: [{ row_id: "row-1", request_allocation_id: "alloc-1", state: "DIFF", code: "SOURCE_FIELDS_CHANGED" }] },
+      can_finalize: false, can_generate_report: false, can_send: false, export_blocker: "GLOBAL_REFUND_NOT_READY" };
+    render(<StructuredRenditionReportCard request={request()} />);
+    expect(document.body).not.toHaveTextContent(/GLOBAL_REFUND_OVER_REGISTERED|SOURCE_FIELDS_CHANGED|3f2a9c1e-8b7d/);
+    expect(screen.getAllByText("Sustento no disponible").length).toBeGreaterThan(0);
   });
 
   it("source DIFF blocks readiness despite a purported complete amount and no legacy blocker", () => {
