@@ -2219,6 +2219,14 @@ export function isPaymentCompletionTerminalError(error: unknown): boolean {
   );
 }
 
+// fetch rechaza con TypeError solo cuando falla la red, y cada navegador usa su propio texto.
+const FETCH_TRANSPORT_FAILURE = /^(?:failed to fetch|fetch failed|load failed|networkerror when attempting to fetch resource|network ?error|the network connection was lost)\b/i;
+
+/** Falla de red de fetch: el servidor pudo recibir el pedido. Un TypeError del código local no lo es. */
+export function isFetchTransportFailure(error: unknown): boolean {
+  return error instanceof TypeError && FETCH_TRANSPORT_FAILURE.test(error.message.trim());
+}
+
 export function isRetryableRequestDocumentUploadError(error: unknown): boolean {
   // fetch rechaza con TypeError ante un fallo de red; AbortError no es reintentable.
   if (error instanceof TypeError) return true;

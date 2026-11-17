@@ -295,6 +295,48 @@ describe("RequestDocumentsCard", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it.each(["receipts", "documents"] as const)("source target clears the open error once the failed %s read recovers and the receipt opens", async (failed) => {
+    const review = coherentReview();
+    const target = { requestId: "req-1", documentId: "doc-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" as const };
+    const receiptsResource = (error: Error | null) => ({ receipts: error ? [] : [review], isLoading: false, isRefreshing: false, error,
+      refetch: vi.fn().mockResolvedValue(undefined), upsertReceipt: vi.fn() }) as never;
+    const documentsResource = (error: Error | null) => ({ documents: [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })],
+      isLoading: false, isRefreshing: false, error, hasFetched: true, refetch: vi.fn().mockResolvedValue(undefined) }) as never;
+    const readError = new Error("Lectura no disponible");
+    const props = (recovered: boolean): Parameters<typeof RequestDocumentsCard>[0] => ({ request: makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT }),
+      documents: [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })], receiptSourceTarget: target, onReceiptSourceTargetConsumed: vi.fn(),
+      receiptsResource: receiptsResource(!recovered && failed === "receipts" ? readError : null),
+      documentsResource: documentsResource(!recovered && failed === "documents" ? readError : null) });
+    const view = render(<RequestDocumentsCard {...props(false)} />);
+    expect(await screen.findByText("No se pudo abrir el comprobante; recarga el paso 2.")).toBeInTheDocument();
+    view.rerender(<RequestDocumentsCard {...props(true)} />);
+    expect(await screen.findByRole("dialog", { name: "Revisar datos del comprobante" })).toBeInTheDocument();
+    expect(screen.queryByText(/No se pudo abrir el comprobante/)).not.toBeInTheDocument();
+  });
+
+  it("source target read error disappears once the read recovers, even if the target was already withdrawn", async () => {
+    const review = coherentReview();
+    const target = { requestId: "req-1", documentId: "doc-1", receiptId: "receipt-1", intent: "EDIT_FISCAL" as const };
+    const receipts = (error: Error | null) => ({ receipts: error ? [] : [review], isLoading: false, isRefreshing: false, error,
+      refetch: vi.fn().mockResolvedValue(undefined), upsertReceipt: vi.fn() }) as never;
+    const base = { request: makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT }),
+      documents: [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })], onReceiptSourceTargetConsumed: vi.fn() };
+    const view = render(<RequestDocumentsCard {...base} receiptSourceTarget={target} receiptsResource={receipts(new Error("Lectura no disponible"))} />);
+    expect(await screen.findByText("No se pudo abrir el comprobante; recarga el paso 2.")).toBeInTheDocument();
+    view.rerender(<RequestDocumentsCard {...base} receiptSourceTarget={null} receiptsResource={receipts(null)} />);
+    await waitFor(() => expect(screen.queryByText(/No se pudo abrir el comprobante/)).not.toBeInTheDocument());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("source target mismatch keeps its error after a healthy read", async () => {
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [coherentReview()] : []);
+    const consumed = vi.fn();
+    const view = render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} receiptSourceTarget={{ requestId: "req-1", documentId: "another-doc", receiptId: "receipt-1", intent: "EDIT_FISCAL" }} onReceiptSourceTargetConsumed={consumed} />);
+    await waitFor(() => expect(consumed).toHaveBeenCalledTimes(1));
+    view.rerender(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} receiptSourceTarget={null} onReceiptSourceTargetConsumed={consumed} />);
+    expect(screen.getByText("No se pudo abrir el comprobante; recarga el paso 2.")).toBeInTheDocument();
+  });
+
   it("source confirmation submits once without PATCH and reloads accepted reads", async () => {
     const review = coherentReview();
     const pending = createDeferred<unknown>();
@@ -352,6 +394,7 @@ describe("RequestDocumentsCard", () => {
 
   it.each([
     ["network failure", () => new TypeError("Failed to fetch")],
+    ["Firefox network failure", () => new TypeError("NetworkError when attempting to fetch resource.")],
     ["aborted transport", () => new DOMException("The operation was aborted.", "AbortError")],
     ["response without status", () => new ApiRequestError(0, { statusCode: 0, message: "Network error", error: "", timestamp: "", path: "" })],
   ])("lost save response (%s) warns that the outcome is unknown and keeps Save disabled", async (_label, failure) => {
@@ -367,6 +410,21 @@ describe("RequestDocumentsCard", () => {
     expect(screen.getByRole("button", { name: "Guardar y confirmar cambios" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Recargar comprobante" })).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("a local TypeError is a deterministic local error, not an unknown save outcome", async () => {
+    const review = coherentReview();
+    vi.mocked(api.get).mockImplementation(async path => path.endsWith("/receipts") ? [review] : review);
+    vi.mocked(api.post).mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'receipt_id')"));
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.REIMBURSEMENT })} documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revisar datos del comprobante" }));
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: "Corregido" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y confirmar cambios" }));
+    expect(await screen.findByText(/No pudimos completar la acción/)).toBeInTheDocument();
+    expect(screen.queryByText(/No sabemos si se guardó/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cannot read properties/)).not.toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("No pudimos completar la acción"));
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 

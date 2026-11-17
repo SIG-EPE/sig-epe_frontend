@@ -85,6 +85,7 @@ import {
   formatRequestDateTime,
   formatRequestDocumentSize,
   getApiErrorMessage,
+  isFetchTransportFailure,
   getRequestDocumentCategoryLabel,
   getRequestDocumentPreviewBlob,
   getRequestDocumentAccept,
@@ -694,7 +695,8 @@ const RECEIPT_SAVE_OUTCOME_UNKNOWN = "No sabemos si se guardó. Recarga el compr
 /** A transport failure or timeout leaves the server outcome unknown: the write may have committed. */
 function isLostSaveResponse(error: unknown): boolean {
   if (error instanceof ApiRequestError) return !error.status;
-  if (error instanceof TypeError) return true;
+  // Solo la falla de red de fetch deja el resultado en duda; un TypeError local es un error del navegador.
+  if (error instanceof TypeError) return isFetchTransportFailure(error);
   const name = typeof error === "object" && error !== null && "name" in error ? error.name : null;
   return name === "AbortError" || name === "TimeoutError";
 }
@@ -2290,9 +2292,16 @@ export function RequestDocumentsCard({
 
   useEffect(() => () => { sourceOperation.current?.abort(); reviewContextRef.current = null; }, []);
   const consumedSourceTarget = useRef<unknown>(null);
+  // El aviso por lectura fallida se retira cuando la lectura se recupera, aunque el destino ya no esté pendiente.
+  const sourceTargetReadFailed = useRef(false);
   const sourceTargetFrame = useRef({ target: receiptSourceTarget, context: manualContext });
   if (sourceTargetFrame.current.target !== receiptSourceTarget) sourceTargetFrame.current = { target: receiptSourceTarget, context: manualContext };
   useEffect(() => {
+    const readsSettled = !receiptsLoading && !receiptsRefreshing && !isLoading && !reconcilingTags;
+    if (readsSettled && !receiptsError && !error && sourceTargetReadFailed.current) {
+      sourceTargetReadFailed.current = false;
+      setOperationError(current => current === RECEIPT_SOURCE_TARGET_UNAVAILABLE ? null : current);
+    }
     if (!receiptSourceTarget || consumedSourceTarget.current === receiptSourceTarget) return;
     if (receiptSourceTarget.requestId !== request.id || readOnly || sourceTargetFrame.current.context !== manualContext) {
       consumedSourceTarget.current = receiptSourceTarget;
@@ -2301,7 +2310,7 @@ export function RequestDocumentsCard({
     }
     if (receiptsLoading || receiptsRefreshing || isLoading || reconcilingTags) return;
     // Keep the target pending on failed reads (a recovered read still opens it), but say why nothing opened.
-    if (receiptsError || error) { setOperationError(RECEIPT_SOURCE_TARGET_UNAVAILABLE); return; }
+    if (receiptsError || error) { sourceTargetReadFailed.current = true; setOperationError(RECEIPT_SOURCE_TARGET_UNAVAILABLE); return; }
     const matches = receipts.filter(review => review.receipt.request_id === request.id
       && review.receipt.id === receiptSourceTarget.receiptId && review.receipt.document_id === receiptSourceTarget.documentId);
     const document = documents.find(item => item.id === receiptSourceTarget.documentId && item.payment_request_id === request.id && !item.deleted_at);
