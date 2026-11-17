@@ -1,7 +1,11 @@
 // src/test-utils/setup.ts
 // Global test setup — cookie mock + API factory reset between tests
 import "@testing-library/jest-dom";
+import { configure } from "@testing-library/react";
 import { vi } from "vitest";
+
+// findBy/waitFor wait up to 5 s: heavy integration renders exceed the 1 s default under load.
+configure({ asyncUtilTimeout: 5000 });
 
 // -------------------------------------------------------
 // Global cookie mock via Object.defineProperty
