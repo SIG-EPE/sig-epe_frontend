@@ -39,10 +39,11 @@ export const GIOF_ROLE_GUIDES: Readonly<Record<RoleCode, GiofRoleGuide>> = {
     id: "role-gestor",
     title: "GIOF Gestor",
     description:
-      "Distribuye y redistribuye trabajo operativo con los mismos controles de asignación que GIOF Manager.",
+      "Toma trabajo operativo con Asignarme seleccionados y redistribuye con Asignar / reasignar.",
     points: [
       "Usa Mi trabajo, Todos, Sin asignar o Por responsable para ubicar la carga operativa.",
-      "Selecciona de 1 a 50 trabajos de una misma etapa y elige como destino tu propio usuario, otro Gestor o un Manager. La operación es todo-o-nada.",
+      "Para tomar trabajo, selecciona los elementos en la Bandeja de Revisión, la Bandeja de Rendiciones o la Cola de Pagos y pulsa Asignarme seleccionados.",
+      "Para reasignar, selecciona de 1 a 50 trabajos de una misma etapa, abre Asignar / reasignar y elige como destino tu propio usuario, otro Gestor o un Manager. La operación es todo-o-nada.",
       "La asignación valida nuevamente estado, versión, responsable y lease. Asignar no adquiere el lease de edición.",
       "Si existe un lease activo ajeno, usa la reasignación forzada solo con motivo y confirmación; en Pagos también debes reconocer la posible interrupción.",
       "Puedes editar un elemento asignado a ti cuando está disponible. Un elemento ajeno se abre en modo Solo lectura.",
@@ -148,7 +149,7 @@ export const GIOF_TROUBLESHOOTING: readonly GiofTroubleshootingItem[] = [
   {
     question: "¿Cómo me asigno trabajo?",
     answer:
-      "Selecciona uno o más elementos, abre Asignar / reasignar y elige tu propio usuario como responsable. Abrir o editar requiere un lease separado.",
+      "Si eres GIOF Gestor, selecciona uno o más elementos en la Bandeja de Revisión, la Bandeja de Rendiciones o la Cola de Pagos y pulsa Asignarme seleccionados. Para reasignar, usa Asignar / reasignar. Si eres GIOF Manager, abre Asignar / reasignar y elige tu propio usuario. Abrir o editar requiere un lease separado.",
   },
   {
     question: "¿Por qué aparece trabajo asignado a otra persona?",

@@ -38,6 +38,7 @@ import {
   GIOF_WORK_POOL,
 } from "@/types/giof-work";
 import { toast } from "sonner";
+import { useGiofBulkSelfAssignment } from "@/hooks/use-giof-work";
 
 const replaceMock = vi.fn((href: string) => {
   currentQuery = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
@@ -396,6 +397,83 @@ describe("RequestsPage", () => {
     );
     expect(screen.getByText("Responsable")).toBeInTheDocument();
     expect(screen.getByText(/todo-o-nada/i)).toBeInTheDocument();
+    expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
+  });
+
+  function mockUnassignedReviewRow() {
+    useRequestReviewMock.mockReturnValue({
+      requests: [
+        makeRequest({
+          giof_work: {
+            pool: GIOF_WORK_POOL.REQUEST,
+            assignmentState: GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED,
+            assignmentVersion: "7",
+            leaseState: GIOF_WORK_LEASE_STATE.NONE,
+            canAssign: true,
+            canAcquire: false,
+            canEdit: false,
+            readOnly: true,
+          },
+        }),
+      ],
+      total: 1,
+      page: 1,
+      limit: 20,
+      summary: null,
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+    });
+  }
+
+  it("lets a Gestor assign the selected review rows to themselves", async () => {
+    currentQuery = "scope=review";
+    mockUnassignedReviewRow();
+    const user = userEvent.setup();
+    render(<RequestsPage />);
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Seleccionar SOL-1 para asignar",
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Asignarme seleccionados" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar asignación" }),
+    );
+
+    expect(giofMocks.bulkSelfAssign).toHaveBeenCalledExactlyOnceWith([
+      { requestId: "req-1", expectedAssignmentVersion: 7 },
+    ]);
+    const options = vi.mocked(useGiofBulkSelfAssignment).mock.calls.at(-1)![0];
+    expect(options.pool).toBe(GIOF_WORK_POOL.REQUEST);
+    expect(
+      screen.getByRole("button", { name: "Asignar / reasignar" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not offer the Gestor self-assignment to a Manager in review", async () => {
+    currentQuery = "scope=review";
+    authUser = makeUser("GIOF_MANAGER");
+    mockUnassignedReviewRow();
+    const user = userEvent.setup();
+    render(<RequestsPage />);
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Seleccionar SOL-1 para asignar",
+      }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Asignar / reasignar" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+    ).not.toBeInTheDocument();
     expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
 

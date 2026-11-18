@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { FAQ_CATEGORIES, FAQ_ITEMS } from "@/lib/help-content";
 import { filterFaqItems, normalizeFaqSearchText } from "@/lib/help-search";
-import { GIOF_STAGE_GUIDES } from "@/lib/giof-assignment-help";
+import {
+  GIOF_ROLE_GUIDES,
+  GIOF_STAGE_GUIDES,
+  GIOF_TROUBLESHOOTING,
+} from "@/lib/giof-assignment-help";
 
 const EXPECTED_QUESTIONS = [
   "¿Cómo ingreso desde la plataforma de Enseña Perú?",
@@ -81,6 +85,25 @@ describe("FAQ catalog", () => {
     expect(giofCopy).toContain("Pago registrado");
     expect(giofCopy).toContain("En preparación");
     expect(giofCopy).not.toMatch(/En gestión de pago|Rendición en preparación/);
+  });
+
+  it("teaches the Gestor to take work with Asignarme seleccionados", () => {
+    const gestor = GIOF_ROLE_GUIDES.GIOF_GESTOR;
+    const gestorCopy = [gestor.description, ...gestor.points].join(" ");
+    const howToAssign = GIOF_TROUBLESHOOTING.find(
+      (item) => item.question === "¿Cómo me asigno trabajo?",
+    );
+
+    expect(gestorCopy).toContain("Asignarme seleccionados");
+    expect(gestorCopy).toContain("Asignar / reasignar");
+    expect(gestorCopy).not.toContain("mismos controles");
+    for (const copy of [gestorCopy, howToAssign?.answer ?? ""]) {
+      expect(copy).toContain("Bandeja de Revisión");
+      expect(copy).toContain("Bandeja de Rendiciones");
+      expect(copy).toContain("Cola de Pagos");
+    }
+    expect(howToAssign?.answer).toContain("Asignarme seleccionados");
+    expect(howToAssign?.answer).toContain("Asignar / reasignar");
   });
 
   it("describes the four independent supplier primary documents without stale conditions", () => {

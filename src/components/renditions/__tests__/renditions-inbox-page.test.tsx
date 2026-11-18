@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RenditionsInboxPage } from "@/components/renditions/renditions-inbox-page";
+import { useGiofBulkSelfAssignment } from "@/hooks/use-giof-work";
 import { useRenditionsInbox } from "@/hooks/use-requests";
 import { ApiRequestError } from "@/lib/api-client";
 import { downloadRenditionsExport, saveRenditionsExport } from "@/lib/renditions-export";
@@ -286,6 +287,82 @@ describe("RenditionsInboxPage", () => {
     expect(replaceMock).not.toHaveBeenCalledWith(
       expect.stringContaining("mode=process"),
     );
+  });
+
+  function mockUnassignedRenditionRow() {
+    vi.mocked(useRenditionsInbox).mockReturnValue({
+      renditions: [
+        makeRendition({
+          settlement_request_id: "settlement-1",
+          giof_work: {
+            requestId: "settlement-1",
+            pool: GIOF_WORK_POOL.REXAN,
+            assignmentState: GIOF_WORK_ASSIGNMENT_STATE.UNASSIGNED,
+            assignmentVersion: "6",
+            leaseState: GIOF_WORK_LEASE_STATE.NONE,
+            canAssign: true,
+            canAcquire: false,
+            canEdit: false,
+            readOnly: true,
+          },
+        }),
+      ],
+      total: 1,
+      page: 1,
+      limit: 20,
+      counts: makeCounts(),
+      summary: { count: 1 },
+      facets: makeFacets(),
+      isLoading: false,
+      isInitialLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+    });
+  }
+
+  it("lets a Gestor assign the selected renditions to themselves", async () => {
+    mockUnassignedRenditionRow();
+    const user = userEvent.setup();
+    render(<RenditionsInboxPage />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Asignarme seleccionados" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirmar asignación" }),
+    );
+
+    expect(giofMocks.bulkSelfAssign).toHaveBeenCalledExactlyOnceWith([
+      { requestId: "settlement-1", expectedAssignmentVersion: 6 },
+    ]);
+    const options = vi.mocked(useGiofBulkSelfAssignment).mock.calls.at(-1)![0];
+    expect(options.pool).toBe(GIOF_WORK_POOL.REXAN);
+    expect(
+      screen.getByRole("button", { name: "Asignar / reasignar" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not offer the Gestor self-assignment to a Manager", async () => {
+    roleCode = "GIOF_MANAGER";
+    mockUnassignedRenditionRow();
+    const user = userEvent.setup();
+    render(<RenditionsInboxPage />);
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Asignar / reasignar" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+    ).not.toBeInTheDocument();
+    expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
 
   it.each(["GIOF_GESTOR", "GIOF_MANAGER", "AUDITOR_DIRECCION", "ADMIN_SISTEMA"])(

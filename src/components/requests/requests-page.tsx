@@ -472,6 +472,12 @@ export function RequestsPage() {
         bulkAssignmentMode,
       )
     : [];
+  // POST /giof-work/assignments/self/bulk accepts every pool but only the
+  // active GIOF_GESTOR role; a Manager assigns themselves through the target bar.
+  const canSelfAssignReview =
+    bulkAssignmentMode !== undefined &&
+    !hasUnsupportedReviewUrl &&
+    roleCode === ROLE_CODE.GIOF_GESTOR;
   const assignmentResultIdentity = assignmentItems
     .map((item) => `${item.requestId}:${item.work.assignmentVersion}`)
     .join("|");
@@ -1321,6 +1327,18 @@ export function RequestsPage() {
           )}
         </CardHeader>
         <CardContent>
+          {canSelfAssignReview ? (
+            // Hides itself when no selected row can be self-assigned, and stays
+            // mounted while its confirmation or result is open.
+            <GiofBulkAssignmentBar
+              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+              pool={GIOF_WORK_POOL.REQUEST}
+              items={selectedAssignmentItems}
+              onClear={() => setSelectedAssignmentIds([])}
+              refetchPoolQueue={() => refetch()}
+              showClear={false}
+            />
+          ) : null}
           {bulkAssignmentMode &&
           selectedAssignmentItems.length > 0 &&
           !hasUnsupportedReviewUrl ? (
