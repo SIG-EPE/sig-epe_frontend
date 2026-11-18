@@ -183,6 +183,8 @@ interface RequestDocumentsCardProps {
   hideOptionalUploader?: boolean;
   uploadQueue?: RequestDocumentUploadQueueController;
   hideUploadQueueMonitor?: boolean;
+  /** Rendition preparation step 2: receipts uploader first, then what still needs work. */
+  settlementStepLayout?: boolean;
 }
 
 interface ReceiptReviewFormState {
@@ -1154,6 +1156,7 @@ export function RequestDocumentsCard({
   hideOptionalUploader = false,
   uploadQueue: injectedUploadQueue,
   hideUploadQueueMonitor = false,
+  settlementStepLayout: requestedSettlementStepLayout = false,
   receiptSourceTarget,
   onReceiptSourceTargetConsumed,
 }: RequestDocumentsCardProps) {
@@ -1337,6 +1340,7 @@ export function RequestDocumentsCard({
     allocationGroups.length > 0 ? allocationGroups : guidanceAllocations;
   const isAdvanceSettlement =
     request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT;
+  const settlementStepLayout = requestedSettlementStepLayout && isAdvanceSettlement;
   const internalGlobalRefund = useGlobalRefund(request.id,
     !globalRefundResource && isAdvanceSettlement && Boolean(reportResource?.report)
       && [REQUEST_STATUS.DRAFT, REQUEST_STATUS.OBSERVED].includes(request.status as "DRAFT" | "OBSERVED"),
@@ -3422,20 +3426,63 @@ export function RequestDocumentsCard({
     );
   }
 
-  function renderSettlementReceiptGroups(): ReactNode {
-    if (!isAdvanceSettlement) return null;
+  // Visibilidad estable: ignora los estados transitorios (lecturas, refrescos, diálogos) que sí
+  // deshabilitan los controles, para que la barra no se desmonte en cada actualización.
+  const assignableBatchReceiptCount = isAdvanceSettlement
+    ? settlementReceiptDocuments.filter((document) => {
+        const review = receipts.find((item) => item.receipt?.document_id === document.id);
+        if (isFileManualEligible(document, review)) return true;
+        return isFiscalReceiptDocument(document) &&
+          document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA &&
+          document.payment_request_id === request.id && !document.deleted_at &&
+          document.scope_type === REQUEST_DOCUMENT_SCOPE_TYPE.REQUEST &&
+          !document.request_allocation_id && !legacyReceiptAllocationById.has(document.id) &&
+          (!review || !review.receipt.request_allocation_id || !review.receipt.confirmed_at);
+      }).length
+    : 0;
+  // El panel de asignación en lote solo aparece cuando hay algo que seleccionar o que recuperar.
+  const batchPoaHasRecoveryState = Object.keys(pendingTagTargets).length > 0 || Boolean(poaErrors.refresh || poaErrors.batch) ||
+    Boolean(receiptsError || error || reportResource?.error) || Boolean(manualBatchMessage) || Object.values(poaSuccesses).some(Boolean);
 
+  function renderUploaderNotes(className: string): ReactNode {
     return (
-      <section className="space-y-3" data-testid="settlement-receipt-groups">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">Comprobantes por línea POA</h3>
-          <p className="text-xs text-muted-foreground">
-            {isUsingGuidanceAllocations
-              ? "Estas son las líneas POA del anticipo original como referencia mientras se actualizan las líneas de la rendición."
-              : "Cada comprobante de la rendición debe pertenecer a una sola línea POA. Una línea puede tener uno o más comprobantes."}
-          </p>
+      <div className={cn("space-y-1 text-xs", className)}>
+        <p>Las constancias de pago se gestionan desde el pago correspondiente.</p>
+        <p>
+          Las constancias de devolución se adjuntan en la sección general
+          de este paso. Después selecciona sus vínculos en las operaciones
+          bancarias del paso 3.
+        </p>
+        <p>
+          El Informe de rendición se genera desde la acción de
+          rendición; no se adjunta manualmente en este cargador.
+        </p>
+      </div>
+    );
+  }
+
+  function renderSettlementHowItWorks(): ReactNode {
+    if (!settlementStepLayout) return null;
+    return (
+      <details className="rounded-md border p-3 text-sm" data-testid="settlement-how-it-works">
+        <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">Cómo funciona</summary>
+        <div className="space-y-2 pb-1 text-xs text-muted-foreground">
+          {hasDisplayAllocationGroups ? (
+            <p>
+              {isUsingGuidanceAllocations
+                ? "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Estamos actualizando las líneas de la rendición antes de asociar comprobantes."
+                : "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Cada línea POA debe tener al menos un comprobante agregado al Informe de rendición; puedes adjuntar los comprobantes antes de asignar su línea POA."}
+            </p>
+          ) : null}
+          {renderUploaderNotes("")}
         </div>
-        {canManageActions && allocationGroups.length > 0 && (
+      </details>
+    );
+  }
+
+  function renderBatchPoaBar(): ReactNode {
+    return (
+      canManageActions && allocationGroups.length > 0 && (settlementStepLayout ? assignableBatchReceiptCount > 0 || batchPoaHasRecoveryState : true) && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm">{selectedEligibleCount} comprobantes seleccionados</p>
             <RequestPoaSelect value={batchPoaId} onValueChange={setBatchPoaId} label="POA para seleccionados" placeholder="Selecciona una línea POA"
@@ -3462,7 +3509,81 @@ export function RequestDocumentsCard({
             {poaErrors.refresh && <p role="alert" className="text-xs text-destructive">{poaErrors.refresh}</p>}
             {poaErrors.batch && <p role="alert" className="text-xs text-destructive">{poaErrors.batch}</p>}
           </div>
+      )
+    );
+  }
+
+  function renderPendingSettlementReceipts(): ReactNode {
+    return (
+      <>
+        {settlementReceiptDocuments.some(
+          (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
+        ) && (
+          <div
+            className="space-y-3 rounded-md border p-4"
+            data-testid="settlement-unassigned-receipts"
+          >
+            <h4 className="text-sm font-semibold">Sin POA asignado</h4>
+            <p className="text-xs text-muted-foreground">
+              Pendientes de asignación a una línea POA de la rendición.
+            </p>
+            {renderDocumentRows(
+              settlementReceiptDocuments.filter(
+                (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
+              ),
+            )}
+          </div>
         )}
+        {detailAssignmentsPending && <div className="space-y-3 rounded-md border p-4" data-testid="settlement-verifying-receipts">
+          <h4 className="text-sm font-semibold">Verificando vinculación de sustentos</h4>
+          {!detailDocumentsKnown ? <Skeleton aria-label="Cargando sustentos de la rendición" className="h-12 w-full" />
+            : renderDocumentRows(settlementReceiptDocuments.filter(isDetailAssignmentUnknown), { readOnly: true })}
+        </div>}
+      </>
+    );
+  }
+
+  function renderUnresolvedSettlementReceipts(): ReactNode {
+    return (
+      <>
+        {settlementReceiptDocuments.some((document) => {
+          const id = getSettlementReceiptAllocationId(document);
+          return id && !allocationGroups.some((allocation) => allocation.id === id);
+        }) && (
+          <div
+            className="space-y-3 rounded-md border p-4"
+            data-testid="settlement-unresolved-receipts"
+          >
+            <h4 className="text-sm font-semibold">POA asignado no disponible</h4>
+            <p className="text-xs text-muted-foreground">
+              Actualiza las líneas de la rendición para consultar esta asignación.
+            </p>
+            {renderDocumentRows(
+              settlementReceiptDocuments.filter((document) => {
+                const id = getSettlementReceiptAllocationId(document);
+                return id && !allocationGroups.some((allocation) => allocation.id === id);
+              }),
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  function renderSettlementReceiptGroups(): ReactNode {
+    if (!isAdvanceSettlement) return null;
+
+    return (
+      <section className="space-y-3" data-testid="settlement-receipt-groups">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">Comprobantes por línea POA</h3>
+          <p className="text-xs text-muted-foreground">
+            {isUsingGuidanceAllocations
+              ? "Estas son las líneas POA del anticipo original como referencia mientras se actualizan las líneas de la rendición."
+              : "Cada comprobante de la rendición debe pertenecer a una sola línea POA. Una línea puede tener uno o más comprobantes."}
+          </p>
+        </div>
+        {!settlementStepLayout && renderBatchPoaBar()}
         {displayAllocationGroups.map((allocation, index) => {
           const receiptDocuments =
             !isUsingGuidanceAllocations && allocation.id
@@ -3522,49 +3643,8 @@ export function RequestDocumentsCard({
             </div>
           );
         })}
-        {settlementReceiptDocuments.some(
-          (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
-        ) && (
-          <div
-            className="space-y-3 rounded-md border p-4"
-            data-testid="settlement-unassigned-receipts"
-          >
-            <h4 className="text-sm font-semibold">Sin POA asignado</h4>
-            <p className="text-xs text-muted-foreground">
-              Pendientes de asignación a una línea POA de la rendición.
-            </p>
-            {renderDocumentRows(
-              settlementReceiptDocuments.filter(
-                (document) => !isDetailAssignmentUnknown(document) && !getSettlementReceiptAllocationId(document),
-              ),
-            )}
-          </div>
-        )}
-        {detailAssignmentsPending && <div className="space-y-3 rounded-md border p-4" data-testid="settlement-verifying-receipts">
-          <h4 className="text-sm font-semibold">Verificando vinculación de sustentos</h4>
-          {!detailDocumentsKnown ? <Skeleton aria-label="Cargando sustentos de la rendición" className="h-12 w-full" />
-            : renderDocumentRows(settlementReceiptDocuments.filter(isDetailAssignmentUnknown), { readOnly: true })}
-        </div>}
-        {settlementReceiptDocuments.some((document) => {
-          const id = getSettlementReceiptAllocationId(document);
-          return id && !allocationGroups.some((allocation) => allocation.id === id);
-        }) && (
-          <div
-            className="space-y-3 rounded-md border p-4"
-            data-testid="settlement-unresolved-receipts"
-          >
-            <h4 className="text-sm font-semibold">POA asignado no disponible</h4>
-            <p className="text-xs text-muted-foreground">
-              Actualiza las líneas de la rendición para consultar esta asignación.
-            </p>
-            {renderDocumentRows(
-              settlementReceiptDocuments.filter((document) => {
-                const id = getSettlementReceiptAllocationId(document);
-                return id && !allocationGroups.some((allocation) => allocation.id === id);
-              }),
-            )}
-          </div>
-        )}
+        {!settlementStepLayout && renderPendingSettlementReceipts()}
+        {renderUnresolvedSettlementReceipts()}
       </section>
     );
   }
@@ -3652,280 +3732,20 @@ export function RequestDocumentsCard({
     );
   }
 
-  return (
-    <Card id="documents">
-      <CardHeader>
-        <CardTitle>
-          <h2 className="text-base">Documentos adjuntos</h2>
-        </CardTitle>
-        <CardDescription>
-          {readOnly
-            ? showDraftDocumentHint ? "Consulta los sustentos adjuntos y el estado del checklist. Para cambiar documentos, ingresa al flujo de edición del borrador." : "Consulta los sustentos adjuntos y el estado del checklist. Esta solicitud está en solo lectura."
-            : "Adjunta sustentos en PDF, JPG, PNG y Excel cuando la categoría lo requiera. Podrás abrir los documentos compartidos cuando el acceso haya sido habilitado."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {manualDocumentId && canManageActions && reportResource && documents.some(item => item.id === manualDocumentId) && <FileManualExpenseDialog
-          key={`${manualContext}:${manualDocumentId}`}
-          request={request} document={documents.find(item => item.id === manualDocumentId)!}
-          review={receipts.find(item => item.receipt.document_id === manualDocumentId)}
-          row={reportResource.report?.rows?.find(item => item.request_document_id === manualDocumentId)}
-          lockedAllocationId={getManualAllocationId(documents.find(item => item.id === manualDocumentId)!)}
-          retirementAllowed={canManageActions}
-          reportResource={reportResource} onClose={() => setManualDocumentId(null)} />}
-        {request.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT && supplierEvidencePending && (
-          <p role="status" aria-busy="true" className="text-sm text-muted-foreground">
-            {effectiveSupplierEvidence.evidence === null ? "Cargando estado de los documentos…" : "Actualizando estado de los documentos…"}
-          </p>
-        )}
-        {supplierEvidenceUnavailable && !supplierEvidencePending && (
-          <div ref={supplierEvidenceErrorRef}>
-            <Alert
-              variant="destructive"
-              tabIndex={effectiveSupplierEvidence.error ? -1 : undefined}
-              aria-live={
-                effectiveSupplierEvidence.error ? "assertive" : "polite"
-              }
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <span>
-                  No pudimos confirmar el estado de tus documentos. Reintenta
-                  para continuar.
-                  {effectiveSupplierEvidence.evidence !== null && " Se muestra el último estado confirmado; no autoriza continuar hasta actualizar."}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-11"
-                  disabled={
-                    effectiveSupplierEvidence.isInitialLoading ||
-                    effectiveSupplierEvidence.isRefreshing
-                  }
-                  onClick={() => void effectiveSupplierEvidence.retry().catch(() => undefined)}
-                >
-                  Reintentar
-                </Button>
-              </AlertDescription>
-            </Alert>
-          </div>
-        )}
-        {(isRefreshingDocuments || receiptsRefreshing) && (
-          <p
-            className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
-            role="status"
-          >
-            Actualizando documentos y lectura automática…
-          </p>
-        )}
-        {isAdvanceSettlement && hasDisplayAllocationGroups && (
-          <Alert>
-            <Info className="h-4 w-4" />
-            <AlertDescription>
-              {isUsingGuidanceAllocations
-                ? "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Estamos actualizando las líneas de la rendición antes de asociar comprobantes."
-                : "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Cada línea POA debe tener al menos un comprobante agregado al Informe de rendición; puedes adjuntar los comprobantes antes de asignar su línea POA."}
-            </AlertDescription>
-          </Alert>
-        )}
-        {request.status === REQUEST_STATUS.OBSERVED &&
-        structuredReportLocked ? (
-          <Alert>
-            <Info className="h-4 w-4" />
-            <AlertDescription>
-              La rendición fue observada; puedes actualizar sustentos y
-              regenerar el informe antes de reenviar.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {effectiveStructuredReportLocked ? (
-          <Alert>
-            <Info className="h-4 w-4" />
-            <AlertDescription>
-              El informe generado bloquea la carga, eliminación y revisión de
-              comprobantes. Si el informe es observado/reabierto o la generación
-              falla, estas acciones volverán a estar disponibles.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-        {isAdvance && hasAllocationDocumentGroups && (
-          <Alert>
-            <Info className="h-4 w-4" />
-            <AlertDescription>
-              Esta solicitud requiere un único PXQ activo. Puede estar asociado
-              a cualquier línea POA o a la solicitud general; no se requiere uno
-              por línea.
-            </AlertDescription>
-          </Alert>
-        )}
-        {renderAllocationGroups()}
-        {renderSettlementReceiptGroups()}
-        {renderReturnProofGroups()}
-        {isSupplierPayment ? (
-          renderSupplierDocumentGroups()
-        ) : (
-          <div className="rounded-md border p-4">
-            <div className="space-y-1">
-              <h3 className="text-sm font-semibold">
-                Checklist de documentos generales
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                {readOnly
-                  ? "Estado de los documentos requeridos para esta solicitud. Esta vista no permite adjuntar ni eliminar archivos."
-                  : isAdvanceSettlement && hasAllocationGroups
-                    ? "No hay un comprobante general obligatorio. Los comprobantes se gestionan por línea POA y luego se agregan al Informe de rendición."
-                    : "Completa los documentos requeridos según el tipo y la moneda de la solicitud."}
-              </p>
-            </div>
-            <div className="mt-3 space-y-3">
-              {checklist.items.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No hay documentos obligatorios generales configurados para
-                  este tipo de solicitud.
-                </p>
-              ) : (
-                checklist.items.map((item) => (
-                  <div
-                    key={item.key}
-                    className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="flex gap-3">
-                      {item.satisfied ? (
-                        <CheckCircle2 className="mt-0.5 size-5 text-emerald-600" />
-                      ) : item.required ? (
-                        <XCircle className="mt-0.5 size-5 text-destructive" />
-                      ) : (
-                        <Info className="mt-0.5 size-5 text-muted-foreground" />
-                      )}
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{item.label}</p>
-                          <Badge
-                            variant={
-                              item.satisfied
-                                ? "secondary"
-                                : item.required
-                                  ? "destructive"
-                                  : "outline"
-                            }
-                          >
-                            {item.satisfied
-                              ? "Adjunto"
-                              : item.required
-                                ? "Pendiente"
-                                : "Opcional"}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {item.description}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Formatos esperados: {item.acceptedFormatsLabel}.
-                        </p>
-                      </div>
-                    </div>
-                    {!item.satisfied && request.request_type === REQUEST_TYPE.REIMBURSEMENT && item.key === "request-primary" && canManageActions ? (
-                      <div data-testid="reimbursement-receipt-choices" className="flex flex-wrap gap-2">
-                        {getRequiredDocumentUploadCategories(request.request_type, item.category).map((receiptCategory) => (
-                          <ChecklistAttachButton
-                            key={receiptCategory}
-                            item={{ ...item, category: receiptCategory, label: getRequestDocumentCategoryLabel(receiptCategory) }}
-                            disabled={uploadActionsDisabled}
-                            isUploading={activeUploadAction === receiptCategory}
-                            onAttach={handleChecklistAttach}
-                            onBeforeSelect={showDocumentInformation}
-                          />
-                        ))}
-                      </div>
-                    ) : !item.satisfied &&
-                      (canManageActions ||
-                        (canManageReturnProofWhileLocked &&
-                          item.category ===
-                            REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF)) && (
-                        <ChecklistAttachButton
-                          item={item}
-                          disabled={uploadActionsDisabled}
-                          isUploading={activeUploadAction === item.category}
-                          onAttach={handleChecklistAttach}
-                          onBeforeSelect={showDocumentInformation}
-                        />
-                      )}
-                  </div>
-                ))
-              )}
-            </div>
-            {checklist.conditionalNotes.length > 0 && (
-              <div className="mt-3 space-y-2 rounded-md bg-muted p-3">
-                <p className="flex items-center gap-2 text-xs font-medium">
-                  <Info className="size-4" /> Consideraciones adicionales
-                </p>
-                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-                  {checklist.conditionalNotes.map((note) => (
-                    <li key={note.key}>
-                      <span className="font-medium text-foreground">
-                        {note.label}:
-                      </span>{" "}
-                      {note.description}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {backendMissingMessages.length > 0 && (
-              <Alert variant="destructive" className="mt-3">
-                <AlertDescription>
-                  <p className="font-medium">
-                    Documentos requeridos pendientes
-                  </p>
-                  <ul className="mt-2 list-disc space-y-1 pl-5">
-                    {backendMissingMessages.map((message) => (
-                      <li key={message}>{message}</li>
-                    ))}
-                  </ul>
-                </AlertDescription>
-              </Alert>
-            )}
-          </div>
-        )}
-
-        {isSupplierPayment && backendMissingMessages.length > 0 ? (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <p className="font-medium">Documentos requeridos pendientes</p>
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {backendMissingMessages.map((message) => (
-                  <li key={message}>{message}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {!isSupplierPayment &&
+  function renderOptionalUploader(): ReactNode {
+    return (
+      !isSupplierPayment &&
           !hideOptionalUploader &&
           (canManageActions ? (
             <div className="rounded-md border p-4">
               <div className="mb-3 space-y-1">
-                <h3 className="text-sm font-semibold">Otros documentos</h3>
+                <h3 className="text-sm font-semibold">{settlementStepLayout ? "Sube tus comprobantes" : "Otros documentos"}</h3>
                 <p className="text-xs text-muted-foreground">
+                  {settlementStepLayout ? "Sube tus comprobantes y asígnales una línea POA. Puedes seleccionar hasta 20 archivos; se adjuntarán de uno en uno para mantener estable la carga." : <>
                    Usa este cargador para documentos adicionales. Puedes seleccionar hasta 20 archivos; se
-                  adjuntarán de uno en uno para mantener estable la carga.
+                  adjuntarán de uno en uno para mantener estable la carga.</>}
                 </p>
-                {isAdvanceSettlement ? (
-                  <div className="space-y-1 text-xs text-amber-700 dark:text-amber-300">
-                    <p>Las constancias de pago se gestionan desde el pago correspondiente.</p>
-                    <p>
-                      Las constancias de devolución se adjuntan en la sección general
-                      de este paso. Después selecciona sus vínculos en las operaciones
-                      bancarias del paso 3.
-                    </p>
-                    <p>
-                      El Informe de rendición se genera desde la acción de
-                      rendición; no se adjunta manualmente en este cargador.
-                    </p>
-                  </div>
-                ) : null}
+                {isAdvanceSettlement && !settlementStepLayout ? renderUploaderNotes("text-amber-700 dark:text-amber-300") : null}
               </div>
               {hasOptionalCategoryOptions ? (
                 <div className="grid items-start gap-3 md:grid-cols-[250px_minmax(0,1fr)_auto]">
@@ -4138,8 +3958,13 @@ export function RequestDocumentsCard({
                 ? showDraftDocumentHint ? "Vista de solo lectura: los documentos se gestionan desde el flujo de edición del borrador." : "Vista de solo lectura."
                 : permissionMessage}
             </p>
-          ))}
+        ))
+    );
+  }
 
+  function renderUploadStatusAlerts(): ReactNode {
+    return (
+      <>
         {(successMessage || queueSuccessMessage) && (
           <Alert role="status" aria-live="polite" aria-atomic="true">
             <AlertDescription>
@@ -4196,6 +4021,268 @@ export function RequestDocumentsCard({
             </AlertDescription>
           </Alert>
         )}
+      </>
+    );
+  }
+
+  return (
+    <Card id="documents">
+      <CardHeader>
+        <CardTitle>
+          <h2 className="text-base">Documentos adjuntos</h2>
+        </CardTitle>
+        <CardDescription>
+          {readOnly
+            ? showDraftDocumentHint ? "Consulta los sustentos adjuntos y el estado del checklist. Para cambiar documentos, ingresa al flujo de edición del borrador." : "Consulta los sustentos adjuntos y el estado del checklist. Esta solicitud está en solo lectura."
+            : "Adjunta sustentos en PDF, JPG, PNG y Excel cuando la categoría lo requiera. Podrás abrir los documentos compartidos cuando el acceso haya sido habilitado."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {manualDocumentId && canManageActions && reportResource && documents.some(item => item.id === manualDocumentId) && <FileManualExpenseDialog
+          key={`${manualContext}:${manualDocumentId}`}
+          request={request} document={documents.find(item => item.id === manualDocumentId)!}
+          review={receipts.find(item => item.receipt.document_id === manualDocumentId)}
+          row={reportResource.report?.rows?.find(item => item.request_document_id === manualDocumentId)}
+          lockedAllocationId={getManualAllocationId(documents.find(item => item.id === manualDocumentId)!)}
+          retirementAllowed={canManageActions}
+          reportResource={reportResource} onClose={() => setManualDocumentId(null)} />}
+        {request.request_type === REQUEST_TYPE.SUPPLIER_PAYMENT && supplierEvidencePending && (
+          <p role="status" aria-busy="true" className="text-sm text-muted-foreground">
+            {effectiveSupplierEvidence.evidence === null ? "Cargando estado de los documentos…" : "Actualizando estado de los documentos…"}
+          </p>
+        )}
+        {supplierEvidenceUnavailable && !supplierEvidencePending && (
+          <div ref={supplierEvidenceErrorRef}>
+            <Alert
+              variant="destructive"
+              tabIndex={effectiveSupplierEvidence.error ? -1 : undefined}
+              aria-live={
+                effectiveSupplierEvidence.error ? "assertive" : "polite"
+              }
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  No pudimos confirmar el estado de tus documentos. Reintenta
+                  para continuar.
+                  {effectiveSupplierEvidence.evidence !== null && " Se muestra el último estado confirmado; no autoriza continuar hasta actualizar."}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11"
+                  disabled={
+                    effectiveSupplierEvidence.isInitialLoading ||
+                    effectiveSupplierEvidence.isRefreshing
+                  }
+                  onClick={() => void effectiveSupplierEvidence.retry().catch(() => undefined)}
+                >
+                  Reintentar
+                </Button>
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
+        {(isRefreshingDocuments || receiptsRefreshing) && (
+          <p
+            className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+            role="status"
+          >
+            Actualizando documentos y lectura automática…
+          </p>
+        )}
+        {isAdvanceSettlement && hasDisplayAllocationGroups && !settlementStepLayout && (
+          <Alert>
+            <Info className="h-4 w-4" />
+            <AlertDescription>
+              {isUsingGuidanceAllocations
+                ? "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Estamos actualizando las líneas de la rendición antes de asociar comprobantes."
+                : "En esta rendición no debes volver a adjuntar los Excel PxQ del anticipo. Cada línea POA debe tener al menos un comprobante agregado al Informe de rendición; puedes adjuntar los comprobantes antes de asignar su línea POA."}
+            </AlertDescription>
+          </Alert>
+        )}
+        {request.status === REQUEST_STATUS.OBSERVED &&
+        structuredReportLocked ? (
+          <Alert>
+            <Info className="h-4 w-4" />
+            <AlertDescription>
+              La rendición fue observada; puedes actualizar sustentos y
+              regenerar el informe antes de reenviar.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {effectiveStructuredReportLocked ? (
+          <Alert>
+            <Info className="h-4 w-4" />
+            <AlertDescription>
+              El informe generado bloquea la carga, eliminación y revisión de
+              comprobantes. Si el informe es observado/reabierto o la generación
+              falla, estas acciones volverán a estar disponibles.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {isAdvance && hasAllocationDocumentGroups && (
+          <Alert>
+            <Info className="h-4 w-4" />
+            <AlertDescription>
+              Esta solicitud requiere un único PXQ activo. Puede estar asociado
+              a cualquier línea POA o a la solicitud general; no se requiere uno
+              por línea.
+            </AlertDescription>
+          </Alert>
+        )}
+        {settlementStepLayout && renderOptionalUploader()}
+        {settlementStepLayout && renderUploadStatusAlerts()}
+        {renderAllocationGroups()}
+        {settlementStepLayout && renderBatchPoaBar()}
+        {settlementStepLayout && renderPendingSettlementReceipts()}
+        {renderSettlementReceiptGroups()}
+        {renderSettlementHowItWorks()}
+        {renderReturnProofGroups()}
+        {isSupplierPayment ? (
+          renderSupplierDocumentGroups()
+        ) : (
+          <div className="rounded-md border p-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">
+                Checklist de documentos generales
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                {readOnly
+                  ? "Estado de los documentos requeridos para esta solicitud. Esta vista no permite adjuntar ni eliminar archivos."
+                  : isAdvanceSettlement && hasAllocationGroups
+                    ? "No hay un comprobante general obligatorio. Los comprobantes se gestionan por línea POA y luego se agregan al Informe de rendición."
+                    : "Completa los documentos requeridos según el tipo y la moneda de la solicitud."}
+              </p>
+            </div>
+            <div className="mt-3 space-y-3">
+              {checklist.items.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No hay documentos obligatorios generales configurados para
+                  este tipo de solicitud.
+                </p>
+              ) : (
+                checklist.items.map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex gap-3">
+                      {item.satisfied ? (
+                        <CheckCircle2 className="mt-0.5 size-5 text-emerald-600" />
+                      ) : item.required ? (
+                        <XCircle className="mt-0.5 size-5 text-destructive" />
+                      ) : (
+                        <Info className="mt-0.5 size-5 text-muted-foreground" />
+                      )}
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-medium">{item.label}</p>
+                          <Badge
+                            variant={
+                              item.satisfied
+                                ? "secondary"
+                                : item.required
+                                  ? "destructive"
+                                  : "outline"
+                            }
+                          >
+                            {item.satisfied
+                              ? "Adjunto"
+                              : item.required
+                                ? "Pendiente"
+                                : "Opcional"}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {item.description}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Formatos esperados: {item.acceptedFormatsLabel}.
+                        </p>
+                      </div>
+                    </div>
+                    {!item.satisfied && request.request_type === REQUEST_TYPE.REIMBURSEMENT && item.key === "request-primary" && canManageActions ? (
+                      <div data-testid="reimbursement-receipt-choices" className="flex flex-wrap gap-2">
+                        {getRequiredDocumentUploadCategories(request.request_type, item.category).map((receiptCategory) => (
+                          <ChecklistAttachButton
+                            key={receiptCategory}
+                            item={{ ...item, category: receiptCategory, label: getRequestDocumentCategoryLabel(receiptCategory) }}
+                            disabled={uploadActionsDisabled}
+                            isUploading={activeUploadAction === receiptCategory}
+                            onAttach={handleChecklistAttach}
+                            onBeforeSelect={showDocumentInformation}
+                          />
+                        ))}
+                      </div>
+                    ) : !item.satisfied &&
+                      (canManageActions ||
+                        (canManageReturnProofWhileLocked &&
+                          item.category ===
+                            REQUEST_DOCUMENT_CATEGORY.RETURN_PROOF)) && (
+                        <ChecklistAttachButton
+                          item={item}
+                          disabled={uploadActionsDisabled}
+                          isUploading={activeUploadAction === item.category}
+                          onAttach={handleChecklistAttach}
+                          onBeforeSelect={showDocumentInformation}
+                        />
+                      )}
+                  </div>
+                ))
+              )}
+            </div>
+            {checklist.conditionalNotes.length > 0 && (
+              <div className="mt-3 space-y-2 rounded-md bg-muted p-3">
+                <p className="flex items-center gap-2 text-xs font-medium">
+                  <Info className="size-4" /> Consideraciones adicionales
+                </p>
+                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                  {checklist.conditionalNotes.map((note) => (
+                    <li key={note.key}>
+                      <span className="font-medium text-foreground">
+                        {note.label}:
+                      </span>{" "}
+                      {note.description}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {backendMissingMessages.length > 0 && (
+              <Alert variant="destructive" className="mt-3">
+                <AlertDescription>
+                  <p className="font-medium">
+                    Documentos requeridos pendientes
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    {backendMissingMessages.map((message) => (
+                      <li key={message}>{message}</li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            )}
+          </div>
+        )}
+
+        {isSupplierPayment && backendMissingMessages.length > 0 ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <p className="font-medium">Documentos requeridos pendientes</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {backendMissingMessages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {!settlementStepLayout && renderOptionalUploader()}
+
+        {!settlementStepLayout && renderUploadStatusAlerts()}
 
         {readOnly && isAdvanceSettlement && <section aria-label="Informes de rendición adjuntos" className="space-y-3">
           <h3 className="text-sm font-semibold">Último informe generado</h3>

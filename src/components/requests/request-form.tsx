@@ -2394,37 +2394,15 @@ export function RequestForm({
     );
   }
 
-  function renderDocumentsStep(
-    includeSettlementContext = true,
-    includeStructuredReport = true,
-  ): ReactNode {
+  const isSettlementPreparationV2 =
+    settlementPreparationExperience ===
+    SETTLEMENT_PREPARATION_EXPERIENCE.V2_FOUNDATION;
+
+  function renderDocumentsFooter(): ReactNode {
     if (!currentRequest) return null;
 
     return (
       <>
-        {includeSettlementContext && renderSettlementContextState()}
-        <RequestDocumentsCard
-          request={currentRequest}
-          receiptSourceTarget={receiptSourceTarget}
-          onReceiptSourceTargetConsumed={() => setReceiptTargetState(null)}
-          guidanceAllocations={settlementGuidanceAllocations}
-          structuredReportLocked={structuredReportLocked}
-          documents={reviewDocuments.documents}
-          documentsLoading={reviewDocuments.isLoading}
-          documentsError={reviewDocuments.error}
-          documentsResource={reviewDocuments}
-          receiptsResource={reviewReceipts}
-          reportResource={renditionReport}
-          globalRefundResource={globalRefundResource}
-          supplierEvidenceResource={supplierEvidence}
-          onDocumentsChanged={refreshDocumentsAndStructuredReport}
-          uploadQueue={documentUploadQueue}
-          hideUploadQueueMonitor={
-            settlementPreparationExperience ===
-            SETTLEMENT_PREPARATION_EXPERIENCE.V2_FOUNDATION
-          }
-        />
-        {includeStructuredReport && renderStructuredReport()}
         {documentStepErrors.length > 0 && (
           <Alert variant="destructive">
             <AlertDescription>
@@ -2485,6 +2463,45 @@ export function RequestForm({
                     : "Continuar a revisión"}
           </Button>
         </div>
+      </>
+    );
+  }
+
+  function renderDocumentsStep(
+    includeSettlementContext = true,
+    includeStructuredReport = true,
+    includeFooter = true,
+  ): ReactNode {
+    if (!currentRequest) return null;
+
+    return (
+      <>
+        {includeSettlementContext && renderSettlementContextState()}
+        <RequestDocumentsCard
+          request={currentRequest}
+          receiptSourceTarget={receiptSourceTarget}
+          onReceiptSourceTargetConsumed={() => setReceiptTargetState(null)}
+          guidanceAllocations={settlementGuidanceAllocations}
+          structuredReportLocked={structuredReportLocked}
+          documents={reviewDocuments.documents}
+          documentsLoading={reviewDocuments.isLoading}
+          documentsError={reviewDocuments.error}
+          documentsResource={reviewDocuments}
+          receiptsResource={reviewReceipts}
+          reportResource={renditionReport}
+          globalRefundResource={globalRefundResource}
+          supplierEvidenceResource={supplierEvidence}
+          onDocumentsChanged={refreshDocumentsAndStructuredReport}
+          uploadQueue={documentUploadQueue}
+          // En el paso 2 el progreso va en línea bajo el cargador; en los demás pasos lo muestra el panel flotante.
+          hideUploadQueueMonitor={
+            isSettlementPreparationV2 &&
+            activeStep !== REQUEST_EDIT_STEP.DOCUMENTS
+          }
+          settlementStepLayout={isSettlementPreparationV2}
+        />
+        {includeStructuredReport && renderStructuredReport()}
+        {includeFooter && renderDocumentsFooter()}
       </>
     );
   }
@@ -2906,10 +2923,13 @@ export function RequestForm({
             ) : undefined
           }
           uploadProgress={
-            <SettlementUploadProgressPanel queue={documentUploadQueue} />
+            activeStep === REQUEST_EDIT_STEP.DOCUMENTS ? null : (
+              <SettlementUploadProgressPanel queue={documentUploadQueue} />
+            )
           }
           reviewAdvance={renderDataStep()}
-          registerReceipts={renderDocumentsStep(false, false)}
+          registerReceipts={renderDocumentsStep(false, false, false)}
+          registerReceiptsFooter={renderDocumentsFooter()}
           generateAndSubmit={
             <div className="space-y-6">
               {renderStructuredReport()}

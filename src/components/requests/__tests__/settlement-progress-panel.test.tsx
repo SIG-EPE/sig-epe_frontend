@@ -121,7 +121,7 @@ describe("Tu avance compacto", () => {
     render(<SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} progress={vm.progress} lineTasks={vm.lineTasks} />);
     const panel = within(screen.getByTestId("settlement-pending-panel"));
     expect(panel.getByRole("heading", { level: 2 })).toHaveTextContent("Tu avance");
-    expect(panel.getAllByRole("heading", { level: 3 }).map(item => item.textContent)).toEqual(["Montos", "Avance por POA", "Preparación"]);
+    expect(panel.getAllByRole("heading", { level: 3 }).map(item => item.textContent)).toEqual(["Preparación", "Avance por POA", "Montos"]);
     expect(panel.getByText("Confirmado por incluir").nextSibling).toHaveTextContent("40.00");
     expect(panel.getByText("Saldo actual").nextSibling).toHaveTextContent("40.00");
     await userEvent.setup().click(panel.getByRole("button", { name: "Minimizar Tu avance" }));
@@ -449,6 +449,9 @@ describe("Tu avance compacto", () => {
     const user = userEvent.setup();
     render(<SettlementPendingPanel items={[]} totals={{ allocatedAmount: 60, reportedAmount: 20, differenceAmount: 40, currency: "PEN" }} progress={{ ...progress, pendingInclusionAmount: 80.30 }} />);
     const panel = within(screen.getByTestId("settlement-pending-panel"));
+    expect(panel.getByRole("button", { name: "Montos" })).toHaveAttribute("aria-expanded", "false");
+    expect(panel.queryByRole("region", { name: "Informe actual" })).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Montos" }));
     const actual = panel.getByRole("region", { name: "Informe actual" });
     const pending = panel.getByRole("region", { name: "Pendiente de incorporar" });
     expect(within(actual).getByText("Incluido en informe").nextSibling).toHaveTextContent("20.00");
@@ -481,27 +484,30 @@ describe("Tu avance compacto", () => {
     const vm = buildSettlementPreparationVm(makeSettlementRegistrationInput());
     render(<form onSubmit={onSubmit}><SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} progress={vm.progress} lineTasks={vm.lineTasks} /></form>);
     const buttons = ["Montos", "Avance por POA", "Preparación"].map(name => screen.getByRole("button", { name }));
-    buttons.forEach(button => expect(button).toHaveAttribute("aria-expanded", "true"));
+    // Montos starts collapsed; Avance por POA and Preparación start open.
+    expect(buttons.map(button => button.getAttribute("aria-expanded"))).toEqual(["false", "true", "true"]);
     for (const button of buttons) {
+      const wasOpen = button.getAttribute("aria-expanded") === "true";
       button.focus();
       await user.keyboard("{Enter}");
       expect(button).toHaveFocus();
-      expect(button).toHaveAttribute("aria-expanded", "false");
-      expect(document.getElementById(button.getAttribute("aria-controls")!)).toHaveAttribute("hidden");
+      expect(button).toHaveAttribute("aria-expanded", String(!wasOpen));
+      const region = document.getElementById(button.getAttribute("aria-controls")!)!;
+      if (wasOpen) expect(region).toHaveAttribute("hidden"); else expect(region).not.toHaveAttribute("hidden");
     }
     expect(screen.queryByRole("list", { name: "Tareas de preparación" })).not.toBeInTheDocument();
     buttons[1].focus();
     await user.keyboard(" ");
     expect(buttons[1]).toHaveAttribute("aria-expanded", "true");
-    expect(buttons[0]).toHaveAttribute("aria-expanded", "false");
+    expect(buttons[0]).toHaveAttribute("aria-expanded", "true");
     expect(buttons[2]).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("status", { name: "líneas POA incluidas en el informe" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Minimizar Tu avance" }));
     await user.click(screen.getByRole("button", { name: "Restaurar Tu avance" }));
-    expect(buttons[0]).toHaveAttribute("aria-expanded", "false");
+    expect(buttons[0]).toHaveAttribute("aria-expanded", "true");
     expect(buttons[1]).toHaveAttribute("aria-expanded", "true");
     expect(buttons[2]).toHaveAttribute("aria-expanded", "false");
-    for (const button of [buttons[0], buttons[2]]) await user.click(button);
+    await user.click(buttons[2]);
     buttons.forEach(button => expect(button).toHaveAttribute("aria-expanded", "true"));
     expect(screen.getByRole("list", { name: "Tareas de preparación" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Tú avance" })).not.toBeInTheDocument();
@@ -529,7 +535,7 @@ describe("Tu avance compacto", () => {
     expect(within(body).getByText(`${longLabel} 29`)).toBeVisible();
     body.focus();
     await user.tab();
-    expect(screen.getByRole("button", { name: "Montos" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Preparación" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Preparación" }));
     expect(within(body).queryByRole("list")).not.toBeInTheDocument();
     expect(within(footer).getByRole("button", { name: "Ver detalle" })).toBeVisible();

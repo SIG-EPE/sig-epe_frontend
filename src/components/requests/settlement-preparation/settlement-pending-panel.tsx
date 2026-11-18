@@ -114,8 +114,8 @@ function ProgressTotals({ totals, ready, pendingAmount }: { totals: SettlementPr
   );
 }
 
-function ProgressSection({ title, description, summary, children }: { title: string; description: string; summary?: string; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
+function ProgressSection({ title, description, summary, defaultOpen = true, children }: { title: string; description: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
   const id = useId();
   return <section aria-label={title} className="min-w-0 border-t pt-2 first:border-t-0 first:pt-0">
     <h3>
@@ -175,19 +175,19 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         <p className="break-words text-muted-foreground">Informe: <span className="font-semibold text-foreground">{amountText}</span></p>
       </div> : null}
       <div id={contentId} hidden={minimized} role="region" aria-label="Contenido de Tu avance" tabIndex={0} className="min-h-0 min-w-0 space-y-3 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset 2xl:flex-1 2xl:overflow-y-auto 2xl:overscroll-contain 2xl:[scrollbar-gutter:stable]" data-testid="settlement-progress-scroll">
-        <ProgressSection title="Montos" description={`Asignación POA y gastos en ${totals.currency === "PEN" || totals.currency === "USD" ? totals.currency : "moneda por verificar"}.`} summary={`Informe actual: ${amountText}`}>
-          <ProgressTotals totals={totals} ready={totalsReady} pendingAmount={progress?.pendingInclusionAmount} />
+        <ProgressSection title="Preparación" description="Estado y paso donde revisar cada tarea.">
+          {!ready ? <div aria-busy={!progress?.resourceError} aria-label="Preparación por verificar" className="space-y-2">
+            {progress?.resourceError ? <p className="text-sm text-muted-foreground">Lectura no disponible. Reintenta la lectura en Genera y envía; no se confirma que falten archivos.</p> : <><span className="sr-only">Revisando datos</span><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></>}
+          </div> : <ProgressTasks tasks={tasks} onGoToTask={onGoToTask} disabled={disabled} />}
+          {progress?.noRefundRequired ? <p className="text-xs text-muted-foreground">No requiere devolución.</p> : null}
         </ProgressSection>
         <ProgressSection title="Avance por POA" description="Asignar sustento e incluir gastos son etapas distintas.">
           {lineTasks ? <>
           {counters.map(counter => <p key={counter.label} role="status" aria-label={counter.label} aria-live="polite" className={cn("inline-flex w-full max-w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md px-2 py-1 text-sm font-semibold", counterStyle(counter.count))}><span className="min-w-0 flex-1">{ready && lineTasks.length > 0 && counter.count != null ? `${counterValue(counter.count)} ${counter.label}` : counterValue(counter.count)}</span><StepLocation label={counter.step} /></p>)}
           </> : <p className="text-xs text-muted-foreground">Por verificar</p>}
         </ProgressSection>
-        <ProgressSection title="Preparación" description="Estado y paso donde revisar cada tarea.">
-          {!ready ? <div aria-busy={!progress?.resourceError} aria-label="Preparación por verificar" className="space-y-2">
-            {progress?.resourceError ? <p className="text-sm text-muted-foreground">Lectura no disponible. Reintenta la lectura en Genera y envía; no se confirma que falten archivos.</p> : <><span className="sr-only">Revisando datos</span><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></>}
-          </div> : <ProgressTasks tasks={tasks} onGoToTask={onGoToTask} disabled={disabled} />}
-          {progress?.noRefundRequired ? <p className="text-xs text-muted-foreground">No requiere devolución.</p> : null}
+        <ProgressSection title="Montos" description={`Asignación POA y gastos en ${totals.currency === "PEN" || totals.currency === "USD" ? totals.currency : "moneda por verificar"}.`} summary={`Informe actual: ${amountText}`} defaultOpen={false}>
+          <ProgressTotals totals={totals} ready={totalsReady} pendingAmount={progress?.pendingInclusionAmount} />
         </ProgressSection>
       </div>
       <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2" data-testid="settlement-progress-footer">

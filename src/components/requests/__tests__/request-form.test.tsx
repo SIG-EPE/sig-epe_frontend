@@ -3059,6 +3059,11 @@ describe("RequestForm payload helpers", () => {
     );
 
     const context = screen.getByText("Resumen del anticipo original");
+    // Fuera del paso 2 el progreso lo muestra el panel flotante, no el cargador.
+    expect(screen.getByTestId("request-documents-card")).toHaveAttribute(
+      "data-hide-upload-queue-monitor",
+      "true",
+    );
     rerender(
       <RequestForm
         activeStep={REQUEST_EDIT_STEP.DOCUMENTS}
@@ -3097,7 +3102,7 @@ describe("RequestForm payload helpers", () => {
     );
     expect(screen.getByTestId("request-documents-card")).toHaveAttribute(
       "data-hide-upload-queue-monitor",
-      "true",
+      "false",
     );
     expect(
       screen.getByTestId("structured-rendition-report-card"),
