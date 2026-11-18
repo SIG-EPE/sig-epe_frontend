@@ -6,7 +6,7 @@ import { SettlementPendingPanel } from "@/components/requests/settlement-prepara
 import type { SettlementPreparationProgress } from "@/lib/settlement-preparation-vm";
 import { buildSettlementPreparationVm } from "@/lib/settlement-preparation-vm";
 import { makeSettlementRegistrationInput } from "@/test-utils/settlement-registration";
-import { projectRenditionGuidance, type RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
+import { NO_REFUND_OWED_MESSAGE, projectRenditionGuidance, type RenditionGuidedSnapshot } from "@/lib/rendition-guided-preparation";
 
 const totals = { allocatedAmount: 200, reportedAmount: 190, differenceAmount: 10, currency: "PEN" };
 const progress: SettlementPreparationProgress = {
@@ -88,8 +88,8 @@ describe("Tu avance compacto", () => {
     expect(within(screen.getByRole("dialog")).queryByText("Adjuntar constancia de devolución")).not.toBeInTheDocument();
     expect(detail.getAllByRole("listitem")).toHaveLength(4);
     for (const message of ["Motivo A", "Motivo B", "Fuente por revisar", "Validación informativa"]) expect(detail.getAllByText(message)).toHaveLength(1);
-    expect(detail.getAllByText("FUTURE_CODE")).toHaveLength(2);
-    expect(detail.getByText(/Línea POA: B.*Fila: row-B/)).toBeInTheDocument();
+    expect(detail.queryByText("FUTURE_CODE")).not.toBeInTheDocument();
+    expect(detail.queryByText(/row-B|doc-A/)).not.toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /Adjuntar constancia|Generar informe|Revisar pendiente/ })).not.toBeInTheDocument();
   });
   it("actualiza envío y explica no devolución sin una tarea pendiente ficticia", async () => {
@@ -101,7 +101,7 @@ describe("Tu avance compacto", () => {
     expect(screen.getByText("No requiere devolución.")).toBeInTheDocument();
     expect(screen.queryByText("Revisar estado de devolución")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Ver detalle" }));
-    expect(within(screen.getByRole("dialog")).getByText(/Esto no confirma por sí solo el envío ni el pago de un exceso/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText(NO_REFUND_OWED_MESSAGE)).toBeInTheDocument();
     view.rerender(<SettlementPendingPanel items={[]} totals={totals} progress={{ ...current, send: { ...current.send!, label: "Por verificar", state: "review" } }} />);
     expect(screen.getAllByText("Envío: Por verificar").length).toBeGreaterThan(0);
   });
