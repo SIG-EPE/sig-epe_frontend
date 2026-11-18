@@ -747,9 +747,9 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     expect(fiscalCount()).toHaveTextContent("1/1");
     expect(screen.getByText("Incluido en informe").nextSibling).toHaveTextContent(/37\.00/);
     expect(fixture.calls.filter(call => call.method === "POST" && call.path.includes("rows/from-receipt"))).toHaveLength(1);
-    // La vía fiscal conserva Quitar para reparar la inclusión; no es FILE_MANUAL_V1.
+    // La vía fiscal conserva «Quitar del informe» para reparar la inclusión; no es FILE_MANUAL_V1.
     const repairRow = screen.getByText("Gasto fiscal de prueba").closest("tr")!;
-    await user.click(within(repairRow).getByRole("button", { name: "Quitar" }));
+    await user.click(within(repairRow).getByRole("button", { name: "Quitar del informe" }));
     await user.click(within(screen.getByRole("dialog", { name: "Quitar fila del informe" })).getByRole("button", { name: "Quitar fila" }));
     await waitFor(() => expect(included()).toHaveTextContent("1/4"));
     expect(screen.getByText("Incluido en informe").nextSibling).toHaveTextContent(/10\.00/);

@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   upsertLineReturn: vi.fn(),
   upsertDocument: vi.fn(),
   validateReport: vi.fn(),
+  canDeclareZero: false,
   globalData: null as GlobalRefundRead | null,
   globalError: null as string | null,
   globalRefetch: vi.fn<() => Promise<GlobalRefundRead | null>>(),
@@ -83,6 +84,7 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/hooks/use-requests", () => ({
+  canDeclareRenditionZeroExpense: () => mocks.canDeclareZero,
   useRequestDocuments: () => ({ documents: mocks.documents, hasFetched: mocks.documentsFetched, error: mocks.documentsError, isLoading: mocks.documentsLoading, isRefreshing: false, refetch: mocks.refetchDocuments, upsertDocument: mocks.upsertDocument }),
   useRequestReceiptReviews: () => ({ receipts: mocks.receipts, hasFetched: true, error: null, isLoading: false, isRefreshing: false, refetch: mocks.refetchReceipts }),
   useRequestRenditionReport: () => ({ report: mocks.report, error: mocks.reportError, isLoading: mocks.reportLoading, isRefreshing: false, refetch: mocks.refetchReport, refetchOrThrow: mocks.refetchReportOrThrow, replaceReport: mocks.replaceReport, upsertReportRow: vi.fn() }),
@@ -460,6 +462,58 @@ describe("StructuredRenditionReportCard", () => {
     expect(mocks.deleteRow).not.toHaveBeenCalled();
   });
 
+  describe("«Sin gasto en esta POA» for the owner", () => {
+    const zeroReport = () => makeReport({ status: "DRAFT", rows: [], zero_expense_allocation_ids: [],
+      totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1"] },
+      allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 300, row_total_amount: 0, row_count: 0, has_rows: false }] });
+
+    it("shows the control and sends the declaration when the owner may declare", async () => {
+      mocks.canDeclareZero = true; mocks.report = zeroReport(); mocks.documents = []; mocks.receipts = [];
+      mocks.validateReport.mockResolvedValue(null);
+      const request = makeRequest({ allocations: [makeAllocation()] });
+      render(<StructuredRenditionReportCard request={request} />);
+      const box = await screen.findByRole("checkbox", { name: "Sin gasto en esta POA" });
+      await waitFor(() => expect(box).toBeEnabled());
+      fireEvent.click(box);
+      fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+      await waitFor(() => expect(mocks.validateReport).toHaveBeenCalledWith("request-1", { zero_expense_allocation_ids: ["allocation-1"] }, request));
+    });
+
+    it("hides the control when the actor may not declare", async () => {
+      mocks.canDeclareZero = false; mocks.report = zeroReport(); mocks.documents = []; mocks.receipts = [];
+      render(<StructuredRenditionReportCard request={makeRequest({ allocations: [makeAllocation()] })} />);
+      await screen.findByText("Filas del informe");
+      expect(screen.queryByRole("checkbox", { name: "Sin gasto en esta POA" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("report rows from a reviewed step 2 receipt", () => {
+    const reviewedReceipt = () => { const review = makeReceiptReview(); review.receipt.confirmed_at = "2026-06-02T00:00:00.000Z"; return review; };
+
+    it("offers only «Quitar del informe» for a coherent reviewed row, with the same confirmation", async () => {
+      mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [reviewedReceipt()];
+      mocks.globalData = emptyRefund();
+      render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+      const remove = await screen.findByRole("button", { name: "Quitar del informe" });
+      expect(screen.queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Quitar" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Revisión excepcional de esta fila/)).not.toBeInTheDocument();
+      fireEvent.click(remove);
+      const dialog = screen.getByRole("dialog", { name: "Quitar fila del informe" });
+      expect(within(dialog).getByRole("button", { name: "Quitar fila" })).toBeInTheDocument();
+    });
+
+    it("keeps «Editar», the note and «Quitar» on an exceptional row", async () => {
+      mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [makeReceiptReview()];
+      mocks.globalData = emptyRefund();
+      render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+      expect(await screen.findByRole("button", { name: "Editar" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Quitar" })).toBeEnabled();
+      expect(screen.getByText(/Revisión excepcional de esta fila/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Quitar del informe" })).not.toBeInTheDocument();
+    });
+  });
+
   it.each(["REPAIR_REQUIRED", "UNAVAILABLE"] as const)("source %s keeps exceptional editor and no invented step2 authority", async classification => {
     mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
     mocks.receipts = [makeReceiptReview({ source_confirmation: { classification, request_id: "request-1", document_id: "document-1", receipt_id: "receipt-1", report_id: "report-1", row_id: "row-1", expectation: null, access: "READ", can_save_confirm: false, guarded_reason: "Revisa la fuente histórica" } })];
@@ -480,6 +534,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.receipts = [];
     mocks.report = makeReport();
     mocks.reportError = null;
+    mocks.canDeclareZero = false;
     mocks.globalData = exactRead();
     mocks.globalError = null;
     mocks.globalRefetch.mockReset().mockImplementation(async () => mocks.globalData);
@@ -1251,6 +1306,35 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getAllByText("Exceso rendido para revisión GIOF").length).toBeGreaterThan(0);
     expect(screen.getByText(/No requiere constancia de devolución/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled();
+  });
+
+  describe("excess covered by other lines of the advance", () => {
+    const withExcessLine = () => {
+      prepareBankEditor("40.00");
+      mocks.report = makeReport({ ...mocks.report!, allocation_coverage: [{
+        request_allocation_id: "allocation-2", request_allocation_label: "Línea 2: AGT-POA2026-042 · Pasajes", line_code: "AGT-POA2026-042",
+        planned_amount: 40, row_total_amount: 60, paid_base_amount: 40, rendered_amount: 60, expected_return_amount: 0, returned_amount: 0,
+        excess_amount: 20, row_count: 1, has_rows: true, line_return: null, return_validation_status: "GLOBAL",
+      }] });
+    };
+
+    it("names the line and amount and drops the no-refund wording while a refund is owed", () => {
+      withExcessLine();
+      render(<StructuredRenditionReportCard request={bankRequest()} />);
+      const warning = screen.getAllByText("Exceso rendido para revisión GIOF")[0].parentElement!.parentElement!;
+      expect(warning.textContent).toMatch(/AGT-POA2026-042:\s*S\/\s*20\.00 sobre la base pagada\. El exceso se cubrió con el saldo de otras líneas del anticipo\. GIOF revisará si corresponde aceptar u observar el exceso\./);
+      expect(screen.queryByText(/No requiere constancia de devolución/)).not.toBeInTheDocument();
+    });
+
+    it("shows the same warning to a GIOF viewer in process mode", () => {
+      withExcessLine();
+      const actor = useAuthStore.getState().user!;
+      useAuthStore.setState({ user: { ...actor, id: "giof-1", role: { code: "GIOF_GESTOR", name: "GIOF" } } });
+      render(<StructuredRenditionReportCard request={bankRequest({ status: REQUEST_STATUS.IN_VALIDATION })} presentationContext="giof" readOnly />);
+      expect(screen.getAllByText("Exceso rendido para revisión GIOF")[0].parentElement!.parentElement!.textContent)
+        .toMatch(/AGT-POA2026-042:\s*S\/\s*20\.00 sobre la base pagada\./);
+      expect(screen.queryByText(/No requiere constancia de devolución/)).not.toBeInTheDocument();
+    });
   });
 
   it("mantiene saldo de distribución pendiente cuando falta la lectura del anticipo pagado", () => {

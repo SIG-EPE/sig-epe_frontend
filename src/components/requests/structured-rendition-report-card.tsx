@@ -47,6 +47,7 @@ import {
   REQUEST_DOCUMENT_UPLOAD_STATUS,
   LINE_RETURN_VALIDATION_STATUS,
   REQUEST_RENDITION_EXPORT_PENDING_STATE,
+  RECEIPT_SOURCE_CLASSIFICATION,
   REQUEST_RENDITION_REPORT_STATUS,
   REQUEST_RENDITION_ROW_TYPE,
   REQUEST_STATUS,
@@ -713,6 +714,17 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       && isAcceptedFileManualRow(row, document, request.currency,
         receiptState.receipts.find(review => review.receipt.document_id === document.id), rows);
   }
+  // A reviewed step 2 receipt whose row the report read finds coherent is edited in step 2, never here.
+  function isReviewedCoherentRow(row: RequestRenditionRow): boolean {
+    if (row.row_type !== REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT || !row.request_receipt_id || !globalRefundCurrent
+      || globalRefund.loading || globalRefund.error || globalRefundCurrent.coherence.rows.some(issue => issue.row_id === row.id)) return false;
+    const matches = receiptState.receipts.filter(review => review.receipt.id === row.request_receipt_id);
+    if (matches.length !== 1 || receiptState.error || receiptState.isLoading) return false;
+    const review = matches[0];
+    const classification = review.source_confirmation?.classification;
+    return Boolean(review.receipt.confirmed_at) && review.receipt.document_id === row.request_document_id
+      && classification !== RECEIPT_SOURCE_CLASSIFICATION.REPAIR_REQUIRED && classification !== RECEIPT_SOURCE_CLASSIFICATION.UNAVAILABLE;
+  }
   const hasRowActions = isReportEditable && rows.some(row => Boolean(rowSource(row)) || !isSourceManagedRow(row));
   const canRegenerateReport = !readOnly && (
     report?.status === REQUEST_RENDITION_REPORT_STATUS.EXPORT_FAILED
@@ -818,6 +830,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       : ["Informe pendiente de generación: genera el Excel validado antes de enviar a revisión."];
   const readinessMessagesKey = readinessMessages.join("\n");
   const excessCoverageWarnings = (report?.allocation_coverage ?? []).filter((coverage) => Number(coverage.excess_amount ?? 0) > 0 && coverage.return_validation_status !== LINE_RETURN_VALIDATION_STATUS.MISSING_EXECUTION);
+  const refundStillOwed = globalRefundCurrent?.current_outcome === "RETURN"
+    || (report?.allocation_coverage ?? []).some((coverage) => Number(coverage.expected_return_amount ?? 0) > 0);
   const checklistItems: RenditionChecklistItem[] = [
     ...(checklistBlockers.length > 0
       ? checklistBlockers.map((blocker, index): RenditionChecklistItem => ({
@@ -841,7 +855,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     ...(excessCoverageWarnings.length > 0 ? [{
       id: "excess-review",
       title: "Exceso rendido para revisión GIOF",
-      description: excessCoverageWarnings.length === 1
+      description: refundStillOwed
+        ? `${excessCoverageWarnings.map((coverage) => `${coverage.line_code ?? coverage.request_allocation_label}:${formatRequestCurrency(Number(coverage.excess_amount), report?.currency ?? null)} sobre la base pagada.`).join(" ")} El exceso se cubrió con el saldo de otras líneas del anticipo. GIOF revisará si corresponde aceptar u observar el exceso.`
+        : excessCoverageWarnings.length === 1
         ? "Hay una línea donde el monto rendido supera la base pagada. No requiere constancia de devolución; GIOF revisará si corresponde aceptar u observar el exceso."
         : `Hay ${excessCoverageWarnings.length} líneas donde el monto rendido supera la base pagada. No requieren constancia de devolución; GIOF revisará si corresponde aceptar u observar el exceso.`,
       responsible: RENDITION_CHECKLIST_RESPONSIBLE.GIOF,
@@ -2099,6 +2115,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                             }}>Editar en paso 2</Button>
                             {document && !document.deleted_at && document.payment_request_id === request.id && document.upload_status === "PERMANENT" && /^(application\/pdf|image\/(png|jpeg))$/.test(document.mime_type ?? "") ? <Button type="button" variant="outline" size="sm" onClick={() => setSourcePreview({ documentId: document.id, context: previewContext })}>Ver sustento</Button> : null}
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(true); setRowToDelete(row); }}>Excluir del informe</Button>
+                          </div> : !isSourceManagedRow(row) && isReviewedCoherentRow(row) ? <div className="flex flex-col gap-2">
+                            <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(false); setRowToDelete(row); }}>Quitar del informe</Button>
                           </div> : !isSourceManagedRow(row) ? <div className="flex flex-col gap-2">
                             {row.row_type === REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT ? <p className="text-xs text-muted-foreground">Revisión excepcional de esta fila. No confirma ni sincroniza el comprobante del paso 2.</p> : null}
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setEditingRowId(row.id); setEditForm(toRowForm(row)); }}>Editar</Button>
