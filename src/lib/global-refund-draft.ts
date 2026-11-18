@@ -4,6 +4,9 @@ import type { RefundEvidenceDraft, GlobalRefundDocumentCoverage, GlobalRefundSou
 const ZERO = BigInt(0);
 const HUNDRED = BigInt(100);
 
+export const REFUND_TOTAL_CAP_MESSAGE = "El monto registrado supera lo que tienes que devolver. Revisa los montos.";
+export const REFUND_LINE_CAP_MESSAGE = "El monto de una línea supera lo que corresponde devolver en esa línea. Revisa los montos.";
+
 export const refundEvidenceKey = (movementId: string, sourceId: string): string => JSON.stringify([movementId, sourceId]);
 /** Motivo visible y derivado solo para transferencias nuevas; nunca sustituye historia. */
 export function refundNewMovementReasons(rows: GlobalRefundMovementInput[], data: GlobalRefundCurrentRead, evidence?: RefundEvidenceDraft): GlobalRefundMovementInput[] {
@@ -182,8 +185,8 @@ export function refundDraftError(rows: GlobalRefundMovementInput[], data: Global
     if (distributed !== amount) return "Distribuye exactamente el importe de cada operación entre las fuentes originales.";
     registered += amount;
   }
-  if (registered > BigInt(data.required.replace(".", ""))) return "El monto registrado supera lo que tienes que devolver. Revisa los montos.";
-  if (data.sources.some(source => (totals.get(source.source_allocation_id) ?? ZERO) > BigInt(source.required_return_amount.replace(".", "")))) return "El monto de una línea supera lo que corresponde devolver en esa línea. Revisa los montos.";
+  if (registered > BigInt(data.required.replace(".", ""))) return REFUND_TOTAL_CAP_MESSAGE;
+  if (data.sources.some(source => (totals.get(source.source_allocation_id) ?? ZERO) > BigInt(source.required_return_amount.replace(".", "")))) return REFUND_LINE_CAP_MESSAGE;
   return null;
 }
 

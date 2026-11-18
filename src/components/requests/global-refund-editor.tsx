@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
-import { canWriteRefundEvidence, refundNewMovementReasons, refundEvidenceFromRead, refundEvidenceMovements, canonicalRefundDraft, eligibleRefundProof, isRefundAmountEntry, refundCents, refundDecimal, refundDraftError, refundDraftFromRead, refundEvidenceError, refundRequiresEvidenceContract, refundSourceAvailable, singleRefundSource } from "@/lib/global-refund-draft";
+import { canWriteRefundEvidence, refundNewMovementReasons, refundEvidenceFromRead, refundEvidenceMovements, canonicalRefundDraft, eligibleRefundProof, isRefundAmountEntry, refundCents, refundDecimal, refundDraftError, refundDraftFromRead, refundEvidenceError, REFUND_LINE_CAP_MESSAGE, REFUND_TOTAL_CAP_MESSAGE, refundRequiresEvidenceContract, refundSourceAvailable, singleRefundSource } from "@/lib/global-refund-draft";
 import { readPersistedRefundProof } from "@/lib/rendition-guided-preparation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -120,7 +120,10 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     || data.plan_fingerprint !== baseline.plan_fingerprint || data.source_fingerprint !== baseline.source_fingerprint));
   const needsReconciliation = Boolean(data && (data.reconciliation_required
     || data.captured_plan_fingerprint !== null && data.captured_plan_fingerprint !== data.plan_fingerprint));
-  const blocked = !canWrite || unavailable || !data || data.legacy_blocked || needsReconciliation || data.source_fingerprint === null;
+  // A saved refund whose plan changed stays editable: saving it is the user's explicit adoption
+  // of the current plan. An empty root or a legacy conversion keeps its own reconciliation path.
+  const reconcilable = Boolean(needsReconciliation && data && !data.legacy_blocked && data.refund_id && data.movements.length > 0 && data.source_fingerprint !== null);
+  const blocked = !canWrite || unavailable || !data || data.legacy_blocked || needsReconciliation && !reconcilable || data.source_fingerprint === null;
   const locked = blocked || busy || hold !== null || changed;
   // Solo tras una respuesta perdida: un 409 o un 4xx dejan hold "conflict" y no ofrecen reintento.
   const retryOffered = hold === "uncertain" && command.current !== null;
@@ -267,7 +270,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
   }
   async function save() {
     setSaveAttempted(true);
-    if (inFlight.current || blocked || !draft?.dirty || validation || capabilityError || draft.rows.length > 0 && !proofReady || changed || hold && !(hold === "uncertain" && reviewed)) return;
+    if (inFlight.current || blocked || !draft || !draft.dirty && !reconcilable || validation || capabilityError || draft.rows.length > 0 && !proofReady || changed || hold && !(hold === "uncertain" && reviewed)) return;
     inFlight.current = true; setBusy(true); setMessage(null);
     const body: PatchGlobalRefundInput | PatchGlobalRefundEvidenceInput = command.current ?? {
       expected_report_revision: draft.baseline.report_revision,
@@ -276,6 +279,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
       ...(evidenceRequired ? { evidence_contract_version: 2 as const } : {}),
       movements: evidenceRequired ? refundEvidenceMovements(draft.rows, draft.evidence) : canonicalRefundDraft(draft.rows),
       remove_movement_ids: removed.map(row => row.id).sort(),
+      ...(reconcilable ? { reconcile_plan_fingerprint: draft.baseline.plan_fingerprint } : {}),
       ...(removed.length ? {
         evidence_contract_version: 2 as const,
         reconcile_plan_fingerprint: draft.baseline.plan_fingerprint,
@@ -309,7 +313,14 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     } catch (error: unknown) {
       if (!active()) return;
       setReviewed(false);
-      if (error instanceof ApiRequestError && error.status === 409) {
+      const overrun = error instanceof ApiRequestError && error.status === 409
+        ? error.body.code === "GLOBAL_REFUND_SOURCE_CAP_EXCEEDED" ? REFUND_LINE_CAP_MESSAGE : error.body.code === "GLOBAL_REFUND_OVER_REGISTERED" ? REFUND_TOTAL_CAP_MESSAGE : null : null;
+      if (overrun) {
+        // Nothing changed on the server: the amounts are wrong. Keep the edits, drop the rejected command and let the user fix and save again.
+        command.current = null;
+        setDraft(previous => previous ? { ...previous, pendingCommand: undefined } : previous);
+        setMessage(overrun);
+      } else if (error instanceof ApiRequestError && error.status === 409) {
         setHold("conflict"); setMessage(error.body.code === "GLOBAL_REFUND_EVIDENCE_UNAVAILABLE" || error.body.code === "GLOBAL_REFUND_CONTRACT_UPGRADE_REQUIRED"
           ? "No se pudo guardar este detalle de la devolución. Tus cambios se conservan. Avisa a Finanzas (GIOF) para continuar."
           : "La rendición cambió mientras guardabas. Tus cambios se conservan. Revisa los cambios antes de continuar.");
@@ -353,7 +364,8 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     <p>Registra transferencias ya realizadas, no órdenes de pago. Validación de datos y vínculos; no verificación bancaria.</p>
     {!canWrite ? <p>Solo lectura: tu contexto actual no permite registrar devoluciones.</p> : null}
     {data?.source_fingerprint === null ? <p role="alert">La fuente original está pendiente de lectura. No se puede guardar ni asumir importes disponibles.</p> : null}
-    {needsReconciliation ? <p role="alert">La fuente requiere conciliación explícita. El guardado está bloqueado; no se adopta ni actualiza el plan automáticamente.</p> : null}
+    {reconcilable ? <p role="alert">Los gastos cambiaron después de guardar la devolución. Revisa los importes y vuelve a guardar para actualizarla.</p>
+      : needsReconciliation ? <p role="alert">La fuente requiere conciliación explícita. El guardado está bloqueado; no se adopta ni actualiza el plan automáticamente.</p> : null}
     {changed && !retryOffered ? <p role="alert">Cambió la versión del servidor. Tus cambios locales se conservan; revísalos y descártalos para cargar el estado vigente.</p> : null}
     {message ? <p role="status">{message}</p> : null}
     {!proofReady ? <p role="status">{proof.persistedEligibleCount === null ? "Las constancias están por verificar; no se asume que no existen." : "Adjunta una constancia permanente elegible en el Paso 2 antes de registrar o modificar importes."}</p> : null}
@@ -414,7 +426,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     {validation && draft.dirty && !entryError && !hasAmountIssue ? <p role="alert">{validation}</p> : null}
     {bankMismatch ? <div role="alert"><p>La distribución no coincide con el importe bancario declarado. Revisa «Gestionar transferencias». Distribuir no modifica el importe de la transferencia.</p></div> : draft.dirty && draft.rows.some(row => refundCents(row.actual_amount) === null) ? <p className="text-muted-foreground">Completa importe por línea.</p> : null}
     {canWrite ? <div className="flex flex-wrap gap-2 border-t pt-3">
-      <Button id="global-refund-save" type="button" disabled={blocked || busy || !draft.dirty || Boolean(validation) || Boolean(capabilityError) || draft.rows.length > 0 && !proofReady || changed || hold !== null} onClick={() => void save()}>{busy ? "Consultando / guardando…" : "Guardar devolución"}</Button>
+      <Button id="global-refund-save" type="button" disabled={blocked || busy || !draft.dirty && !reconcilable || Boolean(validation) || Boolean(capabilityError) || draft.rows.length > 0 && !proofReady || changed || hold !== null} onClick={() => void save()}>{busy ? "Consultando / guardando…" : "Guardar devolución"}</Button>
       {retryOffered ? <Button id="global-refund-retry" type="button" disabled={busy} onClick={() => void retry()}>Reintentar el mismo guardado</Button> : null}
       {draft.dirty ? <Button type="button" variant="outline" disabled={busy || !data || Boolean(hold && !reviewed)} onClick={reset}>Descartar cambios</Button> : null}
       {hold || changed || needsReconciliation || data?.source_fingerprint === null ? <Button id="global-refund-review" type="button" variant="outline" disabled={busy} onClick={() => void review()}>Revisar cambios de devolución</Button> : null}

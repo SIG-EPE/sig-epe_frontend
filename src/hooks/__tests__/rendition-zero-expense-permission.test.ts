@@ -16,9 +16,9 @@ function actor(id: string, role: string): void {
 }
 
 // What the server sends to an operator holding the lease: canEdit implies canAcquire.
-function rexan(work: Partial<GiofWorkMetadata>): Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status"> {
+function rexan(work: Partial<GiofWorkMetadata>): Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status" | "requester_id"> {
   return { id: REQUEST_ID, request_type: "ADVANCE_SETTLEMENT", status: "SUBMITTED",
-    giof_work: { pool: "REXAN", assignmentVersion: "7", canAcquire: true, canEdit: true, readOnly: false, ...work } } as Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status">;
+    giof_work: { pool: "REXAN", assignmentVersion: "7", canAcquire: true, canEdit: true, readOnly: false, ...work }, requester_id: "requester-x" } as Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status" | "requester_id">;
 }
 
 beforeEach(() => { clearGiofLeaseCredentials(); });
@@ -44,5 +44,24 @@ describe("«Sin gasto en esta POA» follows the GIOF operation rule", () => {
   it("a requester cannot declare zero expense", () => {
     actor("owner-1", "SOLICITANTE_EPE");
     expect(canDeclareRenditionZeroExpense(rexan({ assigneeId: "owner-1", assignmentState: "SELF" }))).toBe(false);
+  });
+});
+
+describe("«Sin gasto en esta POA» for the requester who owns the rendition", () => {
+  const owned = (status: string, requesterId = "owner-1") => ({ id: REQUEST_ID, request_type: "ADVANCE_SETTLEMENT", status, requester_id: requesterId, giof_work: undefined }) as unknown as Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status" | "requester_id">;
+
+  it.each(["DRAFT", "OBSERVED"])("the owner can declare while the request is %s", (status) => {
+    actor("owner-1", "SOLICITANTE_EPE");
+    expect(canDeclareRenditionZeroExpense(owned(status))).toBe(true);
+  });
+
+  it.each(["SUBMITTED", "PAID", "APPROVED"])("the owner cannot declare while the request is %s", (status) => {
+    actor("owner-1", "SOLICITANTE_EPE");
+    expect(canDeclareRenditionZeroExpense(owned(status))).toBe(false);
+  });
+
+  it("a requester who does not own the rendition cannot declare", () => {
+    actor("someone-else", "SOLICITANTE_EPE");
+    expect(canDeclareRenditionZeroExpense(owned("DRAFT"))).toBe(false);
   });
 });

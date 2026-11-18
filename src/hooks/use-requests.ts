@@ -30,7 +30,8 @@ import {
   type GiofWorkScope,
 } from "@/types/giof-work";
 import { getGiofLeaseCredential, isGiofLeaseCurrent } from "@/lib/giof-work-lease-session";
-import { canEditAssignedGiofWork, isGiofOperationalRole } from "@/lib/role-capabilities";
+import { canEditAssignedGiofWork, isGiofOperationalRole, isOwnerOnlyRequestRole } from "@/lib/role-capabilities";
+import { ROLE_CODE } from "@/lib/constants";
 import {
   normalizeRequestReviewFilters,
   parseSupplierDocumentEvidence,
@@ -1425,10 +1426,14 @@ export function useRequestRenditionReport(requestId?: string, enabled = true) {
   };
 }
 
-// Any GIOF operational role, as the server accepts, under the same assignment rule as the rest of its operation.
-export function canDeclareRenditionZeroExpense(request: Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status">): boolean {
+// The requester who owns the rendition marks it while it is still editable; any GIOF operational role keeps
+// the capability it has, under the same assignment rule as the rest of its operation.
+export function canDeclareRenditionZeroExpense(request: Pick<PaymentRequest, "id" | "giof_work" | "request_type" | "status" | "requester_id">): boolean {
   const { user, accessToken, isLoading } = useAuthStore.getState();
   const work = request.giof_work;
+  if (!isLoading && accessToken && user && isOwnerOnlyRequestRole(user.role?.code) && user.role?.code !== ROLE_CODE.ADMIN_SISTEMA
+    && request.requester_id === user.id && request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
+    && (request.status === REQUEST_STATUS.DRAFT || request.status === REQUEST_STATUS.OBSERVED)) return true;
   return Boolean(!isLoading && accessToken && user && isGiofOperationalRole(user.role?.code)
     && request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT
     && request.status !== REQUEST_STATUS.PAID && work?.pool === GIOF_WORK_POOL.REXAN
