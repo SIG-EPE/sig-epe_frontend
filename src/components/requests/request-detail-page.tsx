@@ -340,6 +340,8 @@ export function RequestDetailPage() {
   const [referenceReason, setReferenceReason] = useState("");
   const [approveError, setApproveError] = useState("");
   const approvalInFlight = useRef(false);
+  const reviewInFlight = useRef(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [validatedSpentAmount, setValidatedSpentAmount] = useState("");
   const [returnProofDocumentId, setReturnProofDocumentId] = useState("");
   const [rejectReason, setRejectReason] = useState("");
@@ -490,13 +492,33 @@ export function RequestDetailPage() {
     setApproveOpen(true);
   }
 
+  function beginReview(): void {
+    reviewInFlight.current = true;
+    setReviewBusy(true);
+  }
+
+  function endReview(): void {
+    reviewInFlight.current = false;
+    setReviewBusy(false);
+  }
+
+  // The action is already committed on the server, so a failed refresh must not turn it into an error.
+  async function refreshAfterReview(): Promise<void> {
+    try {
+      await refetch({ background: true, force: true });
+    } catch {
+      // The detail keeps its own refresh-error handling.
+    }
+  }
+
   async function handleObserve(): Promise<void> {
-    if (!request) return;
+    if (!request || reviewInFlight.current) return;
     const comment = observeComment.trim();
     if (!comment) {
       toast.error("Ingresa un comentario para observar la solicitud.");
       return;
     }
+    beginReview();
     const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
       await observeRequest(request.id, {
@@ -504,14 +526,15 @@ export function RequestDetailPage() {
         field_reference: fieldReference.trim() || undefined,
       });
       completeLease();
-      const refresh = refetch({ background: true, force: true });
+      await refreshAfterReview();
       toast.success("Solicitud observada correctamente");
       setObserveOpen(false);
       setObserveComment("");
       setFieldReference("");
-      await refresh;
     } catch (reviewError) {
       toast.error(getApiErrorMessage(reviewError));
+    } finally {
+      endReview();
     }
   }
 
@@ -523,7 +546,7 @@ export function RequestDetailPage() {
   }
 
   async function handleApprove(): Promise<void> {
-    if (!request || !canReview || approvalInFlight.current) return;
+    if (!request || !canReview || approvalInFlight.current || reviewInFlight.current) return;
     setApproveError("");
     const payload: ApproveRequestDto = { comment: approveComment.trim() || undefined };
     if (canUseManualReference) {
@@ -570,17 +593,17 @@ export function RequestDetailPage() {
       }
     }
     approvalInFlight.current = true;
+    beginReview();
     const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
       await approveRequest(request.id, payload);
       completeLease();
-      const refresh = refetch({ background: true, force: true });
+      await refreshAfterReview();
       toast.success(isAdvanceSettlement && rexanPreviewOutcome !== REXAN_OUTCOME.EXCESS ? "Rendición aprobada correctamente" : "Solicitud enviada a gestión de pago");
       setApproveOpen(false);
       setApproveComment("");
       setValidatedSpentAmount("");
       setReturnProofDocumentId("");
-      await refresh;
       await requestDocuments.refetch({ background: true });
     } catch (reviewError) {
       if (request.fx_policy_version === FX_POLICY_VERSION.MONTHLY_V1 &&
@@ -601,27 +624,30 @@ export function RequestDetailPage() {
       }
     } finally {
       approvalInFlight.current = false;
+      endReview();
     }
   }
 
   async function handleReject(): Promise<void> {
-    if (!request) return;
+    if (!request || reviewInFlight.current) return;
     const reason = rejectReason.trim();
     if (!reason) {
       toast.error("Ingresa el motivo del rechazo.");
       return;
     }
+    beginReview();
     const completeLease = leaseSession.captureCommittedActionCompletion();
     try {
       await rejectRequest(request.id, { reason });
       completeLease();
-      const refresh = refetch({ background: true, force: true });
+      await refreshAfterReview();
       toast.success("Solicitud rechazada correctamente");
       setRejectOpen(false);
       setRejectReason("");
-      await refresh;
     } catch (reviewError) {
       toast.error(getApiErrorMessage(reviewError));
+    } finally {
+      endReview();
     }
   }
 
@@ -707,9 +733,9 @@ export function RequestDetailPage() {
         <Card>
           <CardHeader><CardTitle>Acciones de revisión</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3 sm:flex-row">
-            <Button variant="outline" onClick={() => setObserveOpen(true)}>{reviewCopy.observeAction}</Button>
-            <Button onClick={openApproveDialog}>{reviewCopy.approveAction}</Button>
-            <Button variant="destructive" onClick={() => setRejectOpen(true)}>{reviewCopy.rejectAction}</Button>
+            <Button variant="outline" onClick={() => setObserveOpen(true)} disabled={reviewBusy}>{reviewCopy.observeAction}</Button>
+            <Button onClick={openApproveDialog} disabled={reviewBusy}>{reviewCopy.approveAction}</Button>
+            <Button variant="destructive" onClick={() => setRejectOpen(true)} disabled={reviewBusy}>{reviewCopy.rejectAction}</Button>
           </CardContent>
         </Card>
       )}
@@ -1026,7 +1052,7 @@ export function RequestDetailPage() {
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setObserveOpen(false)} disabled={observing}>Cancelar</Button>
-            <Button type="button" onClick={() => void handleObserve()} disabled={observing}>{observing ? "Registrando..." : reviewCopy.observeSubmit}</Button>
+            <Button type="button" onClick={() => void handleObserve()} disabled={observing || reviewBusy}>{observing ? "Registrando..." : reviewBusy ? "Actualizando..." : reviewCopy.observeSubmit}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1344,7 +1370,7 @@ export function RequestDetailPage() {
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setApproveOpen(false)} disabled={approving}>Cancelar</Button>
-            <Button type="button" onClick={() => void handleApprove()} disabled={approving || isRexanReturnProofMissing || isStructuredReturnIncomplete}>{approving ? "Aprobando..." : reviewCopy.approveSubmit}</Button>
+            <Button type="button" onClick={() => void handleApprove()} disabled={approving || reviewBusy || isRexanReturnProofMissing || isStructuredReturnIncomplete}>{approving ? "Aprobando..." : reviewBusy ? "Actualizando..." : reviewCopy.approveSubmit}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1358,7 +1384,7 @@ export function RequestDetailPage() {
           <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} rows={4} placeholder="Motivo del rechazo *" />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setRejectOpen(false)} disabled={rejecting}>Cancelar</Button>
-            <Button type="button" variant="destructive" onClick={() => void handleReject()} disabled={rejecting}>{rejecting ? "Rechazando..." : reviewCopy.rejectSubmit}</Button>
+            <Button type="button" variant="destructive" onClick={() => void handleReject()} disabled={rejecting || reviewBusy}>{rejecting ? "Rechazando..." : reviewBusy ? "Actualizando..." : reviewCopy.rejectSubmit}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
