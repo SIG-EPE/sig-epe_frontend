@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { RequestStatusStepper } from "@/components/requests/request-status-stepper";
@@ -7,6 +7,8 @@ import {
   REQUEST_STATUS,
   REQUEST_TYPE,
   type PaymentRequest,
+  type RequestStatus,
+  type RequestStatusHistoryItem,
 } from "@/types/requests";
 
 function makeSubmittedRequest(): PaymentRequest {
@@ -57,5 +59,68 @@ describe("RequestStatusStepper", () => {
 
     expect(screen.getByText("Enviada a revisión")).toBeInTheDocument();
     expect(screen.queryByText("En revisión")).not.toBeInTheDocument();
+  });
+
+  describe("observed and resubmitted request", () => {
+    const stepLabels = /^(Borrador|Enviada a revisión|Observada|Corrección enviada|Aprobada · pendiente de pago|Pagada|Rechazada)$/;
+    const entry = (id: string, from: RequestStatus | null, to: RequestStatus, created_at: string): RequestStatusHistoryItem => ({
+      id, payment_request_id: "request-submitted", from_status: from, to_status: to, created_at,
+      reason: null, comment: null, actor_id: null, actor_role: null,
+    });
+    const smoke = [
+      entry("e1", null, REQUEST_STATUS.DRAFT, "2026-11-10T06:04:00Z"),
+      entry("e2", REQUEST_STATUS.DRAFT, REQUEST_STATUS.SUBMITTED, "2026-11-10T06:08:00Z"),
+      entry("e3", REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.OBSERVED, "2026-11-10T06:12:00Z"),
+      entry("e4", REQUEST_STATUS.OBSERVED, REQUEST_STATUS.SUBMITTED, "2026-11-10T06:14:00Z"),
+    ];
+    const renderedSteps = () => screen.getAllByText(stepLabels).map((node) => node.textContent);
+
+    it("lists the correction step as current right after the observation", () => {
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), statusHistory: smoke }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Observada", "Corrección enviada", "Aprobada · pendiente de pago", "Pagada"]);
+      expect(within(screen.getByText("Estado actual").parentElement!).getByText("Corrección enviada")).toBeInTheDocument();
+      expect(screen.getByText("Observación atendida")).toBeInTheDocument();
+    });
+
+    it("keeps the correction step completed after approval", () => {
+      const history = [...smoke, entry("e5", REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.APPROVED, "2026-11-10T06:20:00Z")];
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), status: REQUEST_STATUS.APPROVED, statusHistory: history }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Observada", "Corrección enviada", "Aprobada · pendiente de pago", "Pagada"]);
+      expect(within(screen.getByText("Estado actual").parentElement!).getByText("Aprobada · pendiente de pago")).toBeInTheDocument();
+      expect(screen.getAllByText("Completado")).toHaveLength(3);
+    });
+
+    it("keeps Observada current and without a correction step before the resubmission", () => {
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), status: REQUEST_STATUS.OBSERVED, statusHistory: smoke.slice(0, 3) }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Observada", "Aprobada · pendiente de pago", "Pagada"]);
+      expect(within(screen.getByText("Estado actual").parentElement!).getByText("Observada")).toBeInTheDocument();
+    });
+
+    it("does not add a correction step to a request that was never observed", () => {
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), statusHistory: smoke.slice(0, 2) }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Aprobada · pendiente de pago", "Pagada"]);
+    });
+
+    it("keeps a rejected request without observation or correction steps", () => {
+      const history = [...smoke, entry("e5", REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.REJECTED, "2026-11-10T06:20:00Z")];
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), status: REQUEST_STATUS.REJECTED, statusHistory: history }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Rechazada"]);
+    });
+
+    it("shows a single observation and correction after two cycles", () => {
+      const history = [
+        ...smoke,
+        entry("e5", REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.OBSERVED, "2026-11-10T06:20:00Z"),
+        entry("e6", REQUEST_STATUS.OBSERVED, REQUEST_STATUS.SUBMITTED, "2026-11-10T06:25:00Z"),
+      ];
+      render(<RequestStatusStepper request={{ ...makeSubmittedRequest(), statusHistory: history }} />);
+
+      expect(renderedSteps()).toEqual(["Borrador", "Enviada a revisión", "Observada", "Corrección enviada", "Aprobada · pendiente de pago", "Pagada"]);
+    });
   });
 });

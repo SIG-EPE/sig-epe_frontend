@@ -78,22 +78,27 @@ describe("presentación del historial y avance tras reenviar una corrección", (
     expect(screen.queryByText("Devolución actualizada")).not.toBeInTheDocument();
   });
 
-  it("usa el último reenvío y conserva la fecha real de observación y creación", () => {
+  it("fecha el primer envío, la última observación y la corrección enviada, y conserva la creación", () => {
     const steps = getPresentedRequestStatusStepperItems("SUBMITTED", [...history].reverse(), { created_at: created, submitted_at: firstSent });
-    expect(steps.find(step => step.status === "SUBMITTED")).toMatchObject({ state: REQUEST_STEPPER_STATE.CURRENT, date: resubmitted });
-    expect(steps.find(step => step.status === "OBSERVED")).toMatchObject({ state: REQUEST_STEPPER_STATE.COMPLETED, date: observed });
-    expect(steps.find(step => step.status === "DRAFT")?.date).toBe(created);
-    expect(steps.find(step => step.status === "APPROVED")?.state).toBe(REQUEST_STEPPER_STATE.PENDING);
-    expect(steps.find(step => step.status === "PAID")?.state).toBe(REQUEST_STEPPER_STATE.PENDING);
+    expect(steps.map(step => [step.label, step.state, step.date])).toEqual([
+      ["Borrador", REQUEST_STEPPER_STATE.COMPLETED, created],
+      ["Enviada a revisión", REQUEST_STEPPER_STATE.COMPLETED, firstSent],
+      ["Observada", REQUEST_STEPPER_STATE.COMPLETED, observed],
+      ["Corrección enviada", REQUEST_STEPPER_STATE.CURRENT, resubmitted],
+      ["Aprobada · pendiente de pago", REQUEST_STEPPER_STATE.PENDING, null],
+      ["Pagada", REQUEST_STEPPER_STATE.PENDING, null],
+    ]);
   });
 
-  it("renderiza la observación atendida con marca de completado y el envío actual", () => {
+  it("renderiza la observación atendida, la corrección enviada como estado actual y las marcas de completado", () => {
     const { container } = render(<RequestStatusStepper request={{ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, status: REQUEST_STATUS.SUBMITTED, statusHistory: history, created_at: created, submitted_at: firstSent, observed_at: observed, approved_at: null, rejected_at: null, paid_at: null, rexan_outcome: null }} />);
+    expect(screen.getAllByText(/^(Enviada a revisión|Observada|Corrección enviada|Pagada)$/).map(node => node.textContent)).toEqual(["Enviada a revisión", "Observada", "Corrección enviada", "Pagada"]);
     const attended = screen.getByText("Observación atendida").parentElement!;
     expect(within(attended).getByText(formatRequestDateTime(observed), { normalizer: text => text })).toBeInTheDocument();
     const current = screen.getByText("Estado actual").parentElement!;
+    expect(within(current).getByText("Corrección enviada")).toBeInTheDocument();
     expect(within(current).getByText(formatRequestDateTime(resubmitted), { normalizer: text => text })).toBeInTheDocument();
-    expect(container.querySelectorAll("svg.lucide-check").length).toBe(2);
+    expect(container.querySelectorAll("svg.lucide-check").length).toBe(3);
   });
 
   it("ignora acciones de devolución para la fecha de una observación todavía vigente", () => {

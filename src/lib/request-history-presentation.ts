@@ -77,10 +77,15 @@ export function getPresentedRequestStatusStepperItems(
   const transitions = chronologicalRequestHistory(history ?? []).filter(isRequestStatusTransition);
   // El orden inverso hace que el hito use la última entrada real al estado.
   const steps = getRequestStatusStepperItems(status, [...transitions].reverse(), dates, context, surface);
+  // After a resubmission the plain submission step keeps the first submission date.
+  const hasResubmission = steps.some(step => step.isResubmission);
   return steps.map(step => {
     const entries = transitions.filter(item => item.to_status === step.status);
+    const keepFirst = step.status === REQUEST_STATUS.DRAFT
+      || (hasResubmission && step.status === REQUEST_STATUS.SUBMITTED && !step.isResubmission);
     const date = step.status === REQUEST_STATUS.DRAFT
       ? dates?.created_at ?? entries[0]?.created_at ?? step.date
+      : keepFirst ? entries[0]?.created_at ?? step.date
       : entries.at(-1)?.created_at ?? step.date;
     const observationAttended = step.status === REQUEST_STATUS.OBSERVED && status !== REQUEST_STATUS.OBSERVED
       && entries.length > 0 && transitions.some(item => item.from_status === REQUEST_STATUS.OBSERVED

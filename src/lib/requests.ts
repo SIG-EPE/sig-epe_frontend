@@ -527,6 +527,7 @@ export interface RequestStatusStepperItem {
   state: RequestStepperState;
   date: string | null;
   isBranch: boolean;
+  isResubmission?: boolean;
 }
 
 export interface RequestStatusStepperDates {
@@ -3506,33 +3507,91 @@ export function getRequestStatusStepperItems(
   context?: RequestStatusLabelContext | null,
   surface?: RequestStatusSurface,
 ): RequestStatusStepperItem[] {
-  const path = getRequestStepperPath(status, statusHistory, context);
-  const currentIndex = path.indexOf(status);
+  const cycle = getResubmissionCycle(status, statusHistory);
+  const steps = getRequestStepperPath(status, statusHistory, context).flatMap(
+    (stepStatus) =>
+      stepStatus === REQUEST_STATUS.OBSERVED && cycle
+        ? [
+            { status: stepStatus, isResubmission: false },
+            { status: REQUEST_STATUS.SUBMITTED, isResubmission: true },
+          ]
+        : [{ status: stepStatus, isResubmission: false }],
+  );
+  // A resubmission step repeats SUBMITTED, so the current step is the last match.
+  let currentIndex = -1;
+  steps.forEach((step, index) => {
+    if (step.status === status) currentIndex = index;
+  });
   const safeCurrentIndex = currentIndex >= 0 ? currentIndex : 0;
   const terminalBranch =
     status === REQUEST_STATUS.REJECTED || status === REQUEST_STATUS.VOIDED;
 
-  return path.map((stepStatus, index) => {
+  return steps.map(({ status: stepStatus, isResubmission }, index) => {
     const isBranch =
       stepStatus === REQUEST_STATUS.OBSERVED ||
       stepStatus === REQUEST_STATUS.REJECTED ||
       stepStatus === REQUEST_STATUS.VOIDED;
     const state =
-      stepStatus === status
+      index === safeCurrentIndex && stepStatus === status
         ? REQUEST_STEPPER_STATE.CURRENT
         : index < safeCurrentIndex &&
             !(terminalBranch && index > safeCurrentIndex)
           ? REQUEST_STEPPER_STATE.COMPLETED
           : REQUEST_STEPPER_STATE.PENDING;
+    const cycleDate = !cycle
+      ? null
+      : isResubmission
+        ? cycle.resubmittedAt
+        : stepStatus === REQUEST_STATUS.SUBMITTED
+          ? cycle.firstSubmittedAt
+          : stepStatus === REQUEST_STATUS.OBSERVED
+            ? cycle.observedAt
+            : null;
 
     return {
       status: stepStatus,
-      label: getRequestStepperLabel(stepStatus, context, surface),
+      label: isResubmission
+        ? REQUEST_RESUBMISSION_LABEL
+        : getRequestStepperLabel(stepStatus, context, surface),
       state,
-      date: getRequestStepperDate(stepStatus, statusHistory, dates),
+      date: cycleDate ?? getRequestStepperDate(stepStatus, statusHistory, dates),
       isBranch,
+      ...(isResubmission ? { isResubmission: true } : {}),
     };
   });
+}
+
+export const REQUEST_RESUBMISSION_LABEL = "Corrección enviada";
+
+interface ResubmissionCycle {
+  firstSubmittedAt: string;
+  observedAt: string;
+  resubmittedAt: string;
+}
+
+// The last observation was followed by a new submission and the request is not observed now.
+function getResubmissionCycle(
+  status: RequestStatus,
+  statusHistory: RequestStatusHistoryItem[] | undefined,
+): ResubmissionCycle | null {
+  if (!statusHistory || status === REQUEST_STATUS.OBSERVED) return null;
+  const entriesTo = (target: RequestStatus) =>
+    statusHistory
+      .filter(
+        (item) =>
+          item.to_status === target && item.from_status !== item.to_status,
+      )
+      .map((item) => item.created_at)
+      .sort((a, b) => getComparableTime(a) - getComparableTime(b));
+  const submitted = entriesTo(REQUEST_STATUS.SUBMITTED);
+  const observed = entriesTo(REQUEST_STATUS.OBSERVED);
+  const resubmittedAt = submitted.at(-1);
+  const observedAt = observed.at(-1);
+  if (!resubmittedAt || !observedAt) return null;
+  if (getComparableTime(resubmittedAt) <= getComparableTime(observedAt)) {
+    return null;
+  }
+  return { firstSubmittedAt: submitted[0], observedAt, resubmittedAt };
 }
 
 export function getRequestTimelineDate(request: PaymentRequest): string | null {
