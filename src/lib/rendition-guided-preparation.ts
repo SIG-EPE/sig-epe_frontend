@@ -36,6 +36,8 @@ export interface RenditionGuidedItem {
 
 /** Texto único cuando la rendición no deja dinero por devolver (EXACT o EXCESS). */
 export const NO_REFUND_OWED_MESSAGE = "No tienes que devolver dinero.";
+/** Mismo texto que el resumen de devolución cuando el monto aún es provisional. */
+export const REFUND_PROVISIONAL_MESSAGE = "Monto provisional: se calcula solo con los comprobantes agregados al informe. Agrega los comprobantes de cada línea POA o márcala «Sin gasto en esta POA» antes de registrar la devolución.";
 const GENERATE_READY_MESSAGE = "Ya puedes generar el informe.";
 
 export interface RenditionGuidedFinance {
@@ -165,14 +167,17 @@ export function projectRenditionGuidance(snapshot: RenditionGuidedSnapshot, draf
   const notOwed = !f.loading && !f.error && f.known && !f.legacyBlocked && f.refundNotOwed === true;
   const noRefund = notOwed || !f.loading && !f.error && f.known && f.coherent && !f.legacyBlocked
     && !f.reconciliationRequired && f.noRefundRequired;
+  // Misma condición que la tarea «Revisar fuente y datos del informe»: mientras no hay coherencia, el servidor rechaza la constancia.
+  const linesFirst = financeKnown && !f.legacyBlocked && !notOwed && (f.reconciliationRequired || !f.coherent);
   const proof: SettlementProgressTask | null = noRefund ? null : {
     id: "refund-proof", label: proofCount === null ? "Verificar constancia de devolución" : "Adjuntar constancia de devolución",
     state: proofCount === null ? f.loading || snapshot.proof?.loading ? "checking" : "review" : proofCount > 0 ? "complete" : "pending",
     explanation: !financeKnown && proofCount === null ? "Consulta el estado actual de devolución antes de determinar si requiere constancia."
       : proofCount === null ? "Consulta la lectura actual de Documentos para verificar la constancia."
       : proofCount > 0 ? "La constancia está guardada. Esto no registra la devolución ni autentica una transferencia bancaria."
+      : linesFirst ? "Primero resuelve los pendientes de las líneas POA y del informe. Después podrás adjuntar la constancia."
       : "Adjunta una constancia de esta rendición en Documentos antes de registrar la devolución.",
-    ...(proofCount === 0 && snapshot.canEdit && snapshot.canWriteRefund ? { action: action("refund-proof", "Adjuntar constancia de devolución",
+    ...(proofCount === 0 && !linesFirst && snapshot.canEdit && snapshot.canWriteRefund ? { action: action("refund-proof", "Adjuntar constancia de devolución",
       "Adjunta la constancia desde Documentos.", "global-return-proof-upload", STEP.REGISTER_RECEIPTS) }
       : financeKnown && proofCount === null && !snapshot.proof?.loading && snapshot.canEdit ? { action: action("refund-proof-read", "Verificar constancia de devolución",
         "Consulta la lectura actual de Documentos.", "documents", STEP.REGISTER_RECEIPTS) } : {}),

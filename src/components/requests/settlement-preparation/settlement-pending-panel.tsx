@@ -9,7 +9,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { formatRequestCurrency } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import type { SettlementLineTask, SettlementPendingItem, SettlementPreparationProgress, SettlementPreparationTotals, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
-import { guidedItemKey, NO_REFUND_OWED_MESSAGE } from "@/lib/rendition-guided-preparation";
+import { guidedItemKey, NO_REFUND_OWED_MESSAGE, REFUND_PROVISIONAL_MESSAGE } from "@/lib/rendition-guided-preparation";
 
 interface SettlementPendingPanelProps {
   items: SettlementPendingItem[];
@@ -92,15 +92,22 @@ function ProgressTasks({ tasks, detail = false, disabled = false, onGoToTask }: 
 
 function ProgressTotals({ totals, ready, pendingAmount }: { totals: SettlementPreparationTotals; ready: boolean; pendingAmount: number | null | undefined }) {
   const money = (value: number | null | undefined) => ready && value != null && Number.isFinite(value) && (totals.currency === "PEN" || totals.currency === "USD") ? formatRequestCurrency(value, totals.currency) : "Por verificar";
+  // La devolución que ya informa el servidor manda; si no, lo asignado sin rendir, y nunca un saldo negativo.
+  const overAssigned = !totals.refund && totals.reportedAmount > totals.allocatedAmount;
+  const unassigned = Math.max(totals.allocatedAmount - totals.reportedAmount, 0);
   return (
     <div className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
       <section aria-label="Informe actual" className="space-y-2 rounded-md bg-muted/50 p-3">
         <h4 className="text-sm font-semibold">Informe actual</h4>
         <dl className="grid min-w-0 grid-cols-2 gap-3">
           <div className="min-w-0"><dt className="text-muted-foreground">Incluido en informe</dt><dd className="text-base font-semibold">{money(totals.reportedAmount)}</dd></div>
-          <div className="min-w-0"><dt className="text-muted-foreground">Saldo actual</dt><dd className="text-base font-semibold">{money(totals.differenceAmount)}</dd></div>
+          {totals.refund ? <div className="min-w-0"><dt className="text-muted-foreground">Por devolver</dt><dd className="text-base font-semibold">{money(totals.refund.amount)}</dd></div>
+            : overAssigned ? null
+            : <div className="min-w-0"><dt className="text-muted-foreground">Asignado sin rendir</dt><dd className="text-base font-semibold">{money(unassigned)}</dd></div>}
         </dl>
-        <p className="text-xs text-muted-foreground">El saldo descuenta solo lo incluido en el informe. La devolución se valida aparte.</p>
+        {overAssigned ? <p className="text-sm text-muted-foreground">Rendido por encima de lo asignado: <span className="font-semibold text-foreground">{money(totals.reportedAmount - totals.allocatedAmount)}</span></p> : null}
+        {totals.refund?.provisional ? <p className="text-xs text-muted-foreground">{REFUND_PROVISIONAL_MESSAGE}</p> : null}
+        <p className="text-xs text-muted-foreground">{totals.refund ? "La devolución se valida aparte." : "Asignado sin rendir es lo asignado que todavía no está incluido en el informe. La devolución se valida aparte."}</p>
       </section>
       <dl className="flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground"><dt>Monto asignado en las líneas POA</dt><dd>{money(totals.allocatedAmount)}</dd></dl>
       <p className="text-xs text-muted-foreground">Suma de los montos asignados a las líneas POA de esta solicitud.</p>
@@ -112,6 +119,15 @@ function ProgressTotals({ totals, ready, pendingAmount }: { totals: SettlementPr
       </section>
     </div>
   );
+}
+
+function ObservationBlock({ comments }: { comments: string[] }) {
+  return <section aria-label="GIOF observó esta rendición" className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+    <h3 className="font-semibold">GIOF observó esta rendición</h3>
+    {comments.length > 0
+      ? <ul className="list-disc space-y-1 pl-5">{comments.map((comment, index) => <li key={`${index}-${comment}`}>{comment}</li>)}</ul>
+      : <p>Revisa las líneas y los comprobantes y vuelve a enviarla.</p>}
+  </section>;
 }
 
 function ProgressSection({ title, description, summary, defaultOpen = true, children }: { title: string; description: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
@@ -154,6 +170,8 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
     <div><h3 className="text-sm font-semibold">Montos</h3><p className="text-xs text-muted-foreground">Asignación POA y gastos en {totals.currency === "PEN" || totals.currency === "USD" ? totals.currency : "moneda por verificar"}.</p></div>
     <ProgressTotals totals={totals} ready={totalsReady} pendingAmount={progress?.pendingInclusionAmount} />
   </section>;
+  // Los pendientes de una línea POA ya se ven en «Avance por POA»; sin otros, no se muestra el título.
+  const knownItems = items.filter(item => !lineTasks || !item.allocationId);
   const tasks = progress?.tasks ?? [{
     id: "review",
     label: "Revisar preparación",
@@ -175,6 +193,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         <p className="break-words text-muted-foreground">Informe: <span className="font-semibold text-foreground">{amountText}</span></p>
       </div> : null}
       <div id={contentId} hidden={minimized} role="region" aria-label="Contenido de Tu avance" tabIndex={0} className="min-h-0 min-w-0 space-y-3 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset 2xl:flex-1 2xl:overflow-y-auto 2xl:overscroll-contain 2xl:[scrollbar-gutter:stable]" data-testid="settlement-progress-scroll">
+        {progress?.observation ? <ObservationBlock comments={progress.observation.comments} /> : null}
         <ProgressSection title="Preparación" description="Estado y paso donde revisar cada tarea.">
           {!ready ? <div aria-busy={!progress?.resourceError} aria-label="Preparación por verificar" className="space-y-2">
             {progress?.resourceError ? <p className="text-sm text-muted-foreground">Lectura no disponible. Reintenta la lectura en Genera y envía; no se confirma que falten archivos.</p> : <><span className="sr-only">Revisando datos</span><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></>}
@@ -230,10 +249,10 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
                 {lineTasks?.find(line => line.id === item.allocationId) ? <p className="text-xs text-muted-foreground">Línea POA: {lineTasks.find(line => line.id === item.allocationId)?.label}</p> : null}
               </li>)}</ul>
             </section> : null}
-            {ready && items.length > 0 ? (
+            {ready && knownItems.length > 0 ? (
               <section className="space-y-2" aria-label="Pendientes de preparación conocidos">
                 <h3 className="text-sm font-semibold">Pendientes de preparación conocidos</h3>
-                {items.filter(item => !lineTasks || !item.allocationId).map((item) => <p key={item.id} className="text-sm"><span className="font-medium">{item.label}: </span>{item.message}</p>)}
+                {knownItems.map((item) => <p key={item.id} className="text-sm"><span className="font-medium">{item.label}: </span>{item.message}</p>)}
               </section>
             ) : null}
             <p className="text-sm text-muted-foreground">Los bloqueos de validación y envío se revisan en el paso Genera y envía.</p>

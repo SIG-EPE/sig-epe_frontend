@@ -112,7 +112,7 @@ describe("Tu avance compacto", () => {
     const vm = buildSettlementPreparationVm({ ...input, request });
     render(<SettlementPendingPanel items={vm.pendingItems} totals={vm.totals} progress={vm.progress} />);
     expect(screen.getByText("Monto asignado en las líneas POA").nextSibling).toHaveTextContent("60.00");
-    expect(screen.getByText("Saldo actual").nextSibling).toHaveTextContent("40.00");
+    expect(screen.getByText("Asignado sin rendir").nextSibling).toHaveTextContent("40.00");
     expect(screen.queryByText(/900\.00|800\.00|1[,.]200\.00|1[,.]100\.00/)).not.toBeInTheDocument();
   });
 
@@ -123,7 +123,7 @@ describe("Tu avance compacto", () => {
     expect(panel.getByRole("heading", { level: 2 })).toHaveTextContent("Tu avance");
     expect(panel.getAllByRole("heading", { level: 3 }).map(item => item.textContent)).toEqual(["Preparación", "Avance por POA", "Montos"]);
     expect(panel.getByText("Confirmado por incluir").nextSibling).toHaveTextContent("40.00");
-    expect(panel.getByText("Saldo actual").nextSibling).toHaveTextContent("40.00");
+    expect(panel.getByText("Asignado sin rendir").nextSibling).toHaveTextContent("40.00");
     await userEvent.setup().click(panel.getByRole("button", { name: "Minimizar Tu avance" }));
     const summary = panel.getByLabelText("Avance resumido");
     expect(summary).toHaveTextContent("Sustento 4/4 · Informe 2/4");
@@ -321,7 +321,7 @@ describe("Tu avance compacto", () => {
     expect(within(panel).getByLabelText("Comprobantes confirmados: Completado")).toBeInTheDocument();
     expect(screen.getByText("Monto asignado en las líneas POA").nextSibling).toHaveTextContent(/200\.00/);
     expect(screen.getByText("Incluido en informe").nextSibling).toHaveTextContent(/190\.00/);
-    expect(screen.getByText("Saldo actual").nextSibling).toHaveTextContent(/10\.00/);
+    expect(screen.getByText("Asignado sin rendir").nextSibling).toHaveTextContent(/10\.00/);
     expect(screen.queryByText(/0 pendientes|No hay pendientes|Listo para enviar/i)).not.toBeInTheDocument();
     expect(screen.getByText("Envío: Por verificar")).toBeInTheDocument();
   });
@@ -455,7 +455,7 @@ describe("Tu avance compacto", () => {
     const actual = panel.getByRole("region", { name: "Informe actual" });
     const pending = panel.getByRole("region", { name: "Pendiente de incorporar" });
     expect(within(actual).getByText("Incluido en informe").nextSibling).toHaveTextContent("20.00");
-    expect(within(actual).getByText("Saldo actual").nextSibling).toHaveTextContent("40.00");
+    expect(within(actual).getByText("Asignado sin rendir").nextSibling).toHaveTextContent("40.00");
     expect(panel.getByText("Monto asignado en las líneas POA").nextSibling).toHaveTextContent("60.00");
     expect(panel.getByText("Suma de los montos asignados a las líneas POA de esta solicitud.")).toBeVisible();
     expect(panel.queryByText(/Fondo asignado|anticipo pagado|monto inicial/i)).not.toBeInTheDocument();

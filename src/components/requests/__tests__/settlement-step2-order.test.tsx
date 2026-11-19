@@ -253,11 +253,13 @@ describe("rendition step 2: flow composition", () => {
     expect(onGoToTask).toHaveBeenCalledWith(makeVm().progress!.tasks[1].action);
   });
 
-  it("omits the next action when every task is complete", () => {
+  it("points the next action to sending to review when every task is complete", () => {
     const vm = makeVm();
     vm.progress!.tasks = vm.progress!.tasks.map(task => ({ ...task, state: "complete" as const }));
     render(<SettlementPreparationFlow vm={vm} onStepChange={vi.fn()} reviewAdvance={<div>A</div>} registerReceipts={<div>B</div>} generateAndSubmit={<div>C</div>} />);
-    expect(screen.queryByText(/Siguiente acción/)).not.toBeInTheDocument();
+    const next = within(screen.getByTestId("settlement-preparation-view-register-receipts")).getByRole("button", { name: /Siguiente acción/ });
+    expect(next).toHaveTextContent("Enviar a revisión");
+    expect(next).not.toHaveTextContent("Asignar sustento a las líneas POA");
   });
 
   it("places the progress aside after the step content so it does not push step 2 down", () => {

@@ -1,22 +1,22 @@
 import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { SettlementPendingItem, SettlementProgressTask } from "@/lib/settlement-preparation-vm";
+import type { SettlementNextAction as SettlementNextActionModel, SettlementPendingItem } from "@/lib/settlement-preparation-vm";
 
 interface SettlementNextActionProps {
-  task: SettlementProgressTask;
+  next: SettlementNextActionModel;
   disabled?: boolean;
   onGo: (item: SettlementPendingItem) => void;
 }
 
-// Primera tarea no completada de «Tu avance» > «Preparación», con el mismo destino que ya tiene.
-export function SettlementNextAction({ task, disabled = false, onGo }: SettlementNextActionProps) {
-  const action = task.action;
-  const actionable = Boolean(action) && task.state !== "checking";
+// Instrucción con destino: la primera tarea sin completar de «Tu avance» o, al terminar todo, el envío a revisión.
+export function SettlementNextAction({ next, disabled = false, onGo }: SettlementNextActionProps) {
+  const action = next.action;
+  const actionable = Boolean(action);
   const content = (
     <>
       <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Siguiente acción</span>
-      <span className="min-w-0 flex-1 break-words text-sm font-medium">{task.label}</span>
+      <span className="min-w-0 flex-1 break-words text-sm font-medium">{next.instruction}</span>
     </>
   );
   return (

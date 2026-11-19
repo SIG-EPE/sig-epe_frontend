@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { SettlementPendingItem, SettlementPreparationStep, SettlementPreparationVm } from "@/lib/settlement-preparation-vm";
-import { SETTLEMENT_PREPARATION_STEP } from "@/lib/settlement-preparation-vm";
+import { SETTLEMENT_PREPARATION_STEP, resolveSettlementNextAction } from "@/lib/settlement-preparation-vm";
 import { SettlementExtras } from "./settlement-extras";
 import { SettlementNextAction } from "./settlement-next-action";
 import { SettlementPendingPanel } from "./settlement-pending-panel";
@@ -61,7 +61,8 @@ export function SettlementPreparationFlow({
     onStepChange(item.targetStep);
   }
 
-  const nextTask = vm.progress?.resourcesReady ? vm.progress.tasks.find((task) => task.state !== "complete") : undefined;
+  const next = resolveSettlementNextAction(vm);
+  const nextBanner = next ? <SettlementNextAction next={next} disabled={disabled} onGo={goToPendingItem} /> : null;
 
   return (
     <div className="space-y-6" data-testid="settlement-preparation-flow">
@@ -74,7 +75,7 @@ export function SettlementPreparationFlow({
       </SettlementPreparationView>
       <SettlementPreparationView id={SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS} activeStep={vm.activeStep}>
         <div className="space-y-6">
-          {nextTask ? <SettlementNextAction task={nextTask} disabled={disabled} onGo={goToPendingItem} /> : null}
+          {nextBanner}
           {registerReceipts}
           {(extrasReference !== undefined || extrasOptionalContent) ? (
             <SettlementExtras reference={extrasReference ?? null} optionalContent={extrasOptionalContent} hasBlocker={vm.extras.hasBlocker} />
@@ -83,7 +84,10 @@ export function SettlementPreparationFlow({
         </div>
       </SettlementPreparationView>
       <SettlementPreparationView id={SETTLEMENT_PREPARATION_STEP.GENERATE_AND_SUBMIT} activeStep={vm.activeStep}>
-        {generateAndSubmit}
+        <div className="space-y-6">
+          {nextBanner}
+          {generateAndSubmit}
+        </div>
       </SettlementPreparationView>
       </div>
       {/* Debajo de 2xl el resumen va después del contenido; en 2xl ocupa la columna derecha. */}
