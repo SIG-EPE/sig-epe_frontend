@@ -3363,6 +3363,26 @@ describe("RequestForm payload helpers", () => {
     );
   });
 
+  it("no anuncia un guardado al continuar desde los datos de solo lectura de la REXAN", async () => {
+    const user = userEvent.setup();
+    render(
+      <RequestForm
+        activeStep={REQUEST_EDIT_STEP.DATA}
+        initialRequest={makePaymentRequest()}
+        mode="edit"
+        settlementContext={makeSettlementContext()}
+      />,
+    );
+
+    await user.click(screen.getByTestId("request-save-draft-button"));
+
+    expect(mocks.push).toHaveBeenCalledWith(
+      "/requests/request-1/edit?step=documents",
+    );
+    expect(mocks.updateRequest).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
   it("mantiene la etapa de documentos REXAN editable para adjuntar sustentos", () => {
     render(
       <RequestForm

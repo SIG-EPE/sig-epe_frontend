@@ -1641,8 +1641,14 @@ export function RequestForm({
     }
 
     try {
+      // A saved REXAN's data step is read-only context: continuing saves
+      // nothing, so it must not announce a save.
+      const continuesWithoutSaving = Boolean(
+        draftId && isAdvanceSettlement && currentRequest,
+      );
       const saved = await saveDraft(values);
-      toast.success(getRequestSaveSuccessToast(saved));
+      if (!continuesWithoutSaving)
+        toast.success(getRequestSaveSuccessToast(saved));
       if (mode === "create") {
         setIsNavigatingStep(true);
         router.push(
