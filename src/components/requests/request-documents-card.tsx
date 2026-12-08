@@ -2630,7 +2630,7 @@ export function RequestDocumentsCard({
                       Subido: {formatRequestDateTime(document.created_at)}
                     </span>
                     <span>
-                      Proveedor:{" "}
+                      Almacenado en:{" "}
                       {getRequestDocumentStorageProviderLabel(
                         document.storage_provider,
                       )}
@@ -4034,7 +4034,7 @@ export function RequestDocumentsCard({
         <CardDescription>
           {readOnly
             ? showDraftDocumentHint ? "Consulta los sustentos adjuntos y el estado del checklist. Para cambiar documentos, ingresa al flujo de edición del borrador." : "Consulta los sustentos adjuntos y el estado del checklist. Esta solicitud está en solo lectura."
-            : "Adjunta sustentos en PDF, JPG, PNG y Excel cuando la categoría lo requiera. Podrás abrir los documentos compartidos cuando el acceso haya sido habilitado."}
+            : "Adjunta los sustentos que pida cada categoría; debajo de cada selector se indican los formatos permitidos. Podrás abrir los documentos compartidos cuando el acceso haya sido habilitado."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

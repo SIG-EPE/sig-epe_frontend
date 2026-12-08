@@ -87,7 +87,7 @@ export function BeneficiaryFields({ control, user, setValue, watch, onDocumentFi
   return (
     <section className="space-y-4">
       <div className="flex flex-col gap-3 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-base font-semibold">{bankOnly ? "Cuenta bancaria del proveedor" : "3. Beneficiario y cuenta bancaria"}</h2>
+        <h2 className="text-base font-semibold">{bankOnly ? "Cuenta bancaria del proveedor" : "4. Beneficiario y cuenta bancaria"}</h2>
         {!bankOnly && <Button type="button" variant="outline" size="sm" onClick={useRequesterAsBeneficiary} disabled={!user} data-testid="request-use-my-data-button">
           Usar mis datos como beneficiario
         </Button>}

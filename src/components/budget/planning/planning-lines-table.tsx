@@ -75,10 +75,9 @@ export function PlanningLinesTable({ lines, isLoading, onRefetch }: PlanningLine
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Línea</TableHead>
             <TableHead>Código POA</TableHead>
-            <TableHead>Descripcion</TableHead>
-            <TableHead>Unidad organica</TableHead>
+            <TableHead>Descripción</TableHead>
+            <TableHead>Unidad orgánica</TableHead>
             <TableHead>Tipo recurso</TableHead>
             <TableHead>Costo generado</TableHead>
             <TableHead>Estado</TableHead>
@@ -89,7 +88,7 @@ export function PlanningLinesTable({ lines, isLoading, onRefetch }: PlanningLine
         <TableBody>
           {Array.from({ length: 5 }).map((_, i) => (
             <TableRow key={i}>
-              {Array.from({ length: 9 }).map((_, j) => (
+              {Array.from({ length: 8 }).map((_, j) => (
                 <TableCell key={j}>
                   <div className="h-4 w-full rounded bg-muted animate-pulse" />
                 </TableCell>
@@ -142,10 +141,9 @@ export function PlanningLinesTable({ lines, isLoading, onRefetch }: PlanningLine
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Línea</TableHead>
             <TableHead>Código POA</TableHead>
-            <TableHead>Descripcion</TableHead>
-            <TableHead>Unidad organica</TableHead>
+            <TableHead>Descripción</TableHead>
+            <TableHead>Unidad orgánica</TableHead>
             <TableHead>Tipo recurso</TableHead>
             <TableHead>Costo generado</TableHead>
             <TableHead>Estado</TableHead>
@@ -164,9 +162,6 @@ export function PlanningLinesTable({ lines, isLoading, onRefetch }: PlanningLine
               && (isUnclassifiedLabel(categoryLabel) || hasUnclassifiedFunding);
             return (
               <TableRow key={line.id}>
-                <TableCell className="font-mono text-xs">
-                  {line.id.slice(0, 8).toUpperCase()}
-                </TableCell>
                 <TableCell>
                   {line.line_code ? (
                     <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">

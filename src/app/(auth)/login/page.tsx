@@ -3,7 +3,7 @@ import LoginPageClient from "./page-client";
 import { sanitizeReturnTo } from "@/lib/auth/return-to";
 
 export const metadata: Metadata = {
-  title: "Iniciar sesion | SIG-EPE",
+  title: "Iniciar sesión | SIG-EPE",
 };
 
 export default async function LoginPage({

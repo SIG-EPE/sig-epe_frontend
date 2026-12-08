@@ -82,11 +82,11 @@ export function RequestTypeSelector({ control, disabled = false, persistedType }
                   ))}
                 </SelectContent>
               </Select>
-              <FormDescription>
-                {disabled
-                  ? "El tipo de una solicitud guardada no se puede cambiar. Crea una nueva solicitud para usar otro tipo."
-                  : "Solo se incluyen Anticipo, Pago a Proveedor y Reembolso."}
-              </FormDescription>
+              {disabled && (
+                <FormDescription>
+                  El tipo de una solicitud guardada no se puede cambiar. Crea una nueva solicitud para usar otro tipo.
+                </FormDescription>
+              )}
               <FormMessage />
             </FormItem>
           );

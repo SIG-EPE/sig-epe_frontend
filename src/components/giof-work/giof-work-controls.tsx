@@ -781,7 +781,7 @@ function GiofSelfBulkAssignmentBar({
             <DialogDescription>
               Cada elemento se valida y asigna por separado. Puede haber
               resultados mixtos: algunos trabajos pueden asignarse y otros
-              quedar bloqueados. El lease de edición se adquiere por separado.
+              quedar bloqueados. El permiso para editar se toma al abrir cada trabajo.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">

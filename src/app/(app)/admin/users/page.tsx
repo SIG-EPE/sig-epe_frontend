@@ -63,7 +63,7 @@ export default function AdminUsersPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Gestion de Usuarios</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Gestión de Usuarios</h1>
           <p className="text-muted-foreground">
             Administra los usuarios del sistema SIG-EPE.{" "}
             {!isLoading && (

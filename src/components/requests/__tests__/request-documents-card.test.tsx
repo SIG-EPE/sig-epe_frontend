@@ -1764,7 +1764,7 @@ describe("RequestDocumentsCard", () => {
       0,
     );
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
-    expect(screen.getByText("Proveedor: Google Drive")).toBeInTheDocument();
+    expect(screen.getByText("Almacenado en: Google Drive")).toBeInTheDocument();
     expect(screen.getByText("Estado: Guardado")).toBeInTheDocument();
     expect(screen.getByText("Enlace no disponible")).toBeInTheDocument();
 

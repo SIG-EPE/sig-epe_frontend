@@ -2201,7 +2201,7 @@ export function RequestForm({
                           className="h-10 w-full rounded-md border bg-background px-3 disabled:cursor-not-allowed disabled:opacity-70"
                           disabled={isBusy || isCurrencyLocked}
                         >
-                          <option value="">Pendiente de resolución</option>
+                          <option value="">Selecciona la moneda</option>
                           <option value="PEN">PEN · Soles</option>
                           <option value="USD">USD · Dólares</option>
                         </select>
@@ -2211,7 +2211,7 @@ export function RequestForm({
                           ? (currentRequest ?? initialRequest)?.status === REQUEST_STATUS.DRAFT
                             ? DRAFT_CURRENCY_IMMUTABLE_MESSAGE
                             : REQUEST_CURRENCY_IMMUTABLE_MESSAGE
-                          : "Cambiar la moneda conserva los montos ingresados. Revisa las líneas POA y comprobantes; el servidor valida las dependencias existentes."}
+                          : "Cambiar la moneda conserva los montos ingresados. Revisa que las líneas POA y los comprobantes usen la misma moneda."}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
