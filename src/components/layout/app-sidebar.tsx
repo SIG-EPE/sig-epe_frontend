@@ -82,8 +82,20 @@ function splitHref(href: string) {
   return { path, queryParams: new URLSearchParams(query) };
 }
 
-function queryParamMatches(key: string, expectedValue: string, currentValue: string | null) {
+// A request detail opened from a GIOF tray carries an operational context;
+// it does not belong to the personal "Mis Solicitudes" scope.
+function isOperationalContext(searchParams: Pick<URLSearchParams, "get">) {
+  return searchParams.get("context") === "operational" || searchParams.get("mode") === "process";
+}
+
+function queryParamMatches(
+  key: string,
+  expectedValue: string,
+  currentValue: string | null,
+  operationalContext: boolean,
+) {
   if (key === "scope" && expectedValue === "mine") {
+    if (operationalContext) return currentValue === "mine";
     return currentValue === null || currentValue === "mine";
   }
 
@@ -109,7 +121,12 @@ export function isSidebarHrefActive(
   }
 
   return Array.from(queryParams.entries()).every(([key, expectedValue]) =>
-    queryParamMatches(key, expectedValue, searchParams.get(key)),
+    queryParamMatches(
+      key,
+      expectedValue,
+      searchParams.get(key),
+      isOperationalContext(searchParams),
+    ),
   );
 }
 

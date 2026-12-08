@@ -205,4 +205,36 @@ describe("RequestDetailPage review actions refresh", () => {
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Solicitud enviada a gestión de pago"));
     expect(mocks.approveRequest).toHaveBeenCalledTimes(1);
   });
+
+  describe("after a completed review action the work is no longer editable", () => {
+    beforeEach(() => {
+      mocks.useRequest.mockImplementation(() => {
+        const request = makeRequest(currentStatus);
+        const done = currentStatus !== REQUEST_STATUS.SUBMITTED;
+        return {
+          request: done && request.giof_work
+            ? { ...request, giof_work: { ...request.giof_work, canEdit: false, readOnly: true } }
+            : request,
+          isLoading: false, error: null, refetch: mocks.requestRefetch, patchRequest: vi.fn(),
+        };
+      });
+    });
+
+    it.each([
+      ["Aprobar", "Aprobar solicitud", undefined, "Solicitud aprobada. Pasó a la Cola de Pagos."],
+      ["Observar", "Registrar observación", flows.Observar.field, "Solicitud observada. Volvió al solicitante para que la corrija."],
+      ["Rechazar", "Rechazar solicitud", flows.Rechazar.field, "Solicitud rechazada."],
+    ])("%s shows the outcome instead of the read-only hint", async (open, confirm, field, message) => {
+      const user = userEvent.setup();
+      render(<RequestDetailPage />);
+      await user.click(screen.getByRole("button", { name: open }));
+      if (field) await user.type(field.text(open), field.value);
+      await user.click(lastButton(confirm));
+      await waitFor(() => expect(mocks.requestRefetch).toHaveBeenCalled());
+      await act(async () => { refreshControl.resolve(); });
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByText(/Vista de solo lectura/)).not.toBeInTheDocument();
+    });
+  });
 });

@@ -562,6 +562,29 @@ describe("RequestsPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("does not show a redundant Mis solicitudes tab to a plain requester", () => {
+    authUser = makeUser("SOLICITANTE_EPE");
+
+    render(<RequestsPage />);
+
+    expect(screen.getByTestId("requests-page-title")).toHaveTextContent(
+      "Mis Solicitudes",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Mis solicitudes" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("new-request-button")).toBeInTheDocument();
+  });
+
+  it("keeps the scope tabs for GIOF operational roles", () => {
+    render(<RequestsPage />);
+
+    expect(
+      screen.getByRole("button", { name: "Mis solicitudes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bandeja" })).toBeInTheDocument();
+  });
+
   it("carga Mis Solicitudes por defecto con scope propio", () => {
     render(<RequestsPage />);
 

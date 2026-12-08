@@ -727,30 +727,32 @@ export function RequestsPage() {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2" data-testid="requests-scope-tabs">
-        <Button
-          variant={requestScope === "mine" ? "default" : "outline"}
-          onClick={() => setScopeFilter("mine")}
-        >
-          Mis solicitudes
-        </Button>
-        {isGiofOperational && (
+      {(isGiofOperational || canUseHistory) && (
+        <div className="flex flex-wrap gap-2" data-testid="requests-scope-tabs">
           <Button
-            variant={requestScope === "review" ? "default" : "outline"}
-            onClick={() => setScopeFilter("review")}
+            variant={requestScope === "mine" ? "default" : "outline"}
+            onClick={() => setScopeFilter("mine")}
           >
-            Bandeja
+            Mis solicitudes
           </Button>
-        )}
-        {canUseHistory && (
-          <Button
-            variant={requestScope === "history" ? "default" : "outline"}
-            onClick={() => setScopeFilter("history")}
-          >
-            Historial
-          </Button>
-        )}
-      </div>
+          {isGiofOperational && (
+            <Button
+              variant={requestScope === "review" ? "default" : "outline"}
+              onClick={() => setScopeFilter("review")}
+            >
+              Bandeja
+            </Button>
+          )}
+          {canUseHistory && (
+            <Button
+              variant={requestScope === "history" ? "default" : "outline"}
+              onClick={() => setScopeFilter("history")}
+            >
+              Historial
+            </Button>
+          )}
+        </div>
+      )}
 
       {requestScope !== REQUEST_SCOPE.MINE && !isReviewInbox && (
         <div

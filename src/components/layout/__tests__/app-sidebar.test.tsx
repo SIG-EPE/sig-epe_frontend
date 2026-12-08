@@ -262,6 +262,35 @@ describe("AppSidebar", () => {
     expect(screen.getByRole("link", { name: /mis solicitudes/i }).closest("li")).toHaveAttribute("data-active", "false");
   });
 
+  it.each(["context=operational", "mode=process", "context=operational&manageExtra=1"])(
+    "does not mark Mis Solicitudes on a request detail opened from a GIOF tray (%s)",
+    (query) => {
+      mockPathname = "/requests/req-1";
+      mockSearchParams = new URLSearchParams(query);
+      mockUseAuthStore.mockImplementation(
+        (selector: (state: { user: AuthUser }) => unknown) =>
+          selector({ user: giofUser })
+      );
+
+      renderSidebar();
+
+      expect(screen.getByRole("link", { name: /mis solicitudes/i }).closest("li")).toHaveAttribute("data-active", "false");
+    },
+  );
+
+  it("keeps Mis Solicitudes marked on a personal request detail", () => {
+    mockPathname = "/requests/req-1";
+    mockSearchParams = new URLSearchParams("context=personal");
+    mockUseAuthStore.mockImplementation(
+      (selector: (state: { user: AuthUser }) => unknown) =>
+        selector({ user: giofUser })
+    );
+
+    renderSidebar();
+
+    expect(screen.getByRole("link", { name: /mis solicitudes/i }).closest("li")).toHaveAttribute("data-active", "true");
+  });
+
   it("activa Mis Solicitudes, no Bandeja de Revisión, cuando scope=mine", () => {
     mockPathname = "/requests";
     mockSearchParams = new URLSearchParams("scope=mine");

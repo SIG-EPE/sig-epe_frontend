@@ -342,6 +342,8 @@ export function RequestDetailPage() {
   const approvalInFlight = useRef(false);
   const reviewInFlight = useRef(false);
   const [reviewBusy, setReviewBusy] = useState(false);
+  // Outcome of the last committed review action, shown instead of the read-only hint.
+  const [reviewOutcome, setReviewOutcome] = useState<{ requestId: string; message: string } | null>(null);
   const [validatedSpentAmount, setValidatedSpentAmount] = useState("");
   const [returnProofDocumentId, setReturnProofDocumentId] = useState("");
   const [rejectReason, setRejectReason] = useState("");
@@ -526,6 +528,7 @@ export function RequestDetailPage() {
         field_reference: fieldReference.trim() || undefined,
       });
       completeLease();
+      setReviewOutcome({ requestId: request.id, message: "Solicitud observada. Volvió al solicitante para que la corrija." });
       await refreshAfterReview();
       toast.success("Solicitud observada correctamente");
       setObserveOpen(false);
@@ -598,6 +601,14 @@ export function RequestDetailPage() {
     try {
       await approveRequest(request.id, payload);
       completeLease();
+      setReviewOutcome({
+        requestId: request.id,
+        message: !isAdvanceSettlement
+          ? "Solicitud aprobada. Pasó a la Cola de Pagos."
+          : rexanPreviewOutcome === REXAN_OUTCOME.EXCESS
+            ? "Rendición aprobada. Pasó a la Cola de Pagos."
+            : "Rendición aprobada.",
+      });
       await refreshAfterReview();
       toast.success(isAdvanceSettlement && rexanPreviewOutcome !== REXAN_OUTCOME.EXCESS ? "Rendición aprobada correctamente" : "Solicitud enviada a gestión de pago");
       setApproveOpen(false);
@@ -640,6 +651,7 @@ export function RequestDetailPage() {
     try {
       await rejectRequest(request.id, { reason });
       completeLease();
+      setReviewOutcome({ requestId: request.id, message: "Solicitud rechazada." });
       await refreshAfterReview();
       toast.success("Solicitud rechazada correctamente");
       setRejectOpen(false);
@@ -696,7 +708,8 @@ export function RequestDetailPage() {
       )}
 
       {leaseSession.error && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">{leaseSession.error.message} Actualiza esta vista.</p>}
-      {isGiofOperational && request.giof_work?.canEdit !== true && !leaseSession.isLoading && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">Vista de solo lectura. Para procesar un trabajo asignado a ti, ingresa desde la acción “Procesar” de tu bandeja.</p>}
+      {reviewOutcome?.requestId === request.id && request.giof_work?.canEdit !== true && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground" role="status">{reviewOutcome.message}</p>}
+      {isGiofOperational && request.giof_work?.canEdit !== true && reviewOutcome?.requestId !== request.id && !leaseSession.isLoading && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">Vista de solo lectura. Para procesar un trabajo asignado a ti, ingresa desde la acción “Procesar” de tu bandeja.</p>}
 
       {canEditDraft && (
         <Card>
