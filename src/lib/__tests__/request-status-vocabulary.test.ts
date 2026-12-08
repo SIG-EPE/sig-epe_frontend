@@ -70,6 +70,26 @@ describe("request status vocabulary", () => {
     ).toBe("Pagadas");
   });
 
+  it("does not call an approved rendition pending payment unless it has an excess to pay", () => {
+    const approvedRendition = (rexanOutcome?: "EXACT" | "DEVOLUCION" | "EXCESS" | null) =>
+      formatRequestStatus(REQUEST_STATUS.APPROVED, {
+        surface: REQUEST_STATUS_SURFACE.REVIEW,
+        requestType: "ADVANCE_SETTLEMENT",
+        rexanOutcome,
+      });
+
+    expect(approvedRendition("DEVOLUCION")).toBe("Rendición aprobada");
+    expect(approvedRendition("EXACT")).toBe("Rendición aprobada");
+    expect(approvedRendition(null)).toBe("Rendición aprobada");
+    expect(approvedRendition("EXCESS")).toBe("Aprobada · pendiente de pago");
+    expect(
+      formatRequestStatus(REQUEST_STATUS.APPROVED, {
+        surface: REQUEST_STATUS_SURFACE.REVIEW,
+        requestType: "ADVANCE",
+      }),
+    ).toBe("Aprobada · pendiente de pago");
+  });
+
   it("keeps reserved request codes renderable without making them selectable", () => {
     expect(
       formatRequestStatus(REQUEST_STATUS.IN_VALIDATION, {

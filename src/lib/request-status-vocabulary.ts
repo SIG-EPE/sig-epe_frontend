@@ -1,6 +1,8 @@
 import {
   RENDITION_STATUS,
   REQUEST_STATUS,
+  REQUEST_TYPE,
+  REXAN_OUTCOME,
   type RenditionStatus,
   type RequestStatus,
   type RequestType,
@@ -97,6 +99,15 @@ export function formatRequestStatus(
   context: RequestStatusFormatContext,
 ): string {
   const requestStatus = status as RequestStatus;
+  // Only a rendition with an excess has something left to pay after approval.
+  if (
+    requestStatus === REQUEST_STATUS.APPROVED &&
+    context.requestType === REQUEST_TYPE.ADVANCE_SETTLEMENT &&
+    context.surface !== REQUEST_STATUS_SURFACE.PAYMENT &&
+    context.rexanOutcome !== REXAN_OUTCOME.EXCESS
+  ) {
+    return RENDITION_LIFECYCLE_LABELS[REQUEST_STATUS.APPROVED] ?? "Rendición aprobada";
+  }
   return (
     getContextualLabel(requestStatus, context.surface) ??
     REQUEST_LIFECYCLE_LABELS[requestStatus] ??
