@@ -287,25 +287,26 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     expect((posts()[1].init?.body as FormData).get("file")).not.toBe((posts()[2].init?.body as FormData).get("file"));
   });
 
-  it("validates own POA UUID with real rows 2/3, waits for canonical GET and persists on remount; explicit clear sends []", async () => {
+  it("saves own POA UUID on tick with real rows 2/3, waits for canonical GET and persists on remount; untick sends []", async () => {
     const fixture = server();
     const view = render(<StructuredRenditionReportCard request={request} />);
     const boxes = await checkboxes();
     expect(boxes[1]).toBeDisabled(); expect(boxes[2]).toBeDisabled();
-    fireEvent.click(boxes[0]);
-    expect(screen.getByText("Sin gasto seleccionado · pendiente de validar")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     const releaseGet = fixture.pauseGet();
-    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    // Marking saves at once: no «Comprobar pendientes del informe» and no «pendiente de validar» state.
+    fireEvent.click(boxes[0]);
     await waitFor(() => expect(fixture.calls.filter((call) => call.path.endsWith("rendition-report"))).toHaveLength(2));
+    expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
+    expect(screen.queryByText(/pendiente de validar/)).not.toBeInTheDocument();
+    expect(screen.getByText("Guardando…")).toBeInTheDocument();
+    expect(boxes[0]).toBeDisabled();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     expect(screen.queryByText("Sin gasto validado")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Comprobar pendientes del informe" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Comprobar pendientes del informe" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    fireEvent.click(boxes[0]);
     expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
     act(releaseGet);
     await screen.findByText("Sin gasto validado");
+    expect(screen.queryByText("Guardando…")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled());
     const post = fixture.calls.find((call) => call.init?.method === "POST")!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ zero_expense_allocation_ids: [ids[0]] });
@@ -316,7 +317,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     expect(fixture.calls.filter((call) => call.path.endsWith("rendition-report"))).toHaveLength(2);
     view.unmount(); render(<StructuredRenditionReportCard request={request} />);
     const restored = await checkboxes(); expect(restored[0]).toBeChecked();
-    fireEvent.click(restored[0]); fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    fireEvent.click(restored[0]);
     await waitFor(() => expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2));
     expect(JSON.parse(String(fixture.calls.filter((call) => call.init?.method === "POST")[1].init?.body))).toEqual({ zero_expense_allocation_ids: [] });
     await waitFor(() => expect(restored[0]).not.toBeChecked());
@@ -338,14 +339,14 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     expect(screen.getByText("Aún no hay comprobantes agregados al informe.")).toBeInTheDocument();
   });
 
-  it("retains input on authoritative 409, blocks readiness, and never posts fabricated rows/docs", async () => {
+  it("rolls back to the saved selection on authoritative 409, blocks readiness, and never posts fabricated rows/docs", async () => {
     const fixture = server(report(), true);
     render(<StructuredRenditionReportCard request={request} />);
     const boxes = await checkboxes(); fireEvent.click(boxes[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Declaración cambió: gasto o comprobante pendiente"));
-    expect(boxes[0]).toBeChecked(); expect(screen.queryByText("Sin gasto validado")).not.toBeInTheDocument();
-    expect(screen.getByText("Sin gasto seleccionado · pendiente de validar")).toBeInTheDocument();
+    await waitFor(() => expect(boxes[0]).not.toBeChecked()); expect(screen.queryByText("Sin gasto validado")).not.toBeInTheDocument();
+    expect(screen.queryByText(/pendiente de validar/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Guardando…")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
     expect(fixture.calls.some((call) => /rows|payment|documents/.test(call.path) && call.init?.method === "POST")).toBe(false);
@@ -356,7 +357,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     const fixture = server(report([ids[0]]), false, [pending]);
     const view = render(<StructuredRenditionReportCard request={request} />);
     const boxes = await screen.findAllByRole("checkbox", { name: "Sin gasto en esta POA" });
-    await screen.findByText("Esta POA tiene comprobantes pendientes de revisar o agregar al informe.");
+    await screen.findByText("Elimina o marca como extra el comprobante de esta POA para marcarla sin gasto.");
     expect(boxes[0]).toBeDisabled();
     fixture.setReport({ ...report(), zero_expense_declaration_valid: false, zero_expense_declaration_warning: "Declaración desactualizada" });
     view.rerender(<StructuredRenditionReportCard request={request} refreshSignal={1} />);
@@ -424,19 +425,22 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);
   });
 
-  it("shows global EXACT with a zero POA and marks explicit clear pending until canonical validation", async () => {
+  it("shows global EXACT with a zero POA and marks explicit clear pending while the save is in flight", async () => {
     const fixture = server(globalReport(1300));
     render(<StructuredRenditionReportCard request={globalRequest()} />);
     await screen.findByText("Resultado global: Coincide con el anticipo");
     const summary = within(screen.getByTestId("rendition-global-summary"));
     expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(summary.queryByText(/Pago|Devolución requerida/)).not.toBeInTheDocument();
-    fireEvent.click((await checkboxes())[0]);
+    const boxes = await checkboxes();
+    fixture.pausePost();
+    fireEvent.click(boxes[0]);
     expect(summary.getByText("Cambios pendientes de validación")).toBeInTheDocument();
     expect(summary.getByLabelText("Resultado global por verificar")).toBeInTheDocument();
     expect(summary.queryByText("Resultado global: Coincide con el anticipo")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
-    expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);
+    await waitFor(() => expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1));
+    expect(JSON.parse(String(fixture.calls.find((call) => call.init?.method === "POST")!.init?.body))).toEqual({ zero_expense_allocation_ids: [] });
   });
 
   it.each([false, true])("blocks actual NOT_REQUIRED global RETURN without proof, including generated parent readiness (allZERO=%s)", async (allZero) => {
@@ -590,11 +594,14 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     render(<StructuredRenditionReportCard request={{ ...globalRequest(), status: "OBSERVED" }} />);
     await screen.findByText("Resultado global: Coincide con el anticipo");
     expect(screen.queryByText(/Debes devolver|Selecciona o adjunta una constancia|se solicita solo si GIOF/)).not.toBeInTheDocument();
-    fireEvent.click((await checkboxes())[0]);
+    const boxes = await checkboxes();
+    fixture.pausePost();
+    fireEvent.click(boxes[0]);
     expect(within(screen.getByTestId("rendition-global-summary")).getByText("Cambios pendientes de validación")).toBeInTheDocument();
     expect(within(screen.getByTestId("rendition-global-summary")).getByLabelText("Resultado global por verificar")).toBeInTheDocument();
     expect(screen.queryByText(/Devolución requerida:/)).not.toBeInTheDocument();
-    expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);
+    await waitFor(() => expect(fixture.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1));
+    expect(fixture.calls.every((call) => call.init?.method !== "POST" || call.path.endsWith("/validate"))).toBe(true);
   });
 
   it("disables the sole validation action during bulk inclusion and canonical reconciliation without duplicate POST", async () => {

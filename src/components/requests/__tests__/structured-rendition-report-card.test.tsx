@@ -467,16 +467,79 @@ describe("StructuredRenditionReportCard", () => {
       totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1"] },
       allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 300, row_total_amount: 0, row_count: 0, has_rows: false }] });
 
-    it("shows the control and sends the declaration when the owner may declare", async () => {
+    const twoLineRequest = () => makeRequest({ allocations: [makeAllocation(), makeAllocation({ id: "allocation-2", budget_planning_line_id: "line-2", sort_order: 2 })] });
+    const twoLineReport = (zeroIds: string[]) => makeReport({ status: "DRAFT", rows: [], zero_expense_allocation_ids: zeroIds, zero_expense_declaration_valid: true,
+      totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1", "allocation-2"].filter((id) => !zeroIds.includes(id)) },
+      allocation_coverage: ["allocation-1", "allocation-2"].map((id) => ({ request_allocation_id: id, planned_amount: 300, row_total_amount: 0, row_count: 0, has_rows: false })) });
+    async function enabledZeroBoxes(count: number) {
+      const boxes = await screen.findAllByRole("checkbox", { name: /Sin gasto en esta POA/ });
+      expect(boxes).toHaveLength(count);
+      await waitFor(() => boxes.forEach((box) => expect(box).toBeEnabled()));
+      return boxes;
+    }
+
+    it("saves the declaration as soon as the owner ticks the line, without «Comprobar»", async () => {
       mocks.canDeclareZero = true; mocks.report = zeroReport(); mocks.documents = []; mocks.receipts = [];
-      mocks.validateReport.mockResolvedValue(null);
+      mocks.validateReport.mockResolvedValue({ ready: true, blockers: [] });
       const request = makeRequest({ allocations: [makeAllocation()] });
       render(<StructuredRenditionReportCard request={request} />);
-      const box = await screen.findByRole("checkbox", { name: "Sin gasto en esta POA" });
-      await waitFor(() => expect(box).toBeEnabled());
+      const [box] = await enabledZeroBoxes(1);
       fireEvent.click(box);
-      fireEvent.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
-      await waitFor(() => expect(mocks.validateReport).toHaveBeenCalledWith("request-1", { zero_expense_allocation_ids: ["allocation-1"] }, request));
+      await waitFor(() => expect(mocks.validateReport).toHaveBeenCalledTimes(1));
+      expect(mocks.validateReport).toHaveBeenCalledWith("request-1", { zero_expense_allocation_ids: ["allocation-1"] }, request);
+      await waitFor(() => expect(mocks.refetchReportOrThrow).toHaveBeenCalledWith({ background: true }));
+      expect(screen.queryByText(/pendiente de validar/)).not.toBeInTheDocument();
+    });
+
+    it("unticking sends the remaining set, which may be empty", async () => {
+      mocks.canDeclareZero = true; mocks.report = twoLineReport(["allocation-1"]); mocks.documents = []; mocks.receipts = [];
+      mocks.validateReport.mockResolvedValue({ ready: false, blockers: [] });
+      const request = twoLineRequest();
+      render(<StructuredRenditionReportCard request={request} />);
+      const [first] = await enabledZeroBoxes(2);
+      expect(first).toBeChecked();
+      fireEvent.click(first);
+      await waitFor(() => expect(mocks.validateReport).toHaveBeenCalledWith("request-1", { zero_expense_allocation_ids: [] }, request));
+      expect(mocks.validateReport).toHaveBeenCalledTimes(1);
+    });
+
+    it("disables every line and shows «Guardando…» next to the toggled one while saving; a second toggle is ignored", async () => {
+      mocks.canDeclareZero = true; mocks.report = twoLineReport([]); mocks.documents = []; mocks.receipts = [];
+      const save = createDeferred<{ ready: boolean; blockers: [] }>();
+      mocks.validateReport.mockReturnValueOnce(save.promise);
+      render(<StructuredRenditionReportCard request={twoLineRequest()} />);
+      const [first, second] = await enabledZeroBoxes(2);
+      fireEvent.click(first);
+      await waitFor(() => expect(first).toBeDisabled());
+      expect(second).toBeDisabled();
+      expect(screen.getAllByText("Guardando…")).toHaveLength(1);
+      expect(first.closest("div")).toHaveTextContent("Guardando…");
+      fireEvent.click(second);
+      expect(mocks.validateReport).toHaveBeenCalledTimes(1);
+      await act(async () => save.resolve({ ready: false, blockers: [] }));
+      await waitFor(() => expect(screen.queryByText("Guardando…")).not.toBeInTheDocument());
+      expect(mocks.validateReport).toHaveBeenCalledTimes(1);
+    });
+
+    it("rolls back to the saved selection and shows the API message when saving fails", async () => {
+      mocks.canDeclareZero = true; mocks.report = zeroReport(); mocks.documents = []; mocks.receipts = [];
+      mocks.validateReport.mockRejectedValueOnce(new Error("La línea tiene un comprobante adjunto."));
+      render(<StructuredRenditionReportCard request={makeRequest({ allocations: [makeAllocation()] })} />);
+      const [box] = await enabledZeroBoxes(1);
+      fireEvent.click(box);
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("La línea tiene un comprobante adjunto."));
+      await waitFor(() => expect(box).not.toBeChecked());
+      expect(screen.queryByText("Guardando…")).not.toBeInTheDocument();
+      expect(screen.queryByText(/pendiente de validar/)).not.toBeInTheDocument();
+      expect(mocks.refetchReportOrThrow).not.toHaveBeenCalled();
+    });
+
+    it("explains how to unlock «Sin gasto» when the line has an attached receipt", async () => {
+      mocks.canDeclareZero = true; mocks.report = zeroReport(); mocks.receipts = [];
+      mocks.documents = [makeDocument({ request_allocation_id: "allocation-1" })];
+      render(<StructuredRenditionReportCard request={makeRequest({ allocations: [makeAllocation()] })} />);
+      expect(await screen.findByText("Elimina o marca como extra el comprobante de esta POA para marcarla sin gasto.")).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: /Sin gasto en esta POA/ })).toBeDisabled();
     });
 
     it("hides the control when the actor may not declare", async () => {

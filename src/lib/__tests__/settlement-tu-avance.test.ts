@@ -66,6 +66,10 @@ describe("TA1: líneas POA sin sustento y constancia de devolución", () => {
     expect(lineTask!.explanation).toMatch(/comprobante/);
     expect(lineTask!.explanation).toMatch(/Sin gasto/);
     expect(lineTask!.action).toMatchObject({ targetStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, targetId: "settlement-documents-b", allocationId: "b" });
+    // «Sin gasto» lives in step 3, so the guide must say where each option is.
+    expect(lineTask!.explanation).toBe("Esta línea POA no tiene comprobantes ni la marca «Sin gasto». Adjunta un comprobante en el paso 2, o márcala «Sin gasto» en el paso 3 (si ya adjuntaste uno y no lo usarás, elimínalo antes).");
+    expect(lineTask!.action?.message).toBe("Adjunta un comprobante en el paso 2, o márcala «Sin gasto» en el paso 3 (si ya adjuntaste uno y no lo usarás, elimínalo antes).");
+    expect(lineTask!.action?.instruction).toBe(`Adjunta un comprobante en el paso 2 o marca «Sin gasto» en el paso 3 para ${lineTask!.label.replace(/^Sustentar /, "")}`);
     const proof = tasks.find(task => task.id === "refund-proof")!;
     expect(proof.action).toBeUndefined();
     expect(proof.explanation).toMatch(/Primero resuelve los pendientes de las líneas/);

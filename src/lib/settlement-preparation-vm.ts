@@ -833,10 +833,11 @@ export function buildSettlementPreparationVm({
       if (uploadingLine(task.id)) return { id: `line-support-${task.id}`, label: `Esperar la carga del archivo de ${task.label}`, state: "checking",
         explanation: "Archivo en proceso de carga. No hace falta volver a subirlo." };
       return { id: `line-support-${task.id}`, label: `Sustentar ${task.label}`, state: "pending",
-        explanation: "Esta línea POA no tiene comprobantes ni la marca «Sin gasto». Adjunta un comprobante o márcala «Sin gasto» en el paso 2.",
-        ...(canAct ? { action: { id: `line-support-${task.id}`, label: `Sustentar ${task.label}`, message: "Adjunta un comprobante o márcala «Sin gasto».",
+        explanation: `Esta línea POA no tiene comprobantes ni la marca «Sin gasto». ${LINE_SUPPORT_GUIDANCE}`,
+        // The target stays in step 2 (attach a receipt); the copy says that «Sin gasto» lives in step 3.
+        ...(canAct ? { action: { id: `line-support-${task.id}`, label: `Sustentar ${task.label}`, message: LINE_SUPPORT_GUIDANCE,
           targetStep: SETTLEMENT_PREPARATION_STEP.REGISTER_RECEIPTS, allocationId: task.id, targetId: `settlement-documents-${task.id}`,
-          instruction: `Adjunta un comprobante o marca «Sin gasto» en ${task.label}` } } : {}) };
+          instruction: `Adjunta un comprobante en el paso 2 o marca «Sin gasto» en el paso 3 para ${task.label}` } } : {}) };
     });
     if (supportTasks.length > 0) progress.tasks.splice(2, 0, ...supportTasks);
   }
@@ -854,6 +855,8 @@ export function buildSettlementPreparationVm({
     progress,
   };
 }
+
+const LINE_SUPPORT_GUIDANCE = "Adjunta un comprobante en el paso 2, o márcala «Sin gasto» en el paso 3 (si ya adjuntaste uno y no lo usarás, elimínalo antes).";
 
 export interface SettlementNextAction {
   /** Instrucción con verbo al inicio; incluye la línea POA cuando el pendiente es de una línea. */

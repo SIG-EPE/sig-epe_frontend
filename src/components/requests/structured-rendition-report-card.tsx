@@ -576,6 +576,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const rowSource = (row: RequestRenditionRow) => sourceReadsReady
     ? coherentRowSource(row, receiptState.receipts, request.id, reportState.report?.id) : null;
   const [zeroSelection, setZeroSelection] = useState<string[] | null>(null);
+  const [zeroSavingId, setZeroSavingId] = useState<string | null>(null);
   const [validationFailed, setValidationFailed] = useState(false);
   const [isValidationHelpOpen, setIsValidationHelpOpen] = useState(false);
   const [lastCheck, setLastCheck] = useState<{ context: object; frame: string; message: string } | null>(null);
@@ -1470,7 +1471,27 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
   async function handleValidate(): Promise<void> {
     if (isValidationDisabled || validationInFlight.current) return;
+    await runReportValidation(null);
+  }
+
+  // «Sin gasto» se guarda al marcar: el backend reemplaza el conjunto completo de líneas declaradas.
+  async function handleZeroToggle(allocationId: string, checked: boolean): Promise<void> {
+    if (validationInFlight.current || !isZeroEditable() || areMutationActionsBlocked) return;
+    const next = checked
+      ? [...selectedZeroIds.filter((id) => id !== allocationId), allocationId]
+      : selectedZeroIds.filter((id) => id !== allocationId);
+    setZeroSelection(next);
+    setZeroSavingId(allocationId);
+    await runReportValidation(next);
+  }
+
+  /**
+   * Una sola validación a la vez. Con `zeroIds` es el guardado de «Sin gasto»: sin avisos de
+   * comprobación y, si falla, vuelve a la selección guardada. Sin `zeroIds` es «Comprobar pendientes».
+   */
+  async function runReportValidation(zeroIds: string[] | null): Promise<void> {
     validationInFlight.current = true;
+    const isZeroSave = zeroIds !== null;
     const contextKey = zeroContextKey;
     const context = returnContextRef.current;
     const isCurrent = () => returnMountedRef.current && returnContextRef.current === context && validationContextRef.current === contextKey;
@@ -1478,38 +1499,45 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     const checkedReportFrame = reportValidationFrame;
     setLastCheck(null);
     setReady(false);
-    setValidationFailed(true);
+    if (!isZeroSave) setValidationFailed(true);
     try {
-      const validation = hasUnvalidatedZeroChanges
-        ? await actions.validateReport(request.id, { zero_expense_allocation_ids: selectedZeroIds }, request)
+      const validation = isZeroSave
+        ? await actions.validateReport(request.id, { zero_expense_allocation_ids: zeroIds }, request)
         : await actions.validateReport(request.id);
       if (!isCurrent()) return;
-      const pendingCount = new Set(validation.blockers.map(blocker => JSON.stringify([blocker.code, blocker.row_id, blocker.request_allocation_id, blocker.message]))).size;
-      setLastCheck({ context, frame, message: pendingCount > 0
-        ? `Comprobación completada: ${pendingCount} ${pendingCount === 1 ? "pendiente" : "pendientes"}.`
-        : "Comprobación completada: sin pendientes en esta comprobación." });
       setBlockers(validation.blockers);
-      if (!validation.ready) {
-        shouldFocusBlockerRef.current = true;
-        toast.warning("Hay pendientes del informe por resolver antes de continuar.");
-      } else if (unconfirmedReceipts.length > 0) {
-        shouldFocusBlockerRef.current = true;
-        toast.warning(unconfirmedReceiptsMessage);
-      } else {
-        toast.success("Validación del informe sin pendientes. No se ha enviado la rendición ni autenticado una transferencia bancaria.");
+      if (!isZeroSave) {
+        const pendingCount = new Set(validation.blockers.map(blocker => JSON.stringify([blocker.code, blocker.row_id, blocker.request_allocation_id, blocker.message]))).size;
+        setLastCheck({ context, frame, message: pendingCount > 0
+          ? `Comprobación completada: ${pendingCount} ${pendingCount === 1 ? "pendiente" : "pendientes"}.`
+          : "Comprobación completada: sin pendientes en esta comprobación." });
+        if (!validation.ready) {
+          shouldFocusBlockerRef.current = true;
+          toast.warning("Hay pendientes del informe por resolver antes de continuar.");
+        } else if (unconfirmedReceipts.length > 0) {
+          shouldFocusBlockerRef.current = true;
+          toast.warning(unconfirmedReceiptsMessage);
+        } else {
+          toast.success("Validación del informe sin pendientes. No se ha enviado la rendición ni autenticado una transferencia bancaria.");
+        }
       }
       await reportState.refetchOrThrow({ background: true });
       if (!isCurrent()) return;
-      if (!hasUnvalidatedZeroChanges && reportValidationFrameRef.current !== checkedReportFrame) return;
+      if (!isZeroSave && reportValidationFrameRef.current !== checkedReportFrame) return;
       setZeroSelection(null);
       setBlockers(validation.blockers);
       setReady(validation.ready);
-      setValidationFailed(!validation.ready);
+      // Guardar «Sin gasto» no es una comprobación: no marca el informe como pendiente de validar.
+      setValidationFailed(isZeroSave ? false : !validation.ready);
     } catch (error) {
       if (!isCurrent()) return;
-      setLastCheck({ context, frame, message: `No se pudo completar la comprobación: ${getApiErrorMessage(error)}` });
+      if (isZeroSave) setZeroSelection(null);
+      else setLastCheck({ context, frame, message: `No se pudo completar la comprobación: ${getApiErrorMessage(error)}` });
       toast.error(getApiErrorMessage(error));
-    } finally { validationInFlight.current = false; }
+    } finally {
+      validationInFlight.current = false;
+      if (isZeroSave) setZeroSavingId(null);
+    }
   }
 
   async function readGlobalRefundAfterWrite(context: object) {
@@ -1709,7 +1737,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
               const coverage = report?.allocation_coverage.find((item) => item.request_allocation_id === allocationOption.id);
               const allocation = allocationOption.allocation;
               const isZeroValid = currentValidationUsable && canonicalZeroIds.includes(allocationOption.id);
-              const isZeroPending = selectedZeroIds.includes(allocationOption.id) && !isZeroValid;
+              const isZeroSaving = zeroSavingId === allocationOption.id;
               const zeroDisabledReason = rows.some((row) => row.request_allocation_id === allocationOption.id && Number(row.amount) > 0) || Number(coverage?.row_total_amount ?? 0) > 0
                 ? "Esta POA ya tiene gasto registrado."
                 : receiptsWithoutRows.some((review) => getReceiptDocumentAllocationId(review, documents) === allocationOption.id && hasActiveReceiptDocument(review, documents))
@@ -1717,26 +1745,27 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                     && document.document_category !== REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF
                     && document.document_purpose !== REQUEST_DOCUMENT_PURPOSE.EXTRA
                     && !rows.some((row) => row.request_document_id === document.id))
-                  ? "Esta POA tiene comprobantes pendientes de revisar o agregar al informe."
+                  ? "Elimina o marca como extra el comprobante de esta POA para marcarla sin gasto."
                   : null;
               return (
                 <div key={allocationOption.id} className="rounded-md border p-3 text-sm">
                   <div className="flex items-start justify-between gap-2">
                     <div><p className="font-medium">{allocationOption.label}</p><p className="text-xs text-muted-foreground">Planificado: {formatRequestCurrency(Number(allocation?.amount ?? coverage?.planned_amount ?? 0), allocation?.currency || report?.currency || request.currency)}</p></div>
-                    {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="whitespace-normal" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : isZeroPending ? "Sin gasto seleccionado · pendiente de validar" : "Pendiente"}</Badge>}
+                    {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="whitespace-normal" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : "Pendiente"}</Badge>}
                   </div>
                   {!preparationReadsKnown ? readError ? <p className="text-muted-foreground">Lectura no disponible</p> : <Skeleton className="mt-2 h-5 w-48" /> : <p className="mt-2 text-muted-foreground">Rendido: {formatRequestCurrency(coverage?.row_total_amount ?? 0, allocation?.currency || report?.currency || request.currency)} · {coverage?.row_count ?? 0} fila(s)</p>}
                   {canEditZero && allocation?.payment_request_id === request.id ? (
                     <div className="mt-2 space-y-1">
-                      <label className="flex items-center gap-2" htmlFor={`zero-${allocationOption.id}`}>
-                        <Checkbox id={`zero-${allocationOption.id}`} checked={selectedZeroIds.includes(allocationOption.id)} disabled={areMutationActionsBlocked || Boolean(zeroDisabledReason) || reportState.isRefreshing || documentsState.isLoading || receiptState.isLoading} aria-describedby={zeroDisabledReason ? `zero-reason-${allocationOption.id}` : isZeroPending ? `zero-pending-${allocationOption.id}` : undefined} onCheckedChange={(checked) => {
-                          if (!isZeroEditable() || zeroDisabledReason) return;
-                          setZeroSelection(checked === true ? [...selectedZeroIds.filter((id) => id !== allocationOption.id), allocationOption.id] : selectedZeroIds.filter((id) => id !== allocationOption.id));
-                          setReady(false);
-                        }} />
-                        Sin gasto en esta POA
-                      </label>
-                      {isZeroPending ? <p id={`zero-pending-${allocationOption.id}`} className="text-xs text-muted-foreground">Valida los comprobantes y declaraciones sin gasto para guardar esta selección.</p> : null}
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2" htmlFor={`zero-${allocationOption.id}`}>
+                          <Checkbox id={`zero-${allocationOption.id}`} checked={selectedZeroIds.includes(allocationOption.id)} disabled={zeroSavingId !== null || areMutationActionsBlocked || Boolean(zeroDisabledReason) || reportState.isRefreshing || documentsState.isLoading || receiptState.isLoading} aria-describedby={zeroDisabledReason ? `zero-reason-${allocationOption.id}` : isZeroSaving ? `zero-saving-${allocationOption.id}` : undefined} onCheckedChange={(checked) => {
+                            if (zeroDisabledReason) return;
+                            void handleZeroToggle(allocationOption.id, checked === true);
+                          }} />
+                          Sin gasto en esta POA
+                        </label>
+                        {isZeroSaving ? <span id={`zero-saving-${allocationOption.id}`} role="status" className="text-xs text-muted-foreground">Guardando…</span> : null}
+                      </div>
                       {zeroDisabledReason ? <p id={`zero-reason-${allocationOption.id}`} className="text-xs text-muted-foreground">{zeroDisabledReason}</p> : null}
                     </div>
                   ) : null}
