@@ -77,9 +77,21 @@ export function buildLoginPath(input: {
   return search ? `${ROUTES.LOGIN}?${search}` : ROUTES.LOGIN;
 }
 
+// An explicit logout must not send the next user back to the previous user's page.
+// Single-use: the next login-path build consumes it, so involuntary loss keeps returnTo.
+let explicitLogoutPending = false;
+
+export function markExplicitLogout(): void {
+  explicitLogoutPending = true;
+}
+
 export function buildLoginPathForCurrentLocation(
   reason?: string | null,
 ): string {
+  if (explicitLogoutPending) {
+    explicitLogoutPending = false;
+    return buildLoginPath({ returnTo: null, reason });
+  }
   const returnTo = typeof window === "undefined"
     ? null
     : `${window.location.pathname}${window.location.search}`;

@@ -8,6 +8,7 @@ import { ChevronsUpDown, Loader2, LogOut, User } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 import { api } from "@/lib/api-client";
 import { ROUTES, ROLE_LABELS, type RoleCode } from "@/lib/constants";
+import { markExplicitLogout } from "@/lib/auth/return-to";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -58,6 +59,7 @@ export function NavUser() {
     } catch {
       // Even if the API call fails, clear local state
     } finally {
+      markExplicitLogout();
       clearAuth();
       startTransition(() => {
         router.push(ROUTES.LOGIN);

@@ -86,4 +86,14 @@ describe("returnTo contract", () => {
       "/login?returnTo=%2Frequests%2Fabc%3Fmode%3Dprocess&reason=inactividad",
     );
   });
+
+  it("does not carry the previous page into the login after an explicit logout", async () => {
+    window.history.replaceState(null, "", "/requests/new");
+    const { buildLoginPathForCurrentLocation, markExplicitLogout } = await import("@/lib/auth/return-to");
+
+    markExplicitLogout();
+    expect(buildLoginPathForCurrentLocation()).toBe("/login");
+    // The marker is single-use: a later involuntary loss keeps returnTo.
+    expect(buildLoginPathForCurrentLocation()).toBe("/login?returnTo=%2Frequests%2Fnew");
+  });
 });
