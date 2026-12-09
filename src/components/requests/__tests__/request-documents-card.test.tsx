@@ -4275,6 +4275,48 @@ describe("RequestDocumentsCard", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  describe("aviso de fecha del comprobante fuera de la ventana del anticipo", () => {
+    const afterDeadline = "La fecha de emisión (12/01/2027) es posterior al plazo de rendición (31/12/2026). GIOF revisará si corresponde.";
+    function renderSettlement(review: RequestReceiptReview) {
+      vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review] : []);
+      return render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation()] })}
+        documents={[makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT })]} reportResource={makeTagReportResource()} />);
+    }
+
+    it("muestra el aviso en la tarjeta y en la revisión sin bloquear el guardado", async () => {
+      const review = makeReceiptReview({ date_window_warning: { kind: "AFTER_DEADLINE", issue_date: "2027-01-12", bound_date: "2026-12-31", window_days: 0 } });
+      review.receipt.issue_date = "2027-01-12";
+      vi.mocked(api.patch).mockResolvedValue(review);
+      renderSettlement(review);
+      expect(await screen.findByText(afterDeadline)).toBeInTheDocument();
+      expect(screen.getByText("Fecha fuera de ventana")).not.toHaveClass("bg-destructive");
+      await userEvent.click(screen.getByRole("button", { name: "Revisar datos del comprobante" }));
+      const dialog = screen.getByRole("dialog", { name: "Revisar datos del comprobante" });
+      expect(within(dialog).getByText(afterDeadline)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Fecha del comprobante")).toHaveValue("2027-01-12");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Guardar corrección" }));
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith(
+        "/requests/req-1/receipts/receipt-1", expect.objectContaining({ issue_date: "2027-01-12" }),
+      ));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Datos del comprobante actualizados"));
+    });
+
+    it("muestra a GIOF el aviso de un comprobante anterior a la ventana del pago", async () => {
+      useAuthStore.setState({ user: { id: "giof-1", firstName: "Gina", lastName: "Gestora", email: "gina@example.com",
+        documentNumber: "87654321", onboardingCompleted: true, authSource: "LOCAL", role: { code: ROLE_CODE.GIOF_GESTOR, name: "GIOF Gestor" } } });
+      const review = makeReceiptReview({ date_window_warning: { kind: "BEFORE_PAYMENT_WINDOW", issue_date: "2026-10-01", bound_date: "2026-11-15", window_days: 15 } });
+      renderSettlement(review);
+      expect(await screen.findByText("La fecha de emisión (01/10/2026) es anterior en más de 15 días al pago del anticipo (15/11/2026). GIOF revisará si corresponde.")).toBeInTheDocument();
+      expect(screen.getByText("Fecha fuera de ventana")).toBeInTheDocument();
+    });
+
+    it("no muestra aviso cuando el comprobante está dentro de la ventana", async () => {
+      renderSettlement(makeReceiptReview({ date_window_warning: null }));
+      expect(await screen.findByText("Fecha: 2026-05-01")).toBeInTheDocument();
+      expect(screen.queryByText("Fecha fuera de ventana")).not.toBeInTheDocument();
+    });
+  });
+
   it("uses a neutral supplier label when the persisted normalized category is unknown", async () => {
     vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [makeReceiptReview()] : []);
     render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.SUPPLIER_PAYMENT })}

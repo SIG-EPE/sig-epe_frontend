@@ -158,6 +158,7 @@ import type { ApiDownloadResult } from "@/lib/api-client";
 import type { ReportPresentationContext } from "@/types/workbook-preview";
 
 import { coherentReceiptSource } from "@/lib/receipt-source-confirmation";
+import { RECEIPT_DATE_WINDOW_BADGE_LABEL, getReceiptDateWindowMessage } from "@/lib/receipt-date-window";
 
 interface RequestDocumentsCardProps {
   receiptSourceTarget?: import("@/types/requests").ReceiptSourceTarget | null;
@@ -392,6 +393,20 @@ function ActiveReceiptCandidateViewer({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Advisory only: GIOF decides; saving, confirming and reporting stay available. */
+function ReceiptDateWindowNotice({ review }: { review: RequestReceiptReview }) {
+  const message = getReceiptDateWindowMessage(review.date_window_warning);
+  if (!message) return null;
+  return (
+    <div className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
+      <Badge variant="outline" className="border-amber-400 text-amber-900 dark:text-amber-100">
+        {RECEIPT_DATE_WINDOW_BADGE_LABEL}
+      </Badge>
+      <p className="break-words">{message}</p>
+    </div>
   );
 }
 
@@ -2761,6 +2776,7 @@ export function RequestDocumentsCard({
                           {receiptReview.receipt.issue_date && (
                             <p>Fecha: {receiptReview.receipt.issue_date}</p>
                           )}
+                          <ReceiptDateWindowNotice review={receiptReview} />
                           {!receiptReview.receipt.confirmed_at && (
                             <div className="space-y-2 rounded-md border border-primary/30 bg-background p-2">
                               <p className="font-medium text-foreground">
@@ -4536,6 +4552,7 @@ export function RequestDocumentsCard({
                   >
                     Selecciona solo día, mes y año. No requiere hora.
                   </p>
+                  {receiptToReview && <ReceiptDateWindowNotice review={receiptToReview} />}
                 </div>
                 <div className="space-y-2">
                   <label

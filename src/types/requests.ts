@@ -1392,9 +1392,29 @@ export const REQUEST_RECEIPT_CLASSIFICATION_REASON = {
 export type RequestReceiptClassificationReason =
   (typeof REQUEST_RECEIPT_CLASSIFICATION_REASON)[keyof typeof REQUEST_RECEIPT_CLASSIFICATION_REASON];
 
+export const REQUEST_RECEIPT_DATE_WINDOW_WARNING_KIND = {
+  BEFORE_PAYMENT_WINDOW: "BEFORE_PAYMENT_WINDOW",
+  AFTER_DEADLINE: "AFTER_DEADLINE",
+} as const;
+
+export type RequestReceiptDateWindowWarningKind =
+  (typeof REQUEST_RECEIPT_DATE_WINDOW_WARNING_KIND)[keyof typeof REQUEST_RECEIPT_DATE_WINDOW_WARNING_KIND];
+
+/** Advisory only: it never blocks saving, confirming or approving a receipt. */
+export interface RequestReceiptDateWindowWarning {
+  kind: RequestReceiptDateWindowWarningKind;
+  /** Receipt issue date, YYYY-MM-DD. */
+  issue_date: string;
+  /** Advance payment date (BEFORE_PAYMENT_WINDOW) or rendition deadline (AFTER_DEADLINE), YYYY-MM-DD. */
+  bound_date: string;
+  /** Calendar days tolerated beyond bound_date. */
+  window_days: number;
+}
+
 export interface RequestReceiptReview {
   source_confirmation?: ReceiptSourceConfirmation;
   duplicate_classification_reason?: RequestReceiptClassificationReason | null;
+  date_window_warning?: RequestReceiptDateWindowWarning | null;
   receipt: RequestReceipt;
   latest_extraction: RequestReceiptExtractionSummary | null;
   duplicate_candidates: RequestReceiptDuplicateCandidate[];
