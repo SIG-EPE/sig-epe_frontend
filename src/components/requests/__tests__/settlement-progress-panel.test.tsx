@@ -315,7 +315,7 @@ describe("Tu avance compacto", () => {
   it("sigue el scroll solo en escritorio amplio sin overlay y muestra checklist y métricas", () => {
     render(<SettlementPendingPanel items={[]} totals={totals} progress={progress} />);
     const panel = screen.getByTestId("settlement-pending-panel");
-    expect(panel).toHaveClass("w-full", "min-w-0", "2xl:sticky", "2xl:top-4", "2xl:self-start");
+    expect(panel).toHaveClass("w-full", "min-w-0", "@min-[60rem]:sticky", "@min-[60rem]:top-4", "@min-[60rem]:self-start");
     expect(panel.className).not.toMatch(/fixed|absolute|z-10/);
     expect(within(panel).getAllByRole("listitem")).toHaveLength(4);
     expect(within(panel).getByLabelText("Comprobantes confirmados: Completado")).toBeInTheDocument();
@@ -523,8 +523,8 @@ describe("Tu avance compacto", () => {
     const panel = screen.getByTestId("settlement-pending-panel");
     const body = screen.getByTestId("settlement-progress-scroll");
     const footer = screen.getByTestId("settlement-progress-footer");
-    expect(panel).toHaveClass("flex", "flex-col", "2xl:max-h-[calc(100dvh-6rem)]");
-    expect(body).toHaveClass("min-h-0", "min-w-0", "2xl:overflow-y-auto", "2xl:overscroll-contain", "[overflow-wrap:anywhere]");
+    expect(panel).toHaveClass("flex", "flex-col", "@min-[60rem]:max-h-[calc(100dvh-6rem)]");
+    expect(body).toHaveClass("min-h-0", "min-w-0", "@min-[60rem]:overflow-y-auto", "@min-[60rem]:overscroll-contain", "[overflow-wrap:anywhere]");
     expect(body).not.toHaveClass("max-h-screen", "overflow-hidden", "overflow-y-auto");
     expect(body).toHaveAttribute("tabindex", "0");
     expect(body).toHaveAccessibleName("Contenido de Tu avance");

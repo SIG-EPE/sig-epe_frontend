@@ -181,7 +181,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
 
   return (
     // Reserva la barra superior (h-14), el desplazamiento sticky y el margen inferior.
-    <aside className="flex w-full min-w-0 flex-col gap-3 rounded-lg border bg-card p-3 2xl:sticky 2xl:top-4 2xl:col-start-2 2xl:row-start-1 2xl:max-h-[calc(100dvh-6rem)] 2xl:self-start" aria-label="Resumen de la rendición" data-testid="settlement-pending-panel" data-minimized={minimized}>
+    <aside className="flex w-full min-w-0 flex-col gap-3 rounded-lg border bg-card p-3 @min-[60rem]:sticky @min-[60rem]:top-4 @min-[60rem]:col-start-2 @min-[60rem]:row-start-1 @min-[60rem]:max-h-[calc(100dvh-6rem)] @min-[60rem]:self-start" aria-label="Resumen de la rendición" data-testid="settlement-pending-panel" data-minimized={minimized}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
         <h2 className="text-sm font-semibold">Tu avance</h2>
         <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11" title={minimized ? "Restaurar" : "Minimizar"} aria-label={minimized ? "Restaurar Tu avance" : "Minimizar Tu avance"} aria-expanded={!minimized} aria-controls={contentId} onClick={() => setMinimized((value) => !value)}>
@@ -192,7 +192,7 @@ export function SettlementPendingPanel({ items, totals, progress, disabled = fal
         {lineTasks ? <p className="flex min-w-0 flex-wrap gap-x-1 gap-y-1">{counters.map((counter, index) => <span key={counter.label} aria-label={counter.label}><span aria-hidden="true">{index ? " · " : ""}</span>{counter.shortLabel} <span className="font-semibold">{counterValue(counter.count)}</span></span>)}</p> : null}
         <p className="break-words text-muted-foreground">Informe: <span className="font-semibold text-foreground">{amountText}</span></p>
       </div> : null}
-      <div id={contentId} hidden={minimized} role="region" aria-label="Contenido de Tu avance" tabIndex={0} className="min-h-0 min-w-0 space-y-3 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset 2xl:flex-1 2xl:overflow-y-auto 2xl:overscroll-contain 2xl:[scrollbar-gutter:stable]" data-testid="settlement-progress-scroll">
+      <div id={contentId} hidden={minimized} role="region" aria-label="Contenido de Tu avance" tabIndex={0} className="min-h-0 min-w-0 space-y-3 [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[60rem]:flex-1 @min-[60rem]:overflow-y-auto @min-[60rem]:overscroll-contain @min-[60rem]:[scrollbar-gutter:stable]" data-testid="settlement-progress-scroll">
         {progress?.observation ? <ObservationBlock comments={progress.observation.comments} /> : null}
         <ProgressSection title="Preparación" description="Estado y paso donde revisar cada tarea.">
           {!ready ? <div aria-busy={!progress?.resourceError} aria-label="Preparación por verificar" className="space-y-2">

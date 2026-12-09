@@ -28,14 +28,16 @@ function makeVm(activeStep: SettlementPreparationVm["activeStep"] = SETTLEMENT_P
 }
 
 describe("SettlementPreparationFlow", () => {
-  it("reserva columna lateral solo desde 2xl y comparte con el contenido el límite sticky", () => {
+  it("reserva columna lateral desde un contenedor de laptop (60rem) y comparte con el contenido el límite sticky", () => {
     render(<SettlementPreparationFlow vm={makeVm()} onStepChange={vi.fn()} reviewAdvance={<input aria-label="Nota" />} registerReceipts={<div>Recibos</div>} generateAndSubmit={<div>Enviar</div>} />);
     const panel = screen.getByTestId("settlement-pending-panel");
     const layout = screen.getByTestId("settlement-preparation-layout");
     expect(panel.parentElement).toBe(layout);
-    expect(layout).toHaveClass("2xl:grid-cols-[minmax(0,1fr)_20rem]", "2xl:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]");
+    // The breakpoint follows the space next to the app sidebar, not the window width.
+    expect(screen.getByTestId("settlement-preparation-flow")).toHaveClass("@container");
+    expect(layout).toHaveClass("@min-[60rem]:grid-cols-[minmax(0,1fr)_18rem]", "@min-[60rem]:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]");
     expect(layout).toContainElement(screen.getByRole("textbox", { name: "Nota" }));
-    expect(screen.getByTestId("settlement-preparation-content")).toHaveClass("min-w-0", "2xl:col-start-1", "2xl:row-start-1");
+    expect(screen.getByTestId("settlement-preparation-content")).toHaveClass("min-w-0", "@min-[60rem]:col-start-1", "@min-[60rem]:row-start-1");
     expect(layout).not.toContainElement(screen.getByRole("navigation", { name: "Preparación de rendición" }));
   });
   it("usa un stepper exclusivo REXAN y emite navegación tipada", async () => {

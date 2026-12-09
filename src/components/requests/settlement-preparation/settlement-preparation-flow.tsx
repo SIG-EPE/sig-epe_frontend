@@ -65,11 +65,11 @@ export function SettlementPreparationFlow({
   const nextBanner = next ? <SettlementNextAction next={next} disabled={disabled} onGo={goToPendingItem} /> : null;
 
   return (
-    <div className="space-y-6" data-testid="settlement-preparation-flow">
+    <div className="@container space-y-6" data-testid="settlement-preparation-flow">
       <SettlementPreparationStepper steps={vm.steps} disabled={disabled} onStepChange={onStepChange} />
       {/* El límite del sticky incluye todos los pasos, no solo la altura del resumen. */}
-      <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]" data-testid="settlement-preparation-layout">
-      <div className="min-w-0 space-y-6 2xl:col-start-1 2xl:row-start-1" data-testid="settlement-preparation-content">
+      <div className="grid min-w-0 grid-cols-1 gap-4 @min-[60rem]:grid-cols-[minmax(0,1fr)_18rem] @min-[60rem]:has-[[data-minimized=true]]:grid-cols-[minmax(0,1fr)_12rem]" data-testid="settlement-preparation-layout">
+      <div className="min-w-0 space-y-6 @min-[60rem]:col-start-1 @min-[60rem]:row-start-1" data-testid="settlement-preparation-content">
       <SettlementPreparationView id={SETTLEMENT_PREPARATION_STEP.REVIEW_ADVANCE} activeStep={vm.activeStep}>
         {reviewAdvance}
       </SettlementPreparationView>
@@ -90,7 +90,7 @@ export function SettlementPreparationFlow({
         </div>
       </SettlementPreparationView>
       </div>
-      {/* Debajo de 2xl el resumen va después del contenido; en 2xl ocupa la columna derecha. */}
+      {/* «Tu avance» takes the right column once the content area is laptop-wide (60rem, measured next to the app sidebar); on narrower screens it goes after the content. */}
       <SettlementPendingPanel items={vm.pendingItems} lineTasks={vm.lineTasks} onGoToTask={goToPendingItem} totals={vm.totals} progress={vm.progress} disabled={disabled} />
       </div>
       {uploadProgress}

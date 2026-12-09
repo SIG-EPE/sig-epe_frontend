@@ -265,7 +265,7 @@ describe("rendition step 2: flow composition", () => {
   it("places the progress aside after the step content so it does not push step 2 down", () => {
     render(<SettlementPreparationFlow vm={makeVm()} onStepChange={vi.fn()} reviewAdvance={<div>A</div>} registerReceipts={<div>B</div>} generateAndSubmit={<div>C</div>} />);
     expectInOrder(screen.getByTestId("settlement-preparation-content"), screen.getByTestId("settlement-pending-panel"));
-    expect(screen.getByTestId("settlement-pending-panel")).toHaveClass("2xl:sticky", "2xl:col-start-2", "2xl:row-start-1");
+    expect(screen.getByTestId("settlement-pending-panel")).toHaveClass("@min-[60rem]:sticky", "@min-[60rem]:col-start-2", "@min-[60rem]:row-start-1");
   });
 });
 
