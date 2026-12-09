@@ -84,13 +84,17 @@ export function GlobalRefundSourceTable({ rows, baseline, disabled, moneyDisable
       <TableCaption className="text-left">Distribución de la devolución por fuente original</TableCaption>
       <TableHeader><TableRow>{["POA / UO original", "Disponible", "Importe asignado", "Justificación", "Constancias"].map(label => <TableHead key={label} className="px-3 py-2 text-left align-top whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>
       <TableBody>{baseline.sources.map((source, index) => {
-        const splitFor = (row: GlobalRefundMovementInput) => row.splits.find(split => split.source_allocation_id === source.source_allocation_id && split.origin_execution_id === source.origin_execution_id);
+        const splitFor = (row: Pick<GlobalRefundMovementInput, "splits">) => row.splits.find(split => split.source_allocation_id === source.source_allocation_id && split.origin_execution_id === source.origin_execution_id);
         const sum = rows.reduce((total, row) => total + (refundCents(splitFor(row)?.amount ?? "") ?? BigInt(0)), BigInt(0));
         const first = rows[0];
         const key = first ? `${first.id}:${source.source_allocation_id}` : "";
         const hasEntry = rows.some(row => splitFor(row) || entries?.[`${row.id}:${source.source_allocation_id}`] !== undefined && entries[`${row.id}:${source.source_allocation_id}`] !== "");
         const value = rows.length === 1 ? entries?.[key] ?? splitFor(first)?.amount ?? "" : hasEntry ? refundDecimal(sum) : "";
         const cap = refundCents(source.required_return_amount);
+        // What the saved operations still in the draft already had on this line. A later receipt can lower
+        // the cap below it; keeping that saved amount is not new money, so only an increase beyond both is flagged.
+        const savedOnLine = baseline.movements.filter(movement => rows.some(row => row.id === movement.id))
+          .reduce((total, movement) => total + (refundCents(splitFor(movement)?.amount ?? "") ?? BigInt(0)), BigInt(0));
         const touchKey = `${requestId}:${key}`;
         const amount = refundCents(value);
         const otherPositive = rows.some(row => row.splits.some(split => split.source_allocation_id !== source.source_allocation_id && (refundCents(split.amount) ?? BigInt(0)) > BigInt(0)));
@@ -99,7 +103,7 @@ export function GlobalRefundSourceTable({ rows, baseline, disabled, moneyDisable
             : amount === null ? "Completa el importe con hasta dos decimales"
               : amount === BigInt(0) && !otherPositive ? "El importe debe ser mayor que cero" : null
           : null;
-        const error = errors[key] ?? localError ?? (cap !== null && sum > cap ? "El importe supera el disponible de esta fuente." : null);
+        const error = errors[key] ?? localError ?? (cap !== null && sum > cap && sum > savedOnLine ? "El importe supera el disponible de esta fuente." : null);
         const errorId = `${errorPrefix}-source-${source.source_allocation_id}`;
         const notes = rows.map(row => refundLineNote(evidence, row.id, source)).filter(note => note !== null);
         const inherited = rows.filter(row => inheritsNote(row, source));

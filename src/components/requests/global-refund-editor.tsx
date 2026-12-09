@@ -14,7 +14,7 @@ import type { RequestDocument, RequestRenditionAllocationCoverage } from "@/type
 import type { RefundDraftGuidance, RefundGuidanceReason } from "@/lib/rendition-guided-preparation";
 import { GlobalRefundLegacyReconciliation } from "./global-refund-legacy-reconciliation";
 import { GlobalRefundSourceTable } from "./global-refund-source-table";
-import { hasKnownNoRefund } from "@/lib/global-refund";
+import { hasKnownNoRefund, refundOverRegisteredCents, refundRowKeptAsRegistered } from "@/lib/global-refund";
 
 export interface GlobalRefundEditorDraft {
   context: string;
@@ -124,6 +124,8 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
   // of the current plan. An empty root or a legacy conversion keeps its own reconciliation path.
   const reconcilable = Boolean(needsReconciliation && data && !data.legacy_blocked && data.refund_id && data.movements.length > 0 && data.source_fingerprint !== null);
   const blocked = !canWrite || unavailable || !data || data.legacy_blocked || needsReconciliation && !reconcilable || data.source_fingerprint === null;
+  // Over the new required amount the saved bank amount stays as registered; the excess is left to GIOF, never lowered here.
+  const overRegistered = refundOverRegisteredCents(data) !== null;
   const locked = blocked || busy || hold !== null || changed;
   // Solo tras una respuesta perdida: un 409 o un 4xx dejan hold "conflict" y no ofrecen reintento.
   const retryOffered = hold === "uncertain" && command.current !== null;
@@ -142,8 +144,13 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     return !draft?.confirmedRemovalIds?.includes(row.id) || confirmation?.movement_id !== row.id
       || confirmation.confirmed_not_bank_transfer !== true || !confirmation.reason.trim() || confirmation.reason.trim().length > 1000;
   });
+  // Saved operations left as registered stay valid when a later receipt lowers the amount to return or a
+  // line's cap: the server keeps them pending, complete or over, for GIOF. Only new or changed money must fit.
+  const keptAsRegistered = (row: GlobalRefundMovementInput) => Boolean(baseline && refundRowKeptAsRegistered(row, baseline));
+  const draftError = draft && baseline ? refundDraftError(draft.rows, baseline, documents, requestId) : null;
+  const savedOverCurrentCaps = (draftError === REFUND_TOTAL_CAP_MESSAGE || draftError === REFUND_LINE_CAP_MESSAGE) && Boolean(draft?.rows.every(keptAsRegistered));
   const validation = unconfirmedRemoval ? "No se confirmó la retirada de las operaciones guardadas. Descarta los cambios para recuperar el registro vigente."
-    : entryError ? "Corrige el importe señalado antes de guardar." : draft && baseline ? refundDraftError(draft.rows, baseline, documents, requestId) ?? refundEvidenceError(draft.rows, baseline, draft.evidence) : null;
+    : entryError ? "Corrige el importe señalado antes de guardar." : draft && baseline ? (savedOverCurrentCaps ? null : draftError) ?? refundEvidenceError(draft.rows, baseline, draft.evidence) : null;
 
   function amountError(row: GlobalRefundMovementInput): string | null {
     if (entryErrors[row.id]) return entryErrors[row.id]!;
@@ -152,6 +159,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     const amount = refundCents(row.actual_amount);
     if (amount === null) return "Completa el monto con hasta dos decimales.";
     if (amount <= BigInt(0)) return "El monto debe ser mayor a cero.";
+    if (keptAsRegistered(row)) return null;
     const source = coupledSource(row);
     const available = source && draft ? refundSourceAvailable(source, row, draft.rows) : null;
     return available !== null && amount > available ? `El monto supera el disponible: ${baseline?.currency === "USD" ? "US$" : "S/"} ${refundDecimal(available)}.` : null;
@@ -364,7 +372,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     <p>Registra transferencias ya realizadas, no órdenes de pago. Validación de datos y vínculos; no verificación bancaria.</p>
     {!canWrite ? <p>Solo lectura: tu contexto actual no permite registrar devoluciones.</p> : null}
     {data?.source_fingerprint === null ? <p role="alert">La fuente original está pendiente de lectura. No se puede guardar ni asumir importes disponibles.</p> : null}
-    {reconcilable ? <p role="alert">Los gastos cambiaron después de guardar la devolución. Revisa los importes y vuelve a guardar para actualizarla.</p>
+    {reconcilable ? overRegistered ? null : <p role="alert">Los gastos cambiaron después de guardar la devolución. Revisa los importes y vuelve a guardar para actualizarla.</p>
       : needsReconciliation ? <p role="alert">La fuente requiere conciliación explícita. El guardado está bloqueado; no se adopta ni actualiza el plan automáticamente.</p> : null}
     {changed && !retryOffered ? <p role="alert">Cambió la versión del servidor. Tus cambios locales se conservan; revísalos y descártalos para cargar el estado vigente.</p> : null}
     {message ? <p role="status">{message}</p> : null}

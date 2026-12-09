@@ -1,5 +1,5 @@
 import { api, ApiRequestError } from "@/lib/api-client";
-import type { GlobalRefundCurrentRead, GlobalRefundRead, PatchGlobalRefundInput, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
+import type { GlobalRefundCurrentRead, GlobalRefundMovementInput, GlobalRefundRead, GlobalRefundReadBase, PatchGlobalRefundInput, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
 import type { RequestRenditionReport } from "@/types/requests";
 import { refundCents, refundDecimal } from "@/lib/global-refund-draft";
 
@@ -27,6 +27,26 @@ export function currentPaidPrincipal(data: GlobalRefundRead | null, currency: st
 }
 
 /** Solo datos actuales del servidor; cero no distingue EXACT de EXCESS. */
+/** Saved bank amount above the current required amount, in cents; null when not over. */
+export function refundOverRegisteredCents(data: GlobalRefundRead | null | undefined): bigint | null {
+  if (!data || data.legacy_blocked) return null;
+  const registered = refundCents(data.registered);
+  const required = refundCents(data.required);
+  return registered !== null && required !== null && registered > required ? registered - required : null;
+}
+
+/** A saved operation the requester left as registered: same bank amount, proofs and distribution. */
+export function refundRowKeptAsRegistered(row: GlobalRefundMovementInput, baseline: Pick<GlobalRefundReadBase, "movements">): boolean {
+  const saved = baseline.movements.find(movement => movement.id === row.id);
+  if (!saved) return false;
+  const amount = refundCents(row.actual_amount);
+  const shape = (splits: readonly { source_allocation_id: string; origin_execution_id: string; amount: string }[]) => splits
+    .map(split => `${split.source_allocation_id}|${split.origin_execution_id}|${refundCents(split.amount)}`).sort().join(",");
+  return amount !== null && amount === refundCents(saved.actual_amount)
+    && [...row.document_ids].sort().join(",") === [...saved.document_ids].sort().join(",")
+    && shape(row.splits) === shape(saved.splits);
+}
+
 export function hasKnownNoRefund(data: GlobalRefundRead | null | undefined): boolean {
   return Boolean(data && !data.legacy_blocked && data.required === "0.00"
     && data.source_fingerprint && !data.reconciliation_required

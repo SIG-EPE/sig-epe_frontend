@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiRequestError } from "@/lib/api-client";
 import { GlobalRefundEditor } from "@/components/requests/global-refund-editor";
 import { GlobalRefundSummary } from "@/components/requests/global-refund-summary";
+import { formatRequestCurrency } from "@/lib/requests";
 import { emptyRefund as baseRefund, refundProof } from "@/test-utils/global-refund";
 import type { GlobalRefundCurrentRead, PatchGlobalRefundEvidenceInput } from "@/types/global-refund";
 
@@ -21,7 +22,7 @@ function changedPlanRefund(operations: 1 | 2 = 1): GlobalRefundCurrentRead {
   const base = baseRefund();
   const split = (code: string, amount: string) => ({ source_allocation_id: `source-${code}`, origin_execution_id: `execution-${code}`, amount, amount_pen: amount });
   return { ...base, evidence_contract_version: 2, evidence_capability: capability, refund_id: "refund", revision: "1", registered: "60.00", pending: "40.00",
-    plan_fingerprint: CURRENT_PLAN, captured_plan_fingerprint: SAVED_PLAN, reconciliation_required: true, status: "CONFLICT", blockers: ["GLOBAL_REFUND_PLAN_CHANGED"],
+    plan_fingerprint: CURRENT_PLAN, captured_plan_fingerprint: SAVED_PLAN, reconciliation_required: true, status: "PENDING", blockers: ["GLOBAL_REFUND_PLAN_CHANGED"],
     sources: base.sources.map(source => ({ ...source, remaining_return_amount: "0.00" })),
     movements: operations === 1
       ? [{ id: "movement-1", operation_reference: null, actual_amount: "60.00", justification: "Antes", document_ids: ["proof1"], splits: [split("C", "40.00"), split("D", "20.00")] }]
@@ -134,9 +135,10 @@ describe("saved refund that needs reconciliation", () => {
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
   });
 
-  it("the summary points to saving the refund instead of leaving a dead end", () => {
+  it("the summary states the new amount to return instead of leaving a dead end", () => {
+    const soles = (amount: number) => formatRequestCurrency(amount, "PEN").replace(/\s/g, " ");
     render(<GlobalRefundSummary data={changedPlanRefund(1)} error={null} loading={false} onRefresh={vi.fn()} />);
-    expect(screen.getByText(/Revisa los importes en «Distribuir devolución» y guarda la devolución para actualizarla/)).toBeInTheDocument();
+    expect(screen.getByText(`Agregaste o cambiaste comprobantes: ahora corresponde devolver ${soles(100)}. Ya registraste ${soles(60)}; falta registrar ${soles(40)}.`)).toBeInTheDocument();
     expect(screen.queryByText(/conciliar explícitamente/)).not.toBeInTheDocument();
   });
 });
