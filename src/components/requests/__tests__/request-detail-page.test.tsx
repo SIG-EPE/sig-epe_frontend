@@ -473,6 +473,8 @@ describe("RequestDetailPage error states", () => {
   it.each([
     [403, "No tienes acceso a esta solicitud."],
     [404, "La solicitud no existe o ya no está disponible."],
+    // A malformed link (for example /requests/renditions) gets a 400 from the API.
+    [400, "La solicitud no existe o ya no está disponible."],
   ])("renders a safe %s state without retrying or exposing backend details", (status, message) => {
     mocks.useRequest.mockReturnValue({
       request: null,
