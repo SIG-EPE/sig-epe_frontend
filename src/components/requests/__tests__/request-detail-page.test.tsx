@@ -361,6 +361,21 @@ describe("RequestDetailPage contrato DETAIL y flujo de lectura", () => {
     expect(screen.getByText(/Vista de solo lectura/)).toBeInTheDocument();
     expect(screen.queryByText("Acciones de revisión")).not.toBeInTheDocument();
   });
+
+  it("GIOF no manda a «Procesar» cuando la solicitud ya no tiene trabajo pendiente", () => {
+    mocks.role = "GIOF_GESTOR";
+    const finished = { pool: "REXAN" as const, assignmentVersion: "4", assigneeId: null, canEdit: false, canAcquire: false, readOnly: true };
+    loadRequest(makeRequest({ status: "APPROVED", request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, rexan_outcome: "DEVOLUCION", giof_work: finished }));
+    const { unmount } = render(<RequestDetailPage />);
+    expect(screen.getByText(/Vista de solo lectura/)).toBeInTheDocument();
+    expect(screen.queryByText(/Procesar/)).not.toBeInTheDocument();
+    unmount();
+
+    loadRequest(makeRequest({ status: "PAID", giof_work: { ...finished, pool: "PAYMENT" as const } }));
+    render(<RequestDetailPage />);
+    expect(screen.getByText(/Vista de solo lectura/)).toBeInTheDocument();
+    expect(screen.queryByText(/Procesar/)).not.toBeInTheDocument();
+  });
 });
 
 function apiError(status: number): ApiRequestError {

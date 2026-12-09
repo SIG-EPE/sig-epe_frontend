@@ -406,6 +406,10 @@ export function RequestDetailPage() {
   const isRequestOwner = Boolean(user?.id && request.requester_id === user.id);
   const canCorrect = isRequestOwner && canCorrectObservedRequest(roleCode, request.status);
   const canEditDraft = isRequestOwner && canEditDraftRequest(roleCode, request.status);
+  // Only point GIOF to «Procesar» while the request still has review or payment work.
+  const awaitsGiofWork = request.status === "SUBMITTED" || request.status === "IN_VALIDATION"
+    || (request.status === "APPROVED"
+      && (request.request_type !== REQUEST_TYPE.ADVANCE_SETTLEMENT || request.rexan_outcome === REXAN_OUTCOME.EXCESS));
   const advanceSettlementCta = getAdvanceSettlementCta(roleCode, request, user?.id);
   const renditionNextStepGuidance = getRenditionNextStepGuidance(roleCode, request, user?.id);
   const canRetryRexan = !isPersonalContext && canRetryGiofWork(roleCode) && canEditAssignedGiofWork(request.giof_work, user?.id);
@@ -709,7 +713,7 @@ export function RequestDetailPage() {
 
       {leaseSession.error && <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">{leaseSession.error.message} Actualiza esta vista.</p>}
       {reviewOutcome?.requestId === request.id && request.giof_work?.canEdit !== true && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground" role="status">{reviewOutcome.message}</p>}
-      {isGiofOperational && request.giof_work?.canEdit !== true && reviewOutcome?.requestId !== request.id && !leaseSession.isLoading && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">Vista de solo lectura. Para procesar un trabajo asignado a ti, ingresa desde la acción “Procesar” de tu bandeja.</p>}
+      {isGiofOperational && request.giof_work?.canEdit !== true && reviewOutcome?.requestId !== request.id && !leaseSession.isLoading && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">{awaitsGiofWork ? "Vista de solo lectura. Para procesar un trabajo asignado a ti, ingresa desde la acción “Procesar” de tu bandeja." : "Vista de solo lectura."}</p>}
 
       {canEditDraft && (
         <Card>
