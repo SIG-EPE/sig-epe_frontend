@@ -3865,7 +3865,7 @@ describe("RequestDocumentsCard", () => {
     });
     vi.mocked(api.patch).mockResolvedValue({
       ...unresolvedReceipt,
-      receipt: { ...unresolvedReceipt.receipt, currency: REQUEST_CURRENCY.USD },
+      receipt: { ...unresolvedReceipt.receipt, currency: REQUEST_CURRENCY.PEN },
     });
 
     const user = userEvent.setup();
@@ -3889,7 +3889,7 @@ describe("RequestDocumentsCard", () => {
     ).toBeDisabled();
     await user.click(screen.getByRole("combobox", { name: /moneda/i }));
     await user.click(
-      await screen.findByRole("option", { name: "Dólares (USD)" }),
+      await screen.findByRole("option", { name: "Soles (PEN)" }),
     );
     await user.click(
       screen.getByRole("button", { name: /guardar corrección/i }),
@@ -3898,9 +3898,46 @@ describe("RequestDocumentsCard", () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith(
         "/requests/req-1/receipts/receipt-1",
-        expect.objectContaining({ currency: REQUEST_CURRENCY.USD }),
+        expect.objectContaining({ currency: REQUEST_CURRENCY.PEN }),
       );
     });
+  });
+
+  it("avisa y no guarda un comprobante en otra moneda que la solicitud", async () => {
+    const penReceipt = makeReceiptReview({
+      receipt: { ...makeReceiptReview().receipt, currency: REQUEST_CURRENCY.PEN },
+    });
+    vi.mocked(api.get).mockImplementation(async (path) => {
+      if (path === "/requests/req-1/receipts") return [penReceipt];
+      return [
+        makeDocument({
+          document_category: REQUEST_DOCUMENT_CATEGORY.RECEIPT,
+          original_filename: "Factura.pdf",
+        }),
+      ];
+    });
+
+    const user = userEvent.setup();
+    render(
+      <RequestDocumentsCard
+        request={makeRequest({
+          request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT,
+          currency: REQUEST_CURRENCY.USD,
+        })}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /revisar datos/i }));
+    const mismatch = "La solicitud está en Dólares (USD). Un comprobante en Soles (PEN) no se puede usar en esta solicitud.";
+    expect(screen.getByText(mismatch)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /moneda/i })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: /guardar corrección/i })).toBeDisabled();
+
+    await user.click(screen.getByRole("combobox", { name: /moneda/i }));
+    await user.click(await screen.findByRole("option", { name: "Dólares (USD)" }));
+    expect(screen.queryByText(mismatch)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /guardar corrección/i })).toBeEnabled();
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it.each(["missing", "refreshing", "error", "other-request", "linked"])("distingue confirmación fiscal de inclusión en REXAN: %s", async (state) => {

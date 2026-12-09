@@ -693,6 +693,11 @@ function ChecklistAttachButton({
 const RECEIPT_SOURCE_TARGET_UNAVAILABLE = "No se pudo abrir el comprobante; recarga el paso 2.";
 const RECEIPT_RELOADED_NOTICE = "Se cargaron los datos guardados; se descartaron tus cambios no guardados.";
 const RECEIPT_SAVE_OUTCOME_UNKNOWN = "No sabemos si se guardó. Recarga el comprobante antes de reintentar.";
+const RECEIPT_CURRENCY_LABEL = { [REQUEST_CURRENCY.PEN]: "Soles (PEN)", [REQUEST_CURRENCY.USD]: "Dólares (USD)" } as const;
+type ResolvedReceiptCurrency = keyof typeof RECEIPT_CURRENCY_LABEL;
+function isResolvedReceiptCurrency(value: unknown): value is ResolvedReceiptCurrency {
+  return value === REQUEST_CURRENCY.PEN || value === REQUEST_CURRENCY.USD;
+}
 
 /** A transport failure or timeout leaves the server outcome unknown: the write may have committed. */
 function isLostSaveResponse(error: unknown): boolean {
@@ -1726,6 +1731,13 @@ export function RequestDocumentsCard({
     return null;
   }
 
+  // The server rejects a receipt whose currency differs from the request's, so the form says so
+  // before saving instead of surfacing a generic currency error afterwards.
+  const receiptCurrencyMismatch = receiptForm && isResolvedReceiptCurrency(request.currency) &&
+    isResolvedReceiptCurrency(receiptForm.currency) && receiptForm.currency !== request.currency
+    ? `La solicitud está en ${RECEIPT_CURRENCY_LABEL[request.currency]}. Un comprobante en ${RECEIPT_CURRENCY_LABEL[receiptForm.currency]} no se puede usar en esta solicitud.`
+    : null;
+
   const receiptMutationBusy = Boolean(taggingReceiptId) || reconcilingTags || updatingReceipt ||
     confirmingReceipt || retryingReceiptOcr || resolvingDuplicate || deleting;
 
@@ -2394,6 +2406,7 @@ export function RequestDocumentsCard({
       setIssuerIdentityTouched(true);
       return;
     }
+    if (receiptCurrencyMismatch) return;
     try {
       setOperationError(null);
       setReviewNotice(null);
@@ -4555,7 +4568,8 @@ export function RequestDocumentsCard({
                       updateReceiptFormField("currency", value)
                     }
                   >
-                    <SelectTrigger id="receipt-currency">
+                    <SelectTrigger id="receipt-currency" aria-invalid={Boolean(receiptCurrencyMismatch)}
+                      aria-describedby={receiptCurrencyMismatch ? "receipt-currency-error" : undefined}>
                       <SelectValue placeholder="Selecciona moneda" />
                     </SelectTrigger>
                     <SelectContent>
@@ -4567,6 +4581,11 @@ export function RequestDocumentsCard({
                       </SelectItem>
                     </SelectContent>
                   </Select>
+                  {receiptCurrencyMismatch && (
+                    <p id="receipt-currency-error" className="text-xs text-destructive">
+                      {receiptCurrencyMismatch}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -4623,7 +4642,8 @@ export function RequestDocumentsCard({
                   !canManageActions ||
                   !receiptForm ||
                   !isValidPartyDocumentNumber(receiptForm.issuer_document_type, receiptForm.issuer_document_number.trim().toUpperCase()) ||
-                  !["PEN", "USD"].includes(receiptForm.currency)
+                  !["PEN", "USD"].includes(receiptForm.currency) ||
+                  Boolean(receiptCurrencyMismatch)
                 }
               >
                 {updatingReceipt || savingSource ? "Guardando..." : sourceIncluded ? "Guardar y confirmar cambios" : "Guardar corrección"}
