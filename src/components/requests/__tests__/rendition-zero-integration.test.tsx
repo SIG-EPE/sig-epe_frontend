@@ -529,19 +529,25 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     }
   });
 
-  it("keeps absent origin or invalid canonical total unknown instead of displaying zero", async () => {
+  it("keeps absent origin or invalid canonical total unknown instead of displaying zero, without an endless loading placeholder", async () => {
     const fixture = server(globalReport(1845.90));
     fixture.setRefund({ ...refundRead(globalReport(1845.90), 1300), sources: [], current_outcome: null });
     const view = render(<StructuredRenditionReportCard request={{ ...request, relatedRequest: undefined }} />);
     await screen.findByText(`Gasto sustentado: ${formatRequestCurrency(1845.90)}`);
-    expect(screen.getByLabelText("Anticipo: pendiente de lectura")).toBeInTheDocument();
-    expect(screen.getByLabelText("Resultado global por verificar")).toBeInTheDocument();
+    // The refund read finished: an amount that cannot be evaluated is stated, not shown as still loading.
+    const readSummary = within(screen.getByTestId("rendition-global-summary"));
+    await waitFor(() => expect(screen.getByTestId("rendition-global-summary")).toHaveAttribute("aria-busy", "false"));
+    expect(readSummary.getByText("Anticipo entregado: Pendiente de evaluación")).toBeInTheDocument();
+    expect(readSummary.getByText("Resultado global: Pendiente de evaluación")).toBeInTheDocument();
+    expect(readSummary.queryByLabelText("Anticipo: pendiente de lectura")).not.toBeInTheDocument();
+    expect(readSummary.queryByLabelText("Resultado global por verificar")).not.toBeInTheDocument();
+    expect(readSummary.queryByText(/Anticipo entregado: S\//)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     fixture.setReport({ ...globalReport(1845.90), totals: { ...globalReport(1845.90).totals, total_amount: null as unknown as number } });
     view.rerender(<StructuredRenditionReportCard request={globalRequest()} refreshSignal={1} />);
     await screen.findByText("Gasto sustentado: Pendiente de evaluación");
     const summary = within(screen.getByTestId("rendition-global-summary"));
-    expect(summary.getByLabelText("Resultado global por verificar")).toBeInTheDocument();
+    expect(summary.getByText("Resultado global: Pendiente de evaluación")).toBeInTheDocument();
     expect(summary.queryByText(/Saldo:|Devolución requerida:|Exceso por pagar:/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);

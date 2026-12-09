@@ -1706,10 +1706,10 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
         {request.request_type === REQUEST_TYPE.ADVANCE_SETTLEMENT ? (
           <section aria-label="Comparación del anticipo" aria-busy={globalRefundScope && !financeKnown && !readError} className="space-y-2 rounded-md border p-4 text-sm" data-testid="rendition-global-summary">
-            {advanceAmount === null && globalRefundScope && !readError ? <div aria-label="Anticipo: pendiente de lectura"><Skeleton className="h-5 w-56" /></div> : <p>{advanceAmount === null ? "Anticipo: pendiente de lectura" : `Anticipo entregado: ${formatRequestCurrency(advanceAmount, report?.currency ?? null)}`}</p>}
+            {advanceAmount === null && globalRefundScope && !financeKnown && !readError ? <div aria-label="Anticipo: pendiente de lectura"><Skeleton className="h-5 w-56" /></div> : <p>{advanceAmount === null ? globalRefundScope && financeKnown ? "Anticipo entregado: Pendiente de evaluación" : "Anticipo: pendiente de lectura" : `Anticipo entregado: ${formatRequestCurrency(advanceAmount, report?.currency ?? null)}`}</p>}
             <p>Gasto sustentado: {spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report?.currency ?? null)}</p>
             {hasUnvalidatedZeroChanges ? <p>Cambios pendientes de validación</p> : null}
-            {!globalPreview ? !readError && globalRefundScope ? <div aria-label="Resultado global por verificar"><Skeleton className="h-5 w-64" /></div> : <p>Resultado global: Pendiente de evaluación</p> : (
+            {!globalPreview ? !readError && globalRefundScope && (!financeKnown || hasUnvalidatedZeroChanges || areMutationActionsBlocked) ? <div aria-label="Resultado global por verificar"><Skeleton className="h-5 w-64" /></div> : <p>Resultado global: Pendiente de evaluación</p> : (
               <>
                 <p className="font-semibold">Resultado global: {globalPreview.outcome === REXAN_OUTCOME.EXCESS ? "Exceso" : globalPreview.outcome === REXAN_OUTCOME.EXACT ? "Coincide con el anticipo" : "Devolución"}</p>
                 {!globalRefundScope && !needsGlobalRefundRead ? <p>{globalPreview.outcome === REXAN_OUTCOME.EXCESS
