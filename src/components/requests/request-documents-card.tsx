@@ -2701,7 +2701,7 @@ export function RequestDocumentsCard({
                             Seleccionar para asignar POA
                           </label>
                           <p className="text-xs text-muted-foreground">
-                            Asigna la POA antes de revisar y confirmar. No incluye el comprobante en el informe.
+                            Asigna la POA y confirma los datos del comprobante, en el orden que prefieras. Esto no lo agrega al informe.
                           </p>
                           <RequestPoaSelect value={poaValue} disabled={receiptMutationBusy || Boolean(receiptToReview || receiptToConfirm)}
                             label={`POA de ${documentDisplayName}`} currency={request.currency}
