@@ -170,7 +170,9 @@ function SidebarProvider({
             } as React.CSSProperties
           }
           className={cn(
-            "group/sidebar-wrapper flex h-svh w-full overflow-hidden has-[[data-variant=inset]]:bg-sidebar",
+            // overflow-clip, not overflow-hidden: a clipped shell cannot be scrolled by
+            // scrollIntoView, so the header never moves and no blank band opens at the bottom.
+            "group/sidebar-wrapper flex h-svh w-full overflow-clip has-[[data-variant=inset]]:bg-sidebar",
             className,
           )}
           {...props}
@@ -649,7 +651,7 @@ function SidebarInset({ className, ...props }: React.HTMLAttributes<HTMLElement>
   return (
     <main
       className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
+        "relative flex min-h-0 flex-1 flex-col overflow-clip bg-background",
         "peer-data-[variant=inset]:min-h-[calc(100svh-theme(spacing.4))] md:peer-data-[variant=inset]:m-2 md:peer-data-[state=collapsed]:peer-data-[variant=inset]:ml-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow",
         className,
       )}
