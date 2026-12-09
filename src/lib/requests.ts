@@ -1371,8 +1371,27 @@ function formatDeadlineDays(
   return "Plazo vigente";
 }
 
+function isObservedRendition(row: RenditionDeadlineSource): boolean {
+  return (
+    row.rendition_status === RENDITION_STATUS.OBSERVED ||
+    row.settlement_status === REQUEST_STATUS.OBSERVED
+  );
+}
+
 export function getRenditionDueLabel(row: RenditionDeadlineSource): string {
   const deadlineDate = getRenditionDeadlineDate(row);
+  // An observed rendition keeps its «Observada» status past the deadline, so
+  // the deadline column shows the delay instead of a contradictory «Vencida».
+  if (isObservedRendition(row)) {
+    const days = getRenditionDaysRemaining(row);
+    const overdue = hasCanonicalDeadline(row)
+      ? row.deadline_state === RENDITION_DEADLINE_STATE.OVERDUE
+      : days !== null && days < 0;
+    if (overdue && days !== null && days < 0) {
+      const elapsedDays = Math.abs(days);
+      return `${elapsedDays} día${elapsedDays === 1 ? "" : "s"} de atraso`;
+    }
+  }
   if (hasCanonicalDeadline(row) && row.deadline_state) {
     const canonicalLabel = formatDeadlineDays(
       row.deadline_state,

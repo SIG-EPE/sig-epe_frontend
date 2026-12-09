@@ -1339,6 +1339,41 @@ describe("requests helpers", () => {
     ).toBe("5 días para vencer");
   });
 
+  it("muestra los días de atraso sin llamar «Vencida» a una rendición observada fuera de plazo", () => {
+    const observedOverdue = (days: number) =>
+      makeRenditionRow({
+        rendition_status: RENDITION_STATUS.OBSERVED,
+        settlement_status: REQUEST_STATUS.OBSERVED,
+        deadline_date: "2026-05-13",
+        deadline_state: RENDITION_DEADLINE_STATE.OVERDUE,
+        calendar_days_to_deadline: days,
+      });
+
+    expect(getRenditionDueLabel(observedOverdue(-2))).toBe("2 días de atraso");
+    expect(getRenditionDueLabel(observedOverdue(-1))).toBe("1 día de atraso");
+    expect(
+      getRenditionDueLabel(
+        makeRenditionRow({
+          rendition_status: RENDITION_STATUS.OVERDUE,
+          deadline_date: "2026-05-13",
+          deadline_state: RENDITION_DEADLINE_STATE.OVERDUE,
+          calendar_days_to_deadline: -2,
+        }),
+      ),
+    ).toBe("Vencida hace 2 días");
+    expect(
+      getRenditionDueLabel(
+        makeRenditionRow({
+          rendition_status: RENDITION_STATUS.OBSERVED,
+          settlement_status: REQUEST_STATUS.OBSERVED,
+          deadline_date: "2026-05-20",
+          deadline_state: RENDITION_DEADLINE_STATE.OPEN,
+          calendar_days_to_deadline: 5,
+        }),
+      ),
+    ).toBe("5 días para vencer");
+  });
+
   it("mantiene fallback temporal para payloads antiguos y todos los lifecycle existentes", () => {
     const lifecycleCases = [
       [REQUEST_STATUS.DRAFT, 5, "5 días para vencer"],
