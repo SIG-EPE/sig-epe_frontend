@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { ExternalLink, FileText } from "lucide-react";
+import { AlertTriangle, ExternalLink, FileText } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { RequestDocumentProvenanceBadge } from "./request-document-provenance-badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import {
   getRequestDocumentMimeLabel,
   getRequestDocumentUploadStatusLabel,
 } from "@/lib/requests";
-import { REQUEST_CURRENCY, type RequestAllocation, type RequestCurrency, type SettlementContextResponse, type SettlementContextDocument } from "@/types/requests";
+import { REQUEST_CURRENCY, REQUEST_STATUS, type RequestAllocation, type RequestCurrency, type SettlementContextResponse, type SettlementContextDocument } from "@/types/requests";
 
 interface SettlementContextCardProps {
   context: SettlementContextResponse;
@@ -203,10 +204,19 @@ function OriginalAdvanceDocuments({ documents, allocations }: { documents: Settl
   );
 }
 
+// A rendition still being prepared or corrected that is past its deadline; a presented one is GIOF's turn.
+function getOverdueDays(context: SettlementContextResponse): number | null {
+  const preparing = context.settlement.status === REQUEST_STATUS.DRAFT || context.settlement.status === REQUEST_STATUS.OBSERVED;
+  const days = context.due_date?.days_overdue;
+  return preparing && context.due_date?.is_overdue && typeof days === "number" && days > 0 ? days : null;
+}
+
 export function SettlementContextCard({ context, showDocuments = true }: SettlementContextCardProps) {
   const advanceCode = getAdvanceCode(context);
   const paidDate = getPaidDate(context);
   const allocations = context.original_advance.allocations ?? [];
+  const deadline = context.due_date?.due_date ?? context.original_advance.scheduled_rendition_at;
+  const overdueDays = getOverdueDays(context);
 
   return (
     <Card data-testid="settlement-context-card">
@@ -215,12 +225,23 @@ export function SettlementContextCard({ context, showDocuments = true }: Settlem
         <CardDescription>Información de referencia para preparar la rendición sin modificar el anticipo pagado.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {overdueDays !== null && (
+          <Alert className="border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            <AlertDescription>
+              <p className="font-medium">Rendición fuera de plazo</p>
+              <p>
+                La fecha límite fue el {formatRequestDate(deadline)}: {overdueDays} día{overdueDays === 1 ? "" : "s"} de atraso. Preséntala lo antes posible.
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
         <section className="grid gap-4 md:grid-cols-2">
           {renderSummaryItem("Código", advanceCode)}
           {renderSummaryItem("Monto pagado", formatRequestCurrency(getPaidAmount(context), context.original_advance.currency))}
           {renderSummaryItem("Monto solicitado", formatRequestCurrency(Number(context.original_advance.requested_amount ?? 0), context.original_advance.currency))}
           {renderSummaryItem("Fecha de pago", formatRequestDate(paidDate))}
-          {renderSummaryItem("Fecha límite de rendición", formatRequestDate(context.due_date?.due_date ?? context.original_advance.scheduled_rendition_at))}
+          {renderSummaryItem("Fecha límite de rendición", formatRequestDate(deadline))}
           {renderSummaryItem("Cantidad de líneas POA", allocations.length > 0 ? `${allocations.length} línea(s)` : "No informado")}
           {renderSummaryItem("Concepto", formatOptionalText(context.original_advance.concept), "md:col-span-2")}
           {renderSummaryItem(

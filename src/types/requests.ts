@@ -876,6 +876,8 @@ export interface SettlementContextDueDate {
   due_date: string | null;
   days_until_due: number | null;
   is_overdue: boolean;
+  /** Whole Lima calendar days past the deadline; 0 when not overdue. */
+  days_overdue?: number | null;
 }
 
 export interface SettlementContextRexan {
