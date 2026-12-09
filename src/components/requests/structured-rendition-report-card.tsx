@@ -6,7 +6,7 @@ import { isRefundNotOwed } from "@/lib/settlement-preparation-vm";
 import { hasGuidedChecklistCoverage, readPersistedRefundProof, ROW_SOURCE_REVIEW_TITLE, type RenditionGuidedProjection, type RenditionGuidedSnapshot, type RefundDraftGuidance } from "@/lib/rendition-guided-preparation";
 
 import { useEffect, useId, useRef, useState, type ReactNode, type MutableRefObject } from "react";
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleHelp, FileSpreadsheet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -1673,7 +1673,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   return (
-    <Card id="structured-rendition-report-card" data-testid="structured-rendition-report-card" tabIndex={-1}>
+    <Card id="structured-rendition-report-card" data-testid="structured-rendition-report-card" tabIndex={-1} className="@container">
       <CardHeader>
         <CardTitle>Informe de rendición</CardTitle>
         <CardDescription>Revisa comprobantes, completa filas y genera el informe final desde la información validada.</CardDescription>
@@ -1695,7 +1695,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           {documentsState.error ? <Button type="button" variant="outline" disabled={documentsState.isLoading || documentsState.isRefreshing} onClick={() => void documentsState.refetch()}>Reintentar lectura de documentos</Button> : null}
           {receiptState.error ? <Button type="button" variant="outline" disabled={receiptState.isLoading || receiptState.isRefreshing} onClick={() => void receiptState.refetch()}>Reintentar lectura de comprobantes</Button> : null}
         </div> : null}
-        <section aria-label="Resumen del informe" aria-busy={!reportKnown && !reportState.error} className="grid gap-3 md:grid-cols-4">
+        <section aria-label="Resumen del informe" aria-busy={!reportKnown && !reportState.error} className="grid grid-cols-1 gap-3 @min-[28rem]:grid-cols-2 @min-[48rem]:grid-cols-4">
           {!reportKnown && !reportState.error ? ["Gasto sustentado", "Filas registradas", "Líneas POA pendientes", "Estado"].map(label => <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><Skeleton className="mt-2 h-7 w-28" /></div>) : <>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Gasto sustentado</p><p className="text-lg font-semibold">{!report ? reportState.isLoading ? "Cargando…" : "No disponible" : spentAmount === null ? "Pendiente de evaluación" : formatRequestCurrency(spentAmount, report.currency || request.currency)}</p></div>
           <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Filas registradas</p><p className="text-lg font-semibold">{report ? rows.length : reportState.isLoading ? "Cargando…" : "No disponible"}</p></div>
@@ -1732,7 +1732,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           <h3 className="text-sm font-semibold">Preparación del informe · Total por línea POA</h3>
           <p className="text-xs text-muted-foreground">Resumen de los datos actuales para preparar el informe. No acredita que se haya generado un documento nuevo.</p>
           {report?.zero_expense_declaration_warning ? <Alert variant="destructive"><AlertDescription>{report.zero_expense_declaration_warning}</AlertDescription></Alert> : null}
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 @min-[44rem]:grid-cols-2">
             {allocationOptions.map((allocationOption) => {
               const coverage = report?.allocation_coverage.find((item) => item.request_allocation_id === allocationOption.id);
               const allocation = allocationOption.allocation;
@@ -1750,8 +1750,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
               return (
                 <div key={allocationOption.id} className="rounded-md border p-3 text-sm">
                   <div className="flex items-start justify-between gap-2">
-                    <div><p className="font-medium">{allocationOption.label}</p><p className="text-xs text-muted-foreground">Planificado: {formatRequestCurrency(Number(allocation?.amount ?? coverage?.planned_amount ?? 0), allocation?.currency || report?.currency || request.currency)}</p></div>
-                    {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="whitespace-normal" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : "Pendiente"}</Badge>}
+                    <div className="min-w-0"><p className="font-medium">{allocationOption.label}</p><p className="text-xs text-muted-foreground">Planificado: {formatRequestCurrency(Number(allocation?.amount ?? coverage?.planned_amount ?? 0), allocation?.currency || report?.currency || request.currency)}</p></div>
+                    {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="shrink-0 whitespace-nowrap" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : "Pendiente"}</Badge>}
                   </div>
                   {!preparationReadsKnown ? readError ? <p className="text-muted-foreground">Lectura no disponible</p> : <Skeleton className="mt-2 h-5 w-48" /> : <p className="mt-2 text-muted-foreground">Rendido: {formatRequestCurrency(coverage?.row_total_amount ?? 0, allocation?.currency || report?.currency || request.currency)} · {coverage?.row_count ?? 0} fila(s)</p>}
                   {canEditZero && allocation?.payment_request_id === request.id ? (
@@ -2174,15 +2174,15 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         ) : null}
 
         <section className="space-y-3 rounded-md border p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" data-testid="rendition-generation-actions" tabIndex={-1}>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 @min-[48rem]:flex-row @min-[48rem]:items-center @min-[48rem]:justify-between">
             <div>
               <h3 className="text-sm font-semibold">Validación y generación</h3>
               {hasPendingValidationItems && requiredReadsKnown ? <p className="mt-1 text-xs text-muted-foreground">Revisa los pendientes del checklist antes de continuar. La página se mantiene en esta sección para que puedas corregirlos sin recargar.</p> : null}
             </div>
             {canUseValidationAction || canUseGenerationAction || hasPendingValidationItems || isExportPendingWithoutDocument(report) ? (
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <div className="flex min-w-0 flex-col gap-2 @min-[28rem]:flex-row @min-[28rem]:flex-wrap @min-[28rem]:items-center">
                 {canUseValidationAction ? <Button type="button" variant="outline" aria-label="Comprobar pendientes del informe" aria-description={validationButtonLabel} className="h-auto max-w-full whitespace-normal" onClick={() => void handleValidate()} disabled={isValidationDisabled}>{validationButtonLabel}</Button> : null}
-                <Button type="button" variant="ghost" size="sm" aria-label="¿Qué comprueba el informe?" onClick={() => setIsValidationHelpOpen(true)}>?</Button>
+                <Button type="button" variant="ghost" size="sm" aria-label="¿Qué comprueba el informe?" className="self-start @min-[28rem]:self-auto" onClick={() => setIsValidationHelpOpen(true)}><CircleHelp aria-hidden="true" className="size-4" /></Button>
                 {isExportPendingWithoutDocument(report) ? <Button type="button" variant="outline" onClick={() => void handleRefreshExportStatus()} disabled={actions.isLoading || reportState.isRefreshing}>Actualizar estado</Button> : null}
                 {hasPendingValidationItems && requiredReadsKnown && !guidedChecklistCovered ? <Button type="button" variant="outline" onClick={focusFirstBlocker}>Ir al primer pendiente</Button> : null}
                 {!exportPendingInProgress ? <Button id="rendition-generate" type="button" onClick={openGenerateConfirmation} disabled={areMutationActionsBlocked || !canUseGenerationAction}>{generationButtonLabel}</Button> : null}

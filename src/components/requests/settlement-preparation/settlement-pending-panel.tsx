@@ -65,7 +65,7 @@ function ProgressTasks({ tasks, detail = false, disabled = false, onGoToTask }: 
               className={cn("flex min-w-0 items-start gap-2", actionable && "min-h-11 w-full rounded-md p-2 text-left no-underline transition-colors enabled:cursor-pointer enabled:hover:bg-amber-100 dark:enabled:hover:bg-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-default")}>
             <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1 break-words">
-              <span className={cn("block", actionable && "font-medium")}>{task.label}</span>
+              <span className={cn("block line-clamp-2", actionable && "font-medium")} title={task.label}>{task.label}</span>
               <span className="mt-1 flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
               {task.metrics?.length ? <span className="min-w-0 basis-36 grow">{task.metrics.map(metric => {
                 const value = task.state === "checking" || metric.completed === null || metric.total === null ? "Revisando…"

@@ -102,7 +102,7 @@ function OriginalAdvanceLines({ allocations, currency }: { allocations: RequestA
       {allocations.length === 0 ? <p className="rounded-md border p-3 text-sm text-muted-foreground">El anticipo original no tiene líneas POA disponibles para mostrar.</p> : null}
       <div className="grid gap-3">
         {allocations.map((allocation, index) => (
-          <div key={allocation.id ?? `${allocation.budget_planning_line_id}-${index}`} className="grid gap-2 rounded-md border p-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_minmax(0,9rem)] md:items-start">
+          <div key={allocation.id ?? `${allocation.budget_planning_line_id}-${index}`} className="grid gap-2 rounded-md border p-3 text-sm md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start md:gap-x-6">
             <div className="min-w-0">
               <p className="font-medium">Línea {index + 1}: {getPlanningLineDisplay(allocation.planning_line ?? allocation.budgetPlanningLine)}</p>
               <p className="text-xs text-muted-foreground">{getAllocationOrgUnitLabel(allocation)}</p>
