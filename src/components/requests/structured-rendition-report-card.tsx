@@ -971,7 +971,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     && !documentsState.error && !documentsState.isLoading && !documentsState.isRefreshing
     && reportReadiness.returnRegistered;
   const returnGuidance = globalRefundScope
-    ? "La devolución general se consulta como operaciones bancarias. Las constancias y distribuciones POA no multiplican el dinero; los registros anteriores requieren conciliación explícita."
+    ? "La devolución se registra una sola vez en «Devolución global», con sus operaciones bancarias. Repartirla entre líneas POA no la suma dos veces."
     : !globalPreview
     ? "Valida informe para determinar devolución total. Los saldos por línea no determinan automáticamente una devolución ni una constancia requerida."
     : globalPreview.outcome === REXAN_OUTCOME.DEVOLUCION
@@ -1222,6 +1222,15 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     setReady(false);
   }
 
+  // Adding or removing a receipt row changes how that receipt is classified, so the
+  // receipts are read again; otherwise the row keeps the exceptional-review actions until a reload.
+  async function refreshReportAndReceiptsForReconciliation(context: object = returnContextRef.current): Promise<void> {
+    await Promise.all([
+      refreshReportForReconciliation(context),
+      receiptState.refetch({ background: true }),
+    ]);
+  }
+
   function isUncertainMutationError(error: unknown): boolean {
     return error instanceof Error && error.name === "RenditionActionTimeoutError";
   }
@@ -1315,7 +1324,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     try {
       const row = await actions.addReceiptRow(request.id, receiptReview.receipt.id, allocationId);
       reportState.upsertReportRow?.(row);
-      await reconcileKnownMutation(refreshReportForReconciliation, "Comprobante agregado al informe");
+      await reconcileKnownMutation(refreshReportAndReceiptsForReconciliation, "Comprobante agregado al informe");
     } catch (error) {
       if (isUncertainMutationError(error)) {
         await reconcileUncertainMutation("La espera terminó y el resultado es incierto. Sincronizamos el informe; revisa si el comprobante aparece antes de reintentar.", returnContextRef.current);
@@ -1405,7 +1414,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       setSelectedReceiptIds(failedReceiptIds);
       if (!uncertainResult) {
         await reconcileKnownMutation(
-          refreshReportForReconciliation,
+          refreshReportAndReceiptsForReconciliation,
           failed > 0
             ? `${completed} de ${selectedReceipts.length} comprobantes se conciliaron con el informe`
             : `${completed} comprobante${completed === 1 ? " agregado" : "s agregados"} al informe`,
@@ -1463,7 +1472,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       reportState.removeReportRow?.(rowToDelete.id);
       toast.success("Fila retirada del informe");
       setRowToDelete(null);
-      await refreshReportOnly();
+      await Promise.all([refreshReportOnly(), receiptState.refetch({ background: true })]);
     } catch (error) {
       toast.error(getApiErrorMessage(error));
     }
@@ -1730,7 +1739,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
         <section className="space-y-3">
           <h3 className="text-sm font-semibold">Preparación del informe · Total por línea POA</h3>
-          <p className="text-xs text-muted-foreground">Resumen de los datos actuales para preparar el informe. No acredita que se haya generado un documento nuevo.</p>
+          <p className="text-xs text-muted-foreground">Resumen de lo rendido en cada línea POA. Todavía no es el informe: lo generas al final de este paso.</p>
           {report?.zero_expense_declaration_warning ? <Alert variant="destructive"><AlertDescription>{report.zero_expense_declaration_warning}</AlertDescription></Alert> : null}
           <div className="grid gap-3 @min-[44rem]:grid-cols-2">
             {allocationOptions.map((allocationOption) => {
@@ -1754,6 +1763,12 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                     {!preparationReadsKnown ? readError ? <Badge variant="outline">Por verificar</Badge> : <Skeleton className="h-5 w-24" /> : <Badge className="shrink-0 whitespace-nowrap" variant={coverage?.has_rows || isZeroValid ? "secondary" : "destructive"}>{coverage?.has_rows ? "Con comprobante" : isZeroValid ? "Sin gasto validado" : "Pendiente"}</Badge>}
                   </div>
                   {!preparationReadsKnown ? readError ? <p className="text-muted-foreground">Lectura no disponible</p> : <Skeleton className="mt-2 h-5 w-48" /> : <p className="mt-2 text-muted-foreground">Rendido: {formatRequestCurrency(coverage?.row_total_amount ?? 0, allocation?.currency || report?.currency || request.currency)} · {coverage?.row_count ?? 0} fila(s)</p>}
+                  {preparationReadsKnown && coverage && Number(coverage.excess_amount ?? 0) > 0
+                    && coverage.return_validation_status !== LINE_RETURN_VALIDATION_STATUS.MISSING_EXECUTION ? (
+                    <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">
+                      Rendido por encima de lo asignado en esta línea: {formatRequestCurrency(Number(coverage.excess_amount), allocation?.currency || report?.currency || request.currency)}. GIOF revisará si corresponde.
+                    </p>
+                  ) : null}
                   {canEditZero && allocation?.payment_request_id === request.id ? (
                     <div className="mt-2 space-y-1">
                       <div className="flex items-center gap-2">
@@ -2147,7 +2162,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                           </div> : !isSourceManagedRow(row) && isReviewedCoherentRow(row) ? <div className="flex flex-col gap-2">
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(false); setRowToDelete(row); }}>Quitar del informe</Button>
                           </div> : !isSourceManagedRow(row) ? <div className="flex flex-col gap-2">
-                            {row.row_type === REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT ? <p className="text-xs text-muted-foreground">Revisión excepcional de esta fila. No confirma ni sincroniza el comprobante del paso 2.</p> : null}
+                            {row.row_type === REQUEST_RENDITION_ROW_TYPE.OCR_RECEIPT ? <p className="text-xs text-muted-foreground">Revisión excepcional de esta fila. Lo que cambies aquí no modifica el comprobante del paso 2.</p> : null}
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setEditingRowId(row.id); setEditForm(toRowForm(row)); }}>Editar</Button>
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked} onClick={() => { setExcludingSourceRow(false); setRowToDelete(row); }}>Quitar</Button>
                           </div> : null}

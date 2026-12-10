@@ -452,6 +452,17 @@ describe("StructuredRenditionReportCard", () => {
     expect(screen.getByRole("button", { name: "Ver sustento" })).toBeInTheDocument();
   });
 
+  it("excluding a receipt row reloads the receipts so the source shows its current state", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
+    mocks.receipts = [coherentSourceReceipt()];
+    mocks.deleteRow.mockResolvedValue(undefined);
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Excluir del informe" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Excluir fila del informe" })).getByRole("button", { name: "Excluir del informe" }));
+    await waitFor(() => expect(mocks.deleteRow).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.refetchReceipts).toHaveBeenCalled());
+  });
+
   it("manual rows keep the «Quitar» wording for their removal dialog", async () => {
     mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [];
     render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
@@ -842,6 +853,25 @@ describe("StructuredRenditionReportCard", () => {
     ])));
     expect(screen.getByTestId("rendition-readiness-checklist")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ir al primer pendiente" })).toBeInTheDocument();
+  });
+
+  it("line totals card shows when the rendered amount goes over the line's paid base", () => {
+    mocks.report = makeReport({ status: "DRAFT", allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100,
+      paid_base_amount: 100, row_total_amount: 125, rendered_amount: 125, row_count: 1, has_rows: true, excess_amount: 25 }] });
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    const section = screen.getByRole("heading", { name: "Preparación del informe · Total por línea POA" }).closest("section")!;
+    expect(within(section).getByText(/Rendido por encima de lo asignado en esta línea: S\/\s*25\.00\./)).toBeInTheDocument();
+  });
+
+  it("line totals card shows no overage notice without excess or without a paid base", () => {
+    mocks.report = makeReport({ status: "DRAFT", allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100,
+      row_total_amount: 125, row_count: 1, has_rows: true, excess_amount: 25, return_validation_status: "MISSING_EXECUTION" }] });
+    const view = render(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.queryByText(/Rendido por encima de lo asignado/)).not.toBeInTheDocument();
+    mocks.report = makeReport({ status: "DRAFT", allocation_coverage: [{ request_allocation_id: "allocation-1", planned_amount: 100,
+      row_total_amount: 80, row_count: 1, has_rows: true, excess_amount: 0 }] });
+    view.rerender(<StructuredRenditionReportCard request={makeRequest()} />);
+    expect(screen.queryByText(/Rendido por encima de lo asignado/)).not.toBeInTheDocument();
   });
 
   it("guided snapshot changes on material data and request epoch without exposing source content", () => {
@@ -1758,6 +1788,8 @@ describe("StructuredRenditionReportCard", () => {
     await waitFor(() => {
       expect(mocks.addReceiptRow).toHaveBeenCalledWith("request-1", "receipt-1", "allocation-1");
     });
+    // The new row changes how the receipt is classified, so the receipts are read again.
+    await waitFor(() => expect(mocks.refetchReceipts).toHaveBeenCalled());
   });
 
   it("ante timeout al agregar refresca antes de recomendar retry y no duplica la acción", async () => {
