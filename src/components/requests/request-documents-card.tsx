@@ -905,6 +905,24 @@ function getGenericDocumentCategoryOptions(
   return options.filter((option) => !excludedCategories.has(option.value));
 }
 
+// Rendition step 2 uploads become report rows, and a row can only be backed by these
+// categories. The first one is the default.
+const SETTLEMENT_STEP_RECEIPT_CATEGORIES: readonly RequestDocumentCategory[] = [
+  REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT,
+  REQUEST_DOCUMENT_CATEGORY.INVOICE,
+  REQUEST_DOCUMENT_CATEGORY.PROFESSIONAL_FEE_RECEIPT,
+  REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
+  REQUEST_DOCUMENT_CATEGORY.OTHER,
+];
+
+function getSettlementStepCategoryOptions(
+  options: typeof REQUEST_DOCUMENT_CATEGORY_OPTIONS,
+): typeof REQUEST_DOCUMENT_CATEGORY_OPTIONS {
+  return SETTLEMENT_STEP_RECEIPT_CATEGORIES.flatMap((value) =>
+    options.filter((option) => option.value === value),
+  );
+}
+
 function getDefaultOptionalDocumentCategory(
   options: readonly { value: RequestDocumentCategory; label: string }[],
 ): RequestDocumentCategory | "" {
@@ -1569,6 +1587,8 @@ export function RequestDocumentsCard({
     : [];
   const optionalCategoryOptions = isContextualDocumentFlow
     ? contextualOptions.filter((entry) => entry.category !== REQUEST_DOCUMENT_CATEGORY.PAYMENT_PROOF).map((entry) => ({ value: entry.category, label: entry.label }))
+    : settlementStepLayout
+    ? getSettlementStepCategoryOptions(getGenericDocumentCategoryOptions(checklist.items, genericExcludedCategories))
     : getGenericDocumentCategoryOptions(checklist.items, genericExcludedCategories);
   const hasOptionalCategoryOptions = optionalCategoryOptions.length > 0;
   const acceptedFormatsLabel = category

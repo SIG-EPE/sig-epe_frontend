@@ -131,6 +131,18 @@ describe("rendition step 2: receipts card layout", () => {
     expect(within(uploader).getByRole("button", { name: "Adjuntar" })).toBeInTheDocument();
   });
 
+  it("offers only the categories that can back a report row, with Boleta de venta selected", async () => {
+    serve(false);
+    const user = userEvent.setup();
+    render(<Card settlementStepLayout />);
+    const category = await screen.findByRole("combobox", { name: "Categoría" });
+    await waitFor(() => expect(category).toHaveTextContent("Boleta de venta"));
+    await user.click(category);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Boleta de venta", "Factura", "Recibo por honorarios", "Recibo de caja", "Otro documento",
+    ]);
+  });
+
   it("shows the upload progress inline under the uploader", async () => {
     serve(false);
     render(<Card settlementStepLayout uploadQueue={makeQueue()} />);
@@ -190,6 +202,17 @@ describe("regular documents step keeps its order", () => {
     );
     expect(screen.queryByRole("heading", { name: "Sube tus comprobantes" })).not.toBeInTheDocument();
     expect(screen.queryByText("Cómo funciona")).not.toBeInTheDocument();
+  });
+
+  it("rendition card without the step 2 layout keeps the full category list and its default", async () => {
+    serve(false);
+    const user = userEvent.setup();
+    render(<Card />);
+    const category = await screen.findByRole("combobox", { name: "Categoría" });
+    expect(category).toHaveTextContent("Sustento de solicitud");
+    await user.click(category);
+    const labels = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["Sustento de solicitud", "PXQ", "Contrato", "Boleta de venta", "Otro documento"]));
   });
 
   it("an advance request keeps the checklist before the other documents uploader", async () => {
