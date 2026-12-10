@@ -833,7 +833,8 @@ describe("RequestsPage", () => {
     const lastEnabledReviewFilters = useRequestReviewMock.mock.calls
       .filter((call) => call[1]?.enabled)
       .at(-1)?.[0];
-    expect(lastEnabledReviewFilters).not.toHaveProperty("status");
+    // The stale OBSERVED from the other scope does not leak; the inbox default applies.
+    expect(lastEnabledReviewFilters).toHaveProperty("status", REQUEST_STATUS.SUBMITTED);
     expect(lastEnabledReviewFilters).not.toHaveProperty("search");
   });
 
@@ -1019,7 +1020,63 @@ describe("RequestsPage", () => {
       screen.getByRole("button", { name: "Restablecer filtros" }),
     );
     expect(replaceMock).toHaveBeenLastCalledWith(
-      "/requests?scope=review&work_scope=all",
+      "/requests?scope=review&work_scope=all&status=SUBMITTED",
+    );
+  });
+
+  it("review inbox opens on submitted requests when the URL has no status", () => {
+    currentQuery = "scope=review&work_scope=all";
+
+    render(<RequestsPage />);
+
+    expect(useRequestReviewMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "SUBMITTED" }),
+      expect.objectContaining({ enabled: true }),
+    );
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&status=SUBMITTED",
+    );
+  });
+
+  it("review inbox keeps the explicit all-statuses choice without a status filter", () => {
+    currentQuery = "scope=review&work_scope=all&status=ALL";
+
+    render(<RequestsPage />);
+
+    const [filters] = useRequestReviewMock.mock.lastCall ?? [];
+    expect(filters).toEqual(expect.objectContaining({ work_scope: "all" }));
+    expect(filters?.status).toBeUndefined();
+    expect(replaceMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/No se pudieron aplicar los filtros de la URL/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("giof-work-scope-filter")).toBeInTheDocument();
+  });
+
+  it("removing the status chip shows every status instead of the default", async () => {
+    currentQuery = "scope=review&work_scope=all&status=SUBMITTED";
+    const user = userEvent.setup();
+
+    render(<RequestsPage />);
+    await user.click(
+      screen.getByRole("button", { name: /^Quitar filtro Estado/ }),
+    );
+
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&status=ALL",
+    );
+  });
+
+  it("another review filter change keeps the all-statuses choice", async () => {
+    currentQuery = "scope=review&work_scope=all&status=ALL";
+    const user = userEvent.setup();
+
+    render(<RequestsPage />);
+    await user.type(screen.getByLabelText("Buscar solicitudes"), "viático");
+    await user.click(screen.getByRole("button", { name: "Buscar" }));
+
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&search=vi%C3%A1tico&status=ALL",
     );
   });
 
@@ -1071,7 +1128,7 @@ describe("RequestsPage", () => {
       screen.getByRole("button", { name: "Limpiar todos los filtros" }),
     );
     expect(replaceMock).toHaveBeenLastCalledWith(
-      "/requests?scope=review&work_scope=all",
+      "/requests?scope=review&work_scope=all&status=SUBMITTED",
     );
   });
 

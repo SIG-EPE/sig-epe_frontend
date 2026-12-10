@@ -98,6 +98,9 @@ import {
 } from "@/lib/giof-bulk-selection";
 
 const ALL_STATUSES_FILTER = "ALL";
+// The review inbox opens on what is waiting for review; «Todos los estados» is kept in
+// the URL as ALL_STATUSES_FILTER so choosing it does not snap back to this default.
+const REVIEW_INBOX_DEFAULT_STATUS = REQUEST_STATUS.SUBMITTED;
 const REQUEST_SEARCH_DEBOUNCE_MS = 500;
 const REQUEST_SEARCH_MIN_LENGTH = 2;
 const REQUESTS_RATE_LIMIT_MESSAGE =
@@ -339,6 +342,7 @@ export function RequestsPage() {
       : undefined;
   const reviewUrlParams = new URLSearchParams(searchParams.toString());
   reviewUrlParams.delete("scope");
+  if (isExplicitAllStatuses) reviewUrlParams.delete("status");
   const parsedReviewUrl = parseRequestReviewUrl(reviewUrlParams);
   const hasUnsupportedReviewUrl =
     parsedReviewUrl.invalidKeys.length > 0 ||
@@ -346,6 +350,9 @@ export function RequestsPage() {
   const reviewFilters: ReviewFilters = {
     ...parsedReviewUrl.filters,
     work_scope: parsedReviewUrl.filters.work_scope ?? GIOF_WORK_SCOPE.ALL,
+    status:
+      parsedReviewUrl.filters.status ??
+      (isExplicitAllStatuses ? undefined : REVIEW_INBOX_DEFAULT_STATUS),
   };
   const canonicalReviewParams = new URLSearchParams({
     scope: REQUEST_SCOPE.REVIEW,
@@ -353,6 +360,8 @@ export function RequestsPage() {
   serializeRequestReviewUrl(reviewFilters).forEach((value, key) =>
     canonicalReviewParams.append(key, value),
   );
+  if (!reviewFilters.status)
+    canonicalReviewParams.set("status", ALL_STATUSES_FILTER);
   const canonicalReviewQuery = canonicalReviewParams.toString();
 
   useEffect(() => {
@@ -523,7 +532,7 @@ export function RequestsPage() {
 
   function resetInvalidReviewFilters() {
     router.replace(
-      `${ROUTES.REQUESTS}?scope=review&work_scope=${GIOF_WORK_SCOPE.ALL}`,
+      `${ROUTES.REQUESTS}?scope=review&work_scope=${GIOF_WORK_SCOPE.ALL}&status=${REVIEW_INBOX_DEFAULT_STATUS}`,
     );
   }
 
@@ -548,17 +557,23 @@ export function RequestsPage() {
 
   function updateReviewFilters(patch: Partial<ReviewFilters>) {
     setSelectedAssignmentIds([]);
-    const nextParams = updateRequestReviewUrl(
-      new URLSearchParams(searchParams.toString()),
-      patch,
-    );
+    const currentParams = new URLSearchParams(searchParams.toString());
+    if (isExplicitAllStatuses) currentParams.delete("status");
+    const nextParams = updateRequestReviewUrl(currentParams, patch);
+    // Clearing the status, or keeping an earlier «Todos los estados», is written as the
+    // explicit marker; an absent status would reopen the inbox on its default.
+    if (
+      !nextParams.has("status") &&
+      ("status" in patch || isExplicitAllStatuses)
+    )
+      nextParams.set("status", ALL_STATUSES_FILTER);
     router.replace(`${ROUTES.REQUESTS}?${nextParams.toString()}`);
   }
 
   function clearReviewFilters() {
     setSelectedAssignmentIds([]);
     router.replace(
-      `${ROUTES.REQUESTS}?scope=review&work_scope=${GIOF_WORK_SCOPE.ALL}`,
+      `${ROUTES.REQUESTS}?scope=review&work_scope=${GIOF_WORK_SCOPE.ALL}&status=${REVIEW_INBOX_DEFAULT_STATUS}`,
     );
   }
 
