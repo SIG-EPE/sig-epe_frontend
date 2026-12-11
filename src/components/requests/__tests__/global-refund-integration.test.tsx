@@ -230,6 +230,13 @@ describe("C2a real structured card gateway", () => {
     expect(saveButton()).not.toBeInTheDocument();
   });
 
+  it("says the generated report is what locks the refund, not the user's context", async () => {
+    actor("owner", "SOLICITANTE_EPE"); mocks.data = { ...current(), refund_id: "saved-root" }; mocks.report!.status = "EXPORTED"; mocks.report!.allocation_coverage = [];
+    render(<StructuredRenditionReportCard request={{ ...request(), status: REQUEST_STATUS.DRAFT }} />);
+    expect(await screen.findByText("Solo lectura: el informe generado bloquea la devolución. Podrás editarla si el informe es observado o reabierto.")).toBeInTheDocument();
+    expect(screen.queryByText(/Solo lectura: tu contexto/)).not.toBeInTheDocument();
+  });
+
   it("outer readOnly still denies owner GIOF editing", () => {
     actor(); mocks.data = emptyRefund(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} readOnly />);

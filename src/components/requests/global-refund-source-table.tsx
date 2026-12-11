@@ -42,7 +42,7 @@ export function GlobalRefundSourceTable({ rows, baseline, disabled, moneyDisable
   const [proofSource, setProofSource] = useState<GlobalRefundSourceRead | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [movementId, setMovementId] = useState("");
-  const currency = baseline.currency === "USD" ? "US$" : "S/";
+  const currency = baseline.currency === "USD" ? "USD" : "S/";
   const selectedRow = rows.find(row => row.id === movementId) ?? rows[0];
   // La herencia solo es válida para la misma fuente, origen, importe y motivo guardados.
   function inheritsNote(row: GlobalRefundMovementInput, source: GlobalRefundSourceRead) {

@@ -1835,6 +1835,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             editorPending={(!preparationReadsKnown || !actor || authLoading) && !readError} editorError={Boolean(readError)}
             editor={{ context: returnContextKey, requestId: request.id, data: globalRefund.data,
               canWrite: canWriteGlobalRefund && !authLoading,
+              readOnlyMessage: !readOnly && reportLocked
+                ? "Solo lectura: el informe generado bloquea la devolución. Podrás editarla si el informe es observado o reabierto." : undefined,
               unavailable: !requiredReadsKnown || authLoading || !actor,
               documentsKnown,
                sourceUnitLabels: Object.fromEntries([...guidanceAllocations, ...(request.allocations ?? [])].flatMap(allocation => {

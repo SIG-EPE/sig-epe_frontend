@@ -51,6 +51,8 @@ export interface GlobalRefundEditorProps {
   requestId: string;
   data: GlobalRefundRead | null;
   canWrite: boolean;
+  /** Why a read-only editor cannot write; the default covers a context that lacks the capability. */
+  readOnlyMessage?: string;
   unavailable: boolean;
   documents: RequestDocument[];
   documentsKnown?: boolean;
@@ -81,7 +83,7 @@ export function GlobalRefundEditor(props: GlobalRefundEditorProps) {
   return <CurrentGlobalRefundEditor key={props.context} {...props} />;
 }
 
-function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavailable, documents, documentsKnown = false, sourceUnitLabels, draftStorage, onRefresh, onReadAfterSave, onManageDocuments, onDirtyChange, onBusyChange, guidanceContext, onGuidanceChange }: GlobalRefundEditorProps) {
+function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, readOnlyMessage, unavailable, documents, documentsKnown = false, sourceUnitLabels, draftStorage, onRefresh, onReadAfterSave, onManageDocuments, onDirtyChange, onBusyChange, guidanceContext, onGuidanceChange }: GlobalRefundEditorProps) {
   const [draft, setDraft] = useState<GlobalRefundEditorDraft | null>(() => draftStorage?.current?.context === context ? withCardIdentity(draftStorage.current) : null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(() => draft?.pendingCommand ? `Hay un guardado pendiente de confirmar. ${RETRY_SAME_SAVE_HINT}` : null);
@@ -162,7 +164,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
     if (keptAsRegistered(row)) return null;
     const source = coupledSource(row);
     const available = source && draft ? refundSourceAvailable(source, row, draft.rows) : null;
-    return available !== null && amount > available ? `El monto supera el disponible: ${baseline?.currency === "USD" ? "US$" : "S/"} ${refundDecimal(available)}.` : null;
+    return available !== null && amount > available ? `El monto supera el disponible: ${baseline?.currency === "USD" ? "USD" : "S/"} ${refundDecimal(available)}.` : null;
   }
   // El bloqueo usa toda la validación; el monto se explica solo junto al campo.
   const hasAmountIssue = Boolean(draft?.rows.some(row => {
@@ -342,10 +344,10 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
 
   if (!draft || !baseline || data?.legacy_blocked) return null;
   if (hasKnownNoRefund(data)) return null;
-  if (!canWrite) return unavailable ? null : <p>Solo lectura: tu contexto actual no permite registrar devoluciones.</p>;
+  if (!canWrite) return unavailable ? null : <p>{readOnlyMessage ?? "Solo lectura: tu contexto actual no permite registrar devoluciones."}</p>;
   const total = draft.rows.every(row => refundCents(row.actual_amount) !== null && refundCents(row.actual_amount)! > BigInt(0)) && !entryError
     ? draft.rows.reduce((sum, row) => sum + refundCents(row.actual_amount)!, BigInt(0)) : null;
-  const currency = baseline.currency === "USD" ? "US$" : "S/";
+  const currency = baseline.currency === "USD" ? "USD" : "S/";
   // Numeración visible consecutiva; la identidad interna y la auditoría no cambian.
   // Reserva la identidad guardada incluso al retirar; los borradores nuevos reutilizan huecos libres.
   const displayOrdinals = new Map(baseline.movements.map((row, index) => [row.id, draft.operationLabels?.[row.id] ?? index + 1]));
@@ -370,7 +372,7 @@ function CurrentGlobalRefundEditor({ context, requestId, data, canWrite, unavail
   return <section aria-label="Registro de operaciones bancarias" className="space-y-3 rounded-md border p-4 text-sm">
     <h4 className="font-semibold">Distribuir devolución</h4>
     <p>Registra transferencias ya realizadas, no órdenes de pago. Validación de datos y vínculos; no verificación bancaria.</p>
-    {!canWrite ? <p>Solo lectura: tu contexto actual no permite registrar devoluciones.</p> : null}
+    {!canWrite ? <p>{readOnlyMessage ?? "Solo lectura: tu contexto actual no permite registrar devoluciones."}</p> : null}
     {data?.source_fingerprint === null ? <p role="alert">La fuente original está pendiente de lectura. No se puede guardar ni asumir importes disponibles.</p> : null}
     {reconcilable ? overRegistered ? null : <p role="alert">Los gastos cambiaron después de guardar la devolución. Revisa los importes y vuelve a guardar para actualizarla.</p>
       : needsReconciliation ? <p role="alert">La fuente requiere conciliación explícita. El guardado está bloqueado; no se adopta ni actualiza el plan automáticamente.</p> : null}

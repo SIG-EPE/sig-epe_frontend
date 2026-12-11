@@ -450,7 +450,7 @@ describe("C2a editor and explicit save, offline only", () => {
       original_amount_pen: "740.00", required_return_amount_pen: "37.00", registered_return_amount: "4.00", remaining_return_amount: "6.00" }],
       movements: [{ id: "saved", actual_amount: "4.00", justification: "Antes", document_ids: ["proof1"], operation_reference: "00012", splits: [
         { source_allocation_id: "source-C", origin_execution_id: "execution-C", amount: "4.00", amount_pen: "14.80" }] }] });
-    expect(await screen.findByRole("row", { name: /C · Recurso C/ })).toHaveTextContent("US$ 10.00");
+    expect(await screen.findByRole("row", { name: /C · Recurso C/ })).toHaveTextContent("USD 10.00");
     expect(screen.getByText(/valoración original PEN 740.00/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Importe asignado C" }), { target: { value: "10,00" } });
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
