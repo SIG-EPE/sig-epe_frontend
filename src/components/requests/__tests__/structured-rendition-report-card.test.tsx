@@ -1605,11 +1605,79 @@ describe("StructuredRenditionReportCard", () => {
 
     expect(mocks.generateReport).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Generar informe de rendición" })).toBeInTheDocument();
-    expect(screen.getByText(/bloqueará los comprobantes, documentos y filas/i)).toBeInTheDocument();
+    expect(screen.getByText(/bloquearán los comprobantes, documentos y filas/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
 
     await waitFor(() => expect(mocks.generateReport).toHaveBeenCalledWith("request-1"));
+  });
+
+  it("drops the last check result once the report is generated", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.validateReport.mockResolvedValueOnce({ ready: true, blockers: [] });
+    mocks.generateReport.mockResolvedValue({ report: makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED, settlement_report_document_id: "generated-document" }), document: makeDocument({ id: "generated-document" }) });
+    const user = userEvent.setup();
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    await screen.findByText(/^Comprobación completada/);
+
+    await user.click(screen.getByRole("button", { name: "Generar informe" }));
+    await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Informe generado correctamente"));
+    expect(screen.queryByText(/^Comprobación completada/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Los datos cambiaron; vuelve a comprobar.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last check result when generation fails", async () => {
+    mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+    mocks.validateReport.mockResolvedValueOnce({ ready: true, blockers: [] });
+    mocks.generateReport.mockRejectedValue(new Error("Completa la rendición antes de generar el informe."));
+    const user = userEvent.setup();
+    render(<StructuredRenditionReportCard request={makeRequest()} />);
+    await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
+    await screen.findByText(/^Comprobación completada/);
+
+    await user.click(screen.getByRole("button", { name: "Generar informe" }));
+    await user.click(screen.getByRole("button", { name: "Sí, generar informe" }));
+
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+    expect(screen.getByText(/^Comprobación completada/)).toBeInTheDocument();
+  });
+
+  describe("a slow «Generar informe»", () => {
+    const slowNotice = "Esto puede tardar hasta un minuto. No cierres esta página.";
+
+    async function advance(ms: number) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    }
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("shows the notice inside the confirmation dialog after about 10 seconds and removes it when generation settles", async () => {
+      mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT });
+      const generation = createDeferred<{ report: ReturnType<typeof makeReport>; document: ReturnType<typeof makeDocument> }>();
+      mocks.generateReport.mockReturnValueOnce(generation.promise);
+      render(<StructuredRenditionReportCard request={makeRequest()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Generar informe" }));
+      const dialog = screen.getByRole("dialog", { name: "Generar informe de rendición" });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Sí, generar informe" }));
+
+      await advance(9_900);
+      expect(screen.queryByText(slowNotice)).not.toBeInTheDocument();
+
+      await advance(100);
+      const notice = within(dialog).getByText(slowNotice);
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("aria-live", "polite");
+      expect(screen.getAllByText(slowNotice)).toHaveLength(1);
+
+      await act(async () => { generation.resolve({ report: makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.EXPORTED, settlement_report_document_id: "generated-document" }), document: makeDocument({ id: "generated-document" }) }); });
+      await advance(0);
+      expect(screen.queryByText(slowNotice)).not.toBeInTheDocument();
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Informe generado correctamente");
+    });
   });
 
   it("espera la fuente del informe posterior a generar antes del read-back financiero", async () => {

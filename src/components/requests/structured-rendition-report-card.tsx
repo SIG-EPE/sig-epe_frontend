@@ -164,7 +164,7 @@ type MutationReconciliationStatus = (typeof MUTATION_RECONCILIATION_STATUS)[keyo
 
 // Adding a row can take most of RENDITION_ACTION_TIMEOUT_MS on the server; after this wait the
 // screen says so, so the person does not leave while the row is still being written.
-const SLOW_RECEIPT_ADD_NOTICE_DELAY_MS = 10_000;
+const SLOW_ACTION_NOTICE_DELAY_MS = 10_000;
 
 interface BulkReceiptAddResult {
   status: BulkReceiptAddStatus;
@@ -593,7 +593,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const [bulkReceiptResults, setBulkReceiptResults] = useState<Record<string, BulkReceiptAddResult>>({});
   const [bulkReceiptProgress, setBulkReceiptProgress] = useState<{ completed: number; total: number; failed: number } | null>(null);
   const [isBulkAddingReceipts, setIsBulkAddingReceipts] = useState(false);
-  const [isReceiptAddSlow, setIsReceiptAddSlow] = useState(false);
+  const [isSlowActionRunning, setIsSlowActionRunning] = useState(false);
   const [mutationReconciliationStatus, setMutationReconciliationStatus] = useState<MutationReconciliationStatus>(MUTATION_RECONCILIATION_STATUS.IDLE);
   const [lineReturnForms, setLineReturnForms] = useState<Record<string, LineReturnFormState>>({});
   const [openLineReturnForms, setOpenLineReturnForms] = useState<Set<string>>(() => new Set());
@@ -1315,16 +1315,21 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const handleUpdateRow = () => deferRefundReads(updateReportRow);
   const handleDeleteRow = () => deferRefundReads(deleteReportRow);
 
+  // Shows the slow-action notice while `run` is pending for longer than the delay.
+  async function withSlowNotice<T>(run: () => Promise<T>): Promise<T> {
+    const slowNoticeTimer = setTimeout(() => setIsSlowActionRunning(true), SLOW_ACTION_NOTICE_DELAY_MS);
+    try {
+      return await run();
+    } finally {
+      clearTimeout(slowNoticeTimer);
+      setIsSlowActionRunning(false);
+    }
+  }
+
   // The notice covers only the request: once it settles, the success or uncertain path takes over.
   // The single and the bulk add share it; the bulk add runs one request at a time.
   async function addReceiptRowWithSlowNotice(receiptId: string, allocationId: string): Promise<RequestRenditionRow> {
-    const slowNoticeTimer = setTimeout(() => setIsReceiptAddSlow(true), SLOW_RECEIPT_ADD_NOTICE_DELAY_MS);
-    try {
-      return await actions.addReceiptRow(request.id, receiptId, allocationId);
-    } finally {
-      clearTimeout(slowNoticeTimer);
-      setIsReceiptAddSlow(false);
-    }
+    return withSlowNotice(() => actions.addReceiptRow(request.id, receiptId, allocationId));
   }
 
   async function addReceiptRowToReport(receiptReview: RequestReceiptReview): Promise<void> {
@@ -1595,6 +1600,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       if (generated.document) documentsState.upsertDocument?.(generated.document);
       setReady(true);
       setBlockers([]);
+      // The new report replaces whatever the last check said about the old one.
+      setLastCheck(null);
       await reconcileKnownMutation(
         async () => {
           // La publicación del informe cambia la fuente de G2 y cancela su GET
@@ -1659,7 +1666,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
   async function confirmGenerate(): Promise<void> {
     const context = returnContextRef.current;
-    await handleGenerate();
+    // The dialog stays open until the report and its read-back settle, so the notice covers both.
+    await withSlowNotice(handleGenerate);
     if (!isOperationContextCurrent(context)) return;
     setIsGenerateConfirmOpen(false);
   }
@@ -2221,7 +2229,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
               </div>
             ) : null}
           </div>
-          {isReceiptAddSlow ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Esto puede tardar hasta un minuto. No cierres esta página.</p> : null}
+          {isSlowActionRunning && !isGenerateConfirmOpen ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Esto puede tardar hasta un minuto. No cierres esta página.</p> : null}
           {lastCheck?.context === returnContextRef.current ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{lastCheck.frame === checkFrame ? lastCheck.message : "Los datos cambiaron; vuelve a comprobar."}</p> : null}
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {generatedReportMatchesCurrentRows ? <CheckCircle2 className="size-4 text-emerald-600" /> : <XCircle className="size-4 text-muted-foreground" />}
@@ -2296,9 +2304,10 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             <DialogHeader>
               <DialogTitle>{exportPendingRetryAvailable ? "Reintentar generación del informe" : canRegenerateReport ? "Regenerar informe actualizado" : "Generar informe de rendición"}</DialogTitle>
               <DialogDescription>
-                Al {exportPendingRetryAvailable ? "reintentar la generación" : canRegenerateReport ? "regenerar el informe actualizado" : "generar el informe"} se bloqueará los comprobantes, documentos y filas de esta rendición. Solo podrán editarse nuevamente si el informe es observado/reabierto o si la generación falla.
+                Al {exportPendingRetryAvailable ? "reintentar la generación" : canRegenerateReport ? "regenerar el informe actualizado" : "generar el informe"} se bloquearán los comprobantes, documentos y filas de esta rendición. Solo podrán editarse nuevamente si el informe es observado/reabierto o si la generación falla.
               </DialogDescription>
             </DialogHeader>
+            {isSlowActionRunning ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Esto puede tardar hasta un minuto. No cierres esta página.</p> : null}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsGenerateConfirmOpen(false)} disabled={actions.isLoading}>Cancelar</Button>
               <Button type="button" onClick={() => void confirmGenerate()} disabled={areMutationActionsBlocked || !canUseGenerationAction}>{areMutationActionsBlocked ? "Verificando estado..." : `Sí, ${generationButtonLabel.toLowerCase()}`}</Button>
