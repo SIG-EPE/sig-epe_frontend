@@ -120,7 +120,9 @@ export interface UseRequestsOptions {
   enabled?: boolean;
 }
 
-export const RENDITION_ACTION_TIMEOUT_MS = 30_000;
+// Adding a row and generating the report run long single transactions on the server;
+// past this wait the result is reported as uncertain and reconciled, never as success.
+export const RENDITION_ACTION_TIMEOUT_MS = 60_000;
 
 export class RenditionActionTimeoutError extends Error {
   constructor() {

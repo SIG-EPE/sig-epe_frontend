@@ -1889,11 +1889,13 @@ export function RequestDocumentsCard({
     } finally {
       // Cancelar no deshace PATCH: reconciliar aun con signal abortado si sigue abierto.
       if (tagOperationRef.current === controller && tagIdentity() === identity) {
-        await reconcilePoaTags();
-        if (tagOperationRef.current === controller) {
-          tagOperationRef.current = null;
-          setTaggingReceiptId(null);
-        }
+        // The last PATCH has returned, so «Guardando POA...» ends here and the reads run in the
+        // background. reconcilingTags keeps the POA actions and «Confirmar datos» disabled, and
+        // tagOperationRef keeps another batch out, until the reads answer.
+        const reconciliation = reconcilePoaTags();
+        setTaggingReceiptId(null);
+        await reconciliation;
+        if (tagOperationRef.current === controller) tagOperationRef.current = null;
       }
     }
   }
@@ -2915,7 +2917,8 @@ export function RequestDocumentsCard({
                       size="sm"
                       className="min-h-11 min-w-11 max-w-full w-full sm:w-auto"
                       onClick={() => openReceiptConfirm(receiptReview)}
-                      disabled={confirmingReceipt}
+                      // Same guard as openReceiptConfirm: a POA save and its reads come first.
+                      disabled={confirmingReceipt || Boolean(taggingReceiptId) || reconcilingTags}
                     >
                       {confirmingReceipt ? "Confirmando..." : "Confirmar datos"}
                     </Button>

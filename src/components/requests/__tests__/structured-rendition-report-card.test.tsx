@@ -1808,6 +1808,62 @@ describe("StructuredRenditionReportCard", () => {
     expect(mocks.generateReport).not.toHaveBeenCalled();
   });
 
+  describe("a slow «Agregar al informe»", () => {
+    const slowAddNotice = "Esto puede tardar hasta un minuto. No cierres esta página.";
+
+    function renderPendingAdd() {
+      mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, rows: [], totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1"] }, allocation_coverage: [] });
+      mocks.receipts = [makeReceiptReview({ receipt: { ...makeReceiptReview().receipt, confirmed_by_id: "user-1", confirmed_at: "2026-06-02T12:00:00.000Z" } })];
+      const add = createDeferred<RequestRenditionRow>();
+      mocks.addReceiptRow.mockReturnValueOnce(add.promise);
+      render(<StructuredRenditionReportCard request={makeRequest()} />);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(screen.getByRole("button", { name: "Agregar al informe" }));
+      return add;
+    }
+
+    async function advance(ms: number) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    }
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("waits 60 seconds before the request is treated as uncertain", async () => {
+      const { RENDITION_ACTION_TIMEOUT_MS } = await vi.importActual<typeof import("@/hooks/use-requests")>("@/hooks/use-requests");
+      expect(RENDITION_ACTION_TIMEOUT_MS).toBe(60_000);
+    });
+
+    it("shows a polite progress notice after about 10 seconds and removes it when the add succeeds", async () => {
+      const add = renderPendingAdd();
+
+      await advance(9_900);
+      expect(screen.queryByText(slowAddNotice)).not.toBeInTheDocument();
+
+      await advance(100);
+      const notice = screen.getByText(slowAddNotice);
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("aria-live", "polite");
+
+      await act(async () => { add.resolve(makeRow()); });
+      expect(screen.queryByText(slowAddNotice)).not.toBeInTheDocument();
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Comprobante agregado al informe");
+    });
+
+    it("drops the notice and still reconciles without claiming success when the add times out", async () => {
+      const add = renderPendingAdd();
+      await advance(10_000);
+      expect(screen.getByText(slowAddNotice)).toBeInTheDocument();
+
+      await act(async () => { add.reject(Object.assign(new Error("timeout"), { name: "RenditionActionTimeoutError" })); });
+
+      expect(screen.queryByText(slowAddNotice)).not.toBeInTheDocument();
+      expect(mocks.refetchReportOrThrow).toHaveBeenCalledTimes(1);
+      expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/resultado es incierto/i));
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      expect(mocks.addReceiptRow).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("mantiene add individual, add seleccionados y generate bloqueados mientras el refetch está pendiente", async () => {
     const refetch = createDeferred<void>();
     mocks.documents = [makeDocument({ id: "document-2", request_allocation_id: "allocation-1" })];

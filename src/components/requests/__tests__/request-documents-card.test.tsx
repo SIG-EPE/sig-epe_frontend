@@ -1551,6 +1551,75 @@ describe("RequestDocumentsCard", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  describe("POA save while its reconcile reads are pending", () => {
+    const savedNotice = "POA asignada. Revisa y confirma nuevamente los datos antes de incluirlos en el informe.";
+
+    async function startPoaSave() {
+      const user = userEvent.setup();
+      const document = makeDocument({ document_category: "RECEIPT", scope_type: "REQUEST" });
+      let review = makeReceiptReview();
+      review.receipt.request_allocation_id = "alloc-1";
+      const patch = createDeferred<void>();
+      const reconcile = createDeferred<RequestRenditionReport | undefined>();
+      let holdReconcile = false;
+      vi.mocked(api.get).mockImplementation(async (path) => path.endsWith("/receipts") ? [review] : [document]);
+      vi.mocked(api.patch).mockImplementation(async () => {
+        await patch.promise;
+        review = { ...review, receipt: { ...review.receipt, request_allocation_id: "alloc-2" } };
+        return review;
+      });
+      const resource = makeTagReportResource({
+        refetchOrThrow: vi.fn(() => holdReconcile ? reconcile.promise : Promise.resolve(undefined)),
+      });
+      render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, allocations: [makeAllocation(), makeAllocation({ id: "alloc-2" })] })}
+        reportResource={resource} />);
+      const selector = await screen.findByRole("combobox", { name: "POA de Sustento.pdf" });
+      await waitFor(() => expect(selector).toBeEnabled());
+      await user.click(selector);
+      await user.click(screen.getByRole("option", { name: /Línea 2:/ }));
+      holdReconcile = true;
+      await user.click(screen.getByRole("button", { name: "Guardar POA de Sustento.pdf" }));
+      expect(await screen.findByText("Guardando POA...")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Confirmar datos" })).toBeDisabled();
+      return { patch, reconcile };
+    }
+
+    function expectPoaActionsUnavailable() {
+      expect(screen.queryByText("Guardando POA...")).not.toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "POA de Sustento.pdf" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Guardar POA de Sustento.pdf" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "Seleccionar Sustento.pdf para asignar POA" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Confirmar datos" })).toBeDisabled();
+    }
+
+    it("clears «Guardando POA...» when the PATCH returns and keeps the receipt's actions disabled until the reads answer", async () => {
+      const { patch, reconcile } = await startPoaSave();
+
+      await act(async () => { patch.resolve(); });
+      await waitFor(() => expect(screen.queryByText("Guardando POA...")).not.toBeInTheDocument());
+      expectPoaActionsUnavailable();
+      expect(screen.queryByText(savedNotice)).not.toBeInTheDocument();
+      expect(api.patch).toHaveBeenCalledTimes(1);
+
+      await act(async () => { reconcile.resolve(undefined); });
+      expect(await screen.findByText(savedNotice)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Confirmar datos" })).toBeEnabled();
+      await waitFor(() => expect(screen.getByRole("combobox", { name: "POA de Sustento.pdf" })).toBeEnabled());
+    });
+
+    it("keeps the refresh error visible when the reconcile reads fail after the PATCH", async () => {
+      const { patch, reconcile } = await startPoaSave();
+
+      await act(async () => { patch.resolve(); });
+      await waitFor(() => expect(screen.queryByText("Guardando POA...")).not.toBeInTheDocument());
+      expectPoaActionsUnavailable();
+
+      await act(async () => { reconcile.reject(new Error("read failed")); });
+      expect(await screen.findByText("No se pudo verificar el resultado. Actualiza antes de reintentar.")).toHaveAttribute("role", "alert");
+      expect(screen.queryByText(savedNotice)).not.toBeInTheDocument();
+    });
+  });
+
   it.each(["missing", "pending", "processing-extraction", "included-receipt", "included-document", "legacy", "readonly", "unknown-report", "report-error", "paid", "exported", "currency", "unauthorized"])(
     "individual POA tagging blocks %s without a mutation", async (guard) => {
       const review = makeReceiptReview();

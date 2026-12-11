@@ -162,6 +162,10 @@ const MUTATION_RECONCILIATION_STATUS = {
 
 type MutationReconciliationStatus = (typeof MUTATION_RECONCILIATION_STATUS)[keyof typeof MUTATION_RECONCILIATION_STATUS];
 
+// Adding a row can take most of RENDITION_ACTION_TIMEOUT_MS on the server; after this wait the
+// screen says so, so the person does not leave while the row is still being written.
+const SLOW_RECEIPT_ADD_NOTICE_DELAY_MS = 10_000;
+
 interface BulkReceiptAddResult {
   status: BulkReceiptAddStatus;
   message?: string;
@@ -589,6 +593,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const [bulkReceiptResults, setBulkReceiptResults] = useState<Record<string, BulkReceiptAddResult>>({});
   const [bulkReceiptProgress, setBulkReceiptProgress] = useState<{ completed: number; total: number; failed: number } | null>(null);
   const [isBulkAddingReceipts, setIsBulkAddingReceipts] = useState(false);
+  const [isReceiptAddSlow, setIsReceiptAddSlow] = useState(false);
   const [mutationReconciliationStatus, setMutationReconciliationStatus] = useState<MutationReconciliationStatus>(MUTATION_RECONCILIATION_STATUS.IDLE);
   const [lineReturnForms, setLineReturnForms] = useState<Record<string, LineReturnFormState>>({});
   const [openLineReturnForms, setOpenLineReturnForms] = useState<Set<string>>(() => new Set());
@@ -1310,6 +1315,17 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const handleUpdateRow = () => deferRefundReads(updateReportRow);
   const handleDeleteRow = () => deferRefundReads(deleteReportRow);
 
+  // The notice covers only the request: once it settles, the success or uncertain path takes over.
+  async function addReceiptRowWithSlowNotice(receiptId: string, allocationId: string): Promise<RequestRenditionRow> {
+    const slowNoticeTimer = setTimeout(() => setIsReceiptAddSlow(true), SLOW_RECEIPT_ADD_NOTICE_DELAY_MS);
+    try {
+      return await actions.addReceiptRow(request.id, receiptId, allocationId);
+    } finally {
+      clearTimeout(slowNoticeTimer);
+      setIsReceiptAddSlow(false);
+    }
+  }
+
   async function addReceiptRowToReport(receiptReview: RequestReceiptReview): Promise<void> {
     if (!isReportEditable || areMutationActionsBlocked) return;
     if (!receiptReview.receipt.confirmed_at) {
@@ -1322,7 +1338,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       return;
     }
     try {
-      const row = await actions.addReceiptRow(request.id, receiptReview.receipt.id, allocationId);
+      const row = await addReceiptRowWithSlowNotice(receiptReview.receipt.id, allocationId);
       reportState.upsertReportRow?.(row);
       await reconcileKnownMutation(refreshReportAndReceiptsForReconciliation, "Comprobante agregado al informe");
     } catch (error) {
@@ -2204,6 +2220,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
               </div>
             ) : null}
           </div>
+          {isReceiptAddSlow ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Esto puede tardar hasta un minuto. No cierres esta página.</p> : null}
           {lastCheck?.context === returnContextRef.current ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{lastCheck.frame === checkFrame ? lastCheck.message : "Los datos cambiaron; vuelve a comprobar."}</p> : null}
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {generatedReportMatchesCurrentRows ? <CheckCircle2 className="size-4 text-emerald-600" /> : <XCircle className="size-4 text-muted-foreground" />}
