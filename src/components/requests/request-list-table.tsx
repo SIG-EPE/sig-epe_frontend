@@ -250,8 +250,9 @@ export function RequestListTable({
   // GIOF inboxes can hold ~100 rows: keep the header, the horizontal scrollbar
   // and the row actions on screen. The requester list keeps the page flow.
   const headClass = operationalContext ? TABLE_STICKY_HEAD : undefined;
-  const actionsHeadClass = operationalContext ? TABLE_STICKY_END_HEAD : undefined;
-  const actionsCellClass = operationalContext ? TABLE_STICKY_END_CELL : undefined;
+  // Row actions stay on screen in every view, even when the table scrolls sideways.
+  const actionsHeadClass = TABLE_STICKY_END_HEAD;
+  const actionsCellClass = TABLE_STICKY_END_CELL;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -265,7 +266,6 @@ export function RequestListTable({
             )}
             <TableHead className={headClass}>Código</TableHead>
             <TableHead className={headClass}>Tipo</TableHead>
-            <TableHead className={cn(headClass, "max-w-48")}>Registrado por</TableHead>
             <TableHead className={cn(headClass, "max-w-56")}>A nombre de</TableHead>
             <TableHead className={headClass}>Estado</TableHead>
              {operationalContext && showAssignment && <TableHead className={headClass}>Asignación</TableHead>}
@@ -407,11 +407,8 @@ export function RequestListTable({
                 <TableCell className="font-medium whitespace-nowrap">
                   {request.request_code ?? request.sequential_number ?? "—"}
                 </TableCell>
-                <TableCell className="whitespace-nowrap">
+                <TableCell className="min-w-24">
                   {REQUEST_TYPE_LABELS[request.request_type]}
-                </TableCell>
-                <TableCell className="max-w-48 truncate">
-                  {createdBy}
                 </TableCell>
                 <TableCell className="max-w-56">
                   <div className="flex flex-col">
@@ -420,6 +417,9 @@ export function RequestListTable({
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {registeredPartyDocument}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      Registrado por: {createdBy}
                     </span>
                   </div>
                 </TableCell>
@@ -455,7 +455,7 @@ export function RequestListTable({
                     />
                   </TableCell>
                 )}
-                <TableCell className="min-w-64 max-w-md align-top">
+                <TableCell className="min-w-44 max-w-md align-top">
                   <div className="space-y-1 text-sm">
                     {allocationCount > 1 ? (
                       <details

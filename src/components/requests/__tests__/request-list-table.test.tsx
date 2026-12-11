@@ -408,7 +408,7 @@ describe("RequestListTable", () => {
     expect(screen.getByText("Modificación")).toBeInTheDocument();
   });
 
-  it("muestra Registrado por y A nombre de sin mezclar sujetos", () => {
+  it("muestra Registrado por dentro de A nombre de sin mezclar sujetos", () => {
     render(
       <RequestListTable
         requests={[makeRequest({
@@ -423,9 +423,10 @@ describe("RequestListTable", () => {
       />,
     );
 
-    expect(screen.getByRole("columnheader", { name: "Registrado por" })).toBeInTheDocument();
+    // One column for both subjects keeps the table within a laptop screen.
+    expect(screen.queryByRole("columnheader", { name: "Registrado por" })).not.toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "A nombre de" })).toBeInTheDocument();
-    expect(screen.getByText("Steve Registrante")).toBeInTheDocument();
+    expect(screen.getByText("Registrado por: Steve Registrante")).toBeInTheDocument();
     expect(screen.getByText("María Responsable")).toBeInTheDocument();
     expect(screen.getByText("DNI 12345678")).toBeInTheDocument();
   });
@@ -439,7 +440,7 @@ describe("RequestListTable", () => {
       />,
     );
 
-    expect(screen.getByText("Ana Registrante")).toBeInTheDocument();
+    expect(screen.getByText("Registrado por: Ana Registrante")).toBeInTheDocument();
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
   });
 

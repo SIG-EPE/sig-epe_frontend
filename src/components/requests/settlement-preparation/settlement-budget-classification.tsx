@@ -73,12 +73,13 @@ export function SettlementBudgetClassification({ report, allocationLabels = {}, 
       ) : null}
       {hasClassification && report ? (
         <div className="max-w-full overflow-x-auto rounded-md border" role="region" aria-label="Clasificación por línea POA" tabIndex={0}>
-          <table className="w-full min-w-[64rem] table-fixed text-left text-xs">
+          {/* 8rem per column: it fits the rendition card and only scrolls when a line has many classifications. */}
+          <table className="w-full table-fixed text-left text-xs" style={{ minWidth: `${(columns.length + 1) * 8}rem` }}>
             <caption className="sr-only">Detalle presupuestal por línea POA. Los datos no informados se muestran con un guion.</caption>
             <thead className="bg-muted/30">
               <tr>
-                <th scope="col" className="w-48 p-3 font-medium">Línea POA</th>
-                {columns.map((label) => <th key={label} scope="col" className="w-48 p-3 font-medium">{label}</th>)}
+                <th scope="col" className="p-3 font-medium">Línea POA</th>
+                {columns.map((label) => <th key={label} scope="col" className="p-3 font-medium">{label}</th>)}
               </tr>
             </thead>
             <tbody>

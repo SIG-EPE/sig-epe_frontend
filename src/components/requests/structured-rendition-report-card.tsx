@@ -17,7 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TABLE_STICKY_END_CELL, TABLE_STICKY_END_HEAD, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canDeclareRenditionZeroExpense, useRequestDocuments, useRequestReceiptReviews, useRequestRenditionReport, useRequestRenditionReportActions } from "@/hooks/use-requests";
@@ -2175,7 +2175,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
             <p className="rounded-md border p-4 text-sm text-muted-foreground">Aún no hay comprobantes agregados al informe.</p>
           ) : (
             <Table>
-              <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Proveedor</TableHead><TableHead>Comprobante</TableHead><TableHead>Detalle</TableHead><TableHead>Línea POA</TableHead><TableHead>Sustento</TableHead><TableHead>Monto</TableHead><TableHead>Origen</TableHead>{hasRowActions ? <TableHead>Acciones</TableHead> : null}</TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Proveedor</TableHead><TableHead>Comprobante</TableHead><TableHead>Detalle</TableHead><TableHead>Línea POA</TableHead><TableHead>Sustento</TableHead><TableHead>Monto</TableHead><TableHead>Origen</TableHead>{hasRowActions ? <TableHead className={TABLE_STICKY_END_HEAD}>Acciones</TableHead> : null}</TableRow></TableHeader>
               <TableBody>
                 {rows.map((row) => {
                   const allocationOption = allocationOptions.find((option) => option.id === row.request_allocation_id) ?? null;
@@ -2191,7 +2191,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
                       <TableCell>{formatRequestCurrency(row.amount, row.currency)}</TableCell>
                       <TableCell><Badge variant="outline">{getRowSourceLabel(row)}</Badge></TableCell>
                       {hasRowActions ? (
-                        <TableCell>
+                        <TableCell className={TABLE_STICKY_END_CELL}>
                           {rowSource(row) ? <div className="flex flex-col gap-2">
                             <Button type="button" variant="outline" size="sm" disabled={areMutationActionsBlocked || !onEditReceiptSource} onClick={() => {
                               const source = rowSource(row);

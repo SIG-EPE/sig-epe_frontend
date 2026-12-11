@@ -80,7 +80,7 @@ export function GlobalRefundSourceTable({ rows, baseline, disabled, moneyDisable
     onChange(rows.map(row => row.id === selectedRow.id ? { ...row, document_ids: documentIds } : row), nextEvidence);
   }
   return <div id="global-refund-distribution" tabIndex={-1} className="space-y-3">
-    <Table className="min-w-[850px] text-left">
+    <Table className="text-left">
       <TableCaption className="text-left">Distribución de la devolución por fuente original</TableCaption>
       <TableHeader><TableRow>{["POA / UO original", "Disponible", "Importe asignado", "Justificación", "Constancias"].map(label => <TableHead key={label} className="px-3 py-2 text-left align-top whitespace-nowrap">{label}</TableHead>)}</TableRow></TableHeader>
       <TableBody>{baseline.sources.map((source, index) => {
@@ -110,7 +110,7 @@ export function GlobalRefundSourceTable({ rows, baseline, disabled, moneyDisable
         const generalCount = rows.reduce((total, row) => total + row.document_ids.filter(id => refundDocumentCoverage(evidence, row.id, id).scope === "GLOBAL").length, 0);
         const specificCount = rows.reduce((total, row) => total + row.document_ids.filter(id => { const coverage = refundDocumentCoverage(evidence, row.id, id); return coverage.scope === "SPECIFIC" && coverage.source_allocation_ids.includes(source.source_allocation_id); }).length, 0);
         return <TableRow key={source.source_allocation_id} className="align-top">
-          <TableCell className="px-3 py-2 align-top min-w-48 max-w-72 whitespace-normal"><p className="break-words text-sm font-medium">{refundSourceLabel(source, index)}</p><p className="text-xs text-muted-foreground">{sourceUnitLabels?.[source.org_unit_id] || "Unidad de origen"}</p>
+          <TableCell className="px-3 py-2 align-top min-w-40 max-w-72 whitespace-normal"><p className="break-words text-sm font-medium">{refundSourceLabel(source, index)}</p><p className="text-xs text-muted-foreground">{sourceUnitLabels?.[source.org_unit_id] || "Unidad de origen"}</p>
             <details className="mt-1 text-xs text-muted-foreground"><summary className="cursor-pointer">Ver origen</summary>Pagado {currency} {source.original_amount}{source.original_amount_pen !== null ? `; valoración original PEN ${source.original_amount_pen}` : ""}</details></TableCell>
           <TableCell className="px-3 py-2 align-top min-w-32 tabular-nums">{cap === null ? "Por verificar" : `${currency} ${refundDecimal(cap)}`}</TableCell>
           <TableCell className="px-3 py-2 align-top min-w-40"><div className="flex flex-col items-start gap-1">{rows.length > 1 ? <p className="tabular-nums">{value === "" ? "Pendiente" : `${currency} ${value}`}</p> : <Input id={index === 0 ? "global-refund-first-amount" : undefined} aria-label={`Importe asignado ${source.line_code || index + 1}`} inputMode="decimal" value={value} disabled={moneyDisabled || !first || cap === BigInt(0) && !splitFor(first)} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onBlur={() => setTouched(previous => ({ ...previous, [touchKey]: true }))} onChange={event => first && onSplit(first, source, event.target.value)} />}

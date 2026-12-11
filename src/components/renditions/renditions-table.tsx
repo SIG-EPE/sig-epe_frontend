@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { QueueTableRowsSkeleton } from "@/components/performance/route-skeletons";
 import {
+  TABLE_STICKY_END_CELL,
+  TABLE_STICKY_END_HEAD,
   Table,
   TableBody,
   TableCell,
@@ -93,7 +95,7 @@ export function RenditionsTable({
   const showsAssignmentSelection = effectiveBulkAssignmentMode !== undefined;
 
   return (
-    <div className="overflow-x-auto">
+    <div>
       <Table>
         <TableHeader>
           <TableRow>
@@ -109,7 +111,7 @@ export function RenditionsTable({
             <TableHead>Plazo</TableHead>
             <TableHead>Estado</TableHead>
             <TableHead>Asignación</TableHead>
-            <TableHead>Acciones</TableHead>
+            <TableHead className={TABLE_STICKY_END_HEAD}>Acciones</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -299,7 +301,7 @@ export function RenditionsTable({
                     />
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell className={TABLE_STICKY_END_CELL}>
                   <div className="flex min-w-40 w-full flex-col gap-2 [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:whitespace-normal [&_button]:py-2">
                     {row.giof_work?.requestId && refetchPoolQueue && (
                       <GiofOwnershipActions

@@ -771,12 +771,12 @@ describe("RequestsPage", () => {
     render(<RequestsPage />);
 
     expect(
-      screen.getByRole("columnheader", { name: "Registrado por" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("columnheader", { name: "Registrado por" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("columnheader", { name: "A nombre de" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Ana Paredes")).toBeInTheDocument();
+    expect(screen.getByText("Registrado por: Ana Paredes")).toBeInTheDocument();
     expect(screen.getByText("Beneficiario cuenta")).toBeInTheDocument();
   });
 
