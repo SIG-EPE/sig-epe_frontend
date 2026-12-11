@@ -1497,7 +1497,9 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       reportState.removeReportRow?.(rowToDelete.id);
       toast.success("Fila retirada del informe");
       setRowToDelete(null);
-      await Promise.all([refreshReportOnly(), receiptState.refetch({ background: true })]);
+      // The row is already gone on the server: a failed reload must not read as a failed removal.
+      await Promise.all([refreshReportOnly(), receiptState.refetch({ background: true })])
+        .catch(() => toast.warning("Fila retirada, pero no se pudo actualizar la vista. Recarga la página para ver el estado vigente."));
     } catch (error) {
       toast.error(getApiErrorMessage(error));
     }
@@ -1555,7 +1557,15 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
           toast.success("Validación del informe sin pendientes. No se ha enviado la rendición ni autenticado una transferencia bancaria.");
         }
       }
-      await reportState.refetchOrThrow({ background: true });
+      try {
+        await reportState.refetchOrThrow({ background: true });
+      } catch (refreshError) {
+        if (!isZeroSave) throw refreshError;
+        // The declaration is saved: keep it ticked instead of reverting to the stale report.
+        if (!isCurrent()) return;
+        toast.warning("Se guardó «Sin gasto», pero no se pudo actualizar el informe. Recarga la página para ver el estado vigente.");
+        return;
+      }
       if (!isCurrent()) return;
       if (!isZeroSave && reportValidationFrameRef.current !== checkedReportFrame) return;
       setZeroSelection(null);

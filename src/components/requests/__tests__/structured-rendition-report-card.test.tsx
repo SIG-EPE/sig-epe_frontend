@@ -463,6 +463,19 @@ describe("StructuredRenditionReportCard", () => {
     await waitFor(() => expect(mocks.refetchReceipts).toHaveBeenCalled());
   });
 
+  it("a failed reload after removing a row does not report the removal as failed", async () => {
+    mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()];
+    mocks.receipts = [coherentSourceReceipt()];
+    mocks.deleteRow.mockResolvedValue(undefined);
+    mocks.refetchReceipts.mockRejectedValueOnce(new Error("network"));
+    render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Excluir del informe" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Excluir fila del informe" })).getByRole("button", { name: "Excluir del informe" }));
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith("Fila retirada, pero no se pudo actualizar la vista. Recarga la página para ver el estado vigente."));
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Fila retirada del informe");
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
   it("manual rows keep the «Quitar» wording for their removal dialog", async () => {
     mocks.report = makeReport({ status: "DRAFT" }); mocks.documents = [makeDocument()]; mocks.receipts = [];
     render(<StructuredRenditionReportCard request={makeRequest()} onEditReceiptSource={vi.fn()} />);
@@ -500,6 +513,18 @@ describe("StructuredRenditionReportCard", () => {
       expect(mocks.validateReport).toHaveBeenCalledWith("request-1", { zero_expense_allocation_ids: ["allocation-1"] }, request);
       await waitFor(() => expect(mocks.refetchReportOrThrow).toHaveBeenCalledWith({ background: true }));
       expect(screen.queryByText(/pendiente de validar/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a saved «Sin gasto» ticked when only the reload afterwards fails", async () => {
+      mocks.canDeclareZero = true; mocks.report = zeroReport(); mocks.documents = []; mocks.receipts = [];
+      mocks.validateReport.mockResolvedValue({ ready: true, blockers: [] });
+      mocks.refetchReportOrThrow.mockRejectedValueOnce(new Error("network"));
+      render(<StructuredRenditionReportCard request={makeRequest({ allocations: [makeAllocation()] })} />);
+      const [box] = await enabledZeroBoxes(1);
+      fireEvent.click(box);
+      await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledWith("Se guardó «Sin gasto», pero no se pudo actualizar el informe. Recarga la página para ver el estado vigente."));
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(screen.getByRole("checkbox", { name: /Sin gasto en esta POA/ })).toBeChecked();
     });
 
     it("unticking sends the remaining set, which may be empty", async () => {
