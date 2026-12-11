@@ -60,6 +60,17 @@ describe("«Sin gasto en esta POA» for the requester who owns the rendition", (
     expect(canDeclareRenditionZeroExpense(owned(status))).toBe(false);
   });
 
+  // The server lets an administrator who owns the rendition declare it like any owner.
+  it("a system administrator who owns the rendition can declare while it is a draft", () => {
+    actor("owner-1", "ADMIN_SISTEMA");
+    expect(canDeclareRenditionZeroExpense(owned("DRAFT"))).toBe(true);
+  });
+
+  it("a system administrator cannot declare on someone else's rendition", () => {
+    actor("admin-1", "ADMIN_SISTEMA");
+    expect(canDeclareRenditionZeroExpense(owned("DRAFT"))).toBe(false);
+  });
+
   it("a requester who does not own the rendition cannot declare", () => {
     actor("someone-else", "SOLICITANTE_EPE");
     expect(canDeclareRenditionZeroExpense(owned("DRAFT"))).toBe(false);

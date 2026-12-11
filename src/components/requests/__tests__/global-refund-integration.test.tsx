@@ -202,7 +202,8 @@ describe("C2a real structured card gateway", () => {
   ))("owner $role/$status can edit with assigned=$assigned and no operative lease", ({ status, role, assigned }) => {
     actor("owner", role); mocks.data = emptyRefund(); mocks.report!.status = status; mocks.report!.allocation_coverage = [];
     const ownRequest = { ...request(), status, giof_work: assigned ? assignedWork() : undefined };
-    expect(canDeclareRenditionZeroExpense(ownRequest)).toBe(false);
+    // An administrator who owns the rendition declares like any owner; a GIOF owner still needs the lease.
+    expect(canDeclareRenditionZeroExpense(ownRequest)).toBe(role === "ADMIN_SISTEMA");
     render(<StructuredRenditionReportCard request={ownRequest} />);
     expect(screen.getByRole("button", { name: "Justificación línea C" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Guardar devolución" })).toBeDisabled();
