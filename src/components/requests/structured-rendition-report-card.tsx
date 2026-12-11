@@ -836,8 +836,11 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       : ["Informe pendiente de generación: genera el Excel validado antes de enviar a revisión."];
   const readinessMessagesKey = readinessMessages.join("\n");
   const excessCoverageWarnings = (report?.allocation_coverage ?? []).filter((coverage) => Number(coverage.excess_amount ?? 0) > 0 && coverage.return_validation_status !== LINE_RETURN_VALIDATION_STATUS.MISSING_EXECUTION);
-  const refundStillOwed = globalRefundCurrent?.current_outcome === "RETURN"
-    || (report?.allocation_coverage ?? []).some((coverage) => Number(coverage.expected_return_amount ?? 0) > 0);
+  // Only a global refund pools the advance: with per-line refunds (legacy) no line covers another's excess.
+  const isLegacyRefund = globalRefund.data?.legacy_blocked === true
+    || Boolean(!globalRefundCurrent?.refund_id && lineBalanceCoverages.some(line => line.line_return));
+  const refundStillOwed = !isLegacyRefund && (globalRefundCurrent?.current_outcome === "RETURN"
+    || (report?.allocation_coverage ?? []).some((coverage) => Number(coverage.expected_return_amount ?? 0) > 0));
   const checklistItems: RenditionChecklistItem[] = [
     ...(checklistBlockers.length > 0
       ? checklistBlockers.map((blocker, index): RenditionChecklistItem => ({
@@ -1017,7 +1020,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
       loading: !financeKnown && !globalRefund.error, error: globalRefund.error, known: financeKnown,
       coherent: Boolean(canonicalPrincipal !== null && globalRefundCurrent?.source_fingerprint && globalRefundCurrent.accepted_rows_coherent
         && globalRefundCurrent.coherence.accepted_rows_coherent && globalRefundCurrent.coherence.state === "COHERENT"),
-      legacyBlocked: globalRefund.data?.legacy_blocked === true || Boolean(!globalRefundCurrent?.refund_id && lineBalanceCoverages.some(line => line.line_return)),
+      legacyBlocked: isLegacyRefund,
       reconciliationRequired: globalRefund.data?.reconciliation_required === true,
       noRefundRequired: hasKnownNoRefund(globalRefundCurrent), refundNotOwed: isRefundNotOwed(globalRefundCurrent),
       required: globalRefundCurrent?.required ?? null,

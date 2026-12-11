@@ -1419,6 +1419,23 @@ describe("StructuredRenditionReportCard", () => {
       expect(screen.queryByText(/No requiere constancia de devolución/)).not.toBeInTheDocument();
     });
 
+    // Per-line refunds (legacy): each line returns its own balance, so no line covers another.
+    it("keeps the per-line wording in legacy mode, even when another line owes a refund", () => {
+      mocks.globalData = { ...exactRead(), legacy_blocked: true, legacy_references: [] };
+      mocks.report = makeReport({ ...mocks.report!, allocation_coverage: [
+        { request_allocation_id: "allocation-1", request_allocation_label: "Línea 1: AGT-POA2026-041 · Viáticos", line_code: "AGT-POA2026-041",
+          planned_amount: 100, row_total_amount: 70, paid_base_amount: 100, rendered_amount: 70, expected_return_amount: 30, returned_amount: 0,
+          excess_amount: 0, row_count: 1, has_rows: true, line_return: null, return_validation_status: LINE_RETURN_VALIDATION_STATUS.MISSING },
+        { request_allocation_id: "allocation-2", request_allocation_label: "Línea 2: AGT-POA2026-042 · Pasajes", line_code: "AGT-POA2026-042",
+          planned_amount: 40, row_total_amount: 60, paid_base_amount: 40, rendered_amount: 60, expected_return_amount: 0, returned_amount: 0,
+          excess_amount: 20, row_count: 1, has_rows: true, line_return: null, return_validation_status: LINE_RETURN_VALIDATION_STATUS.EXCESS },
+      ] });
+      render(<StructuredRenditionReportCard request={makeRequest()} />);
+      expect(screen.getAllByText("Exceso rendido para revisión GIOF").length).toBeGreaterThan(0);
+      expect(screen.getByText(/No requiere constancia de devolución/i)).toBeInTheDocument();
+      expect(screen.queryByText(/se cubrió con el saldo de otras líneas/)).not.toBeInTheDocument();
+    });
+
     it("shows the same warning to a GIOF viewer in process mode", () => {
       withExcessLine();
       const actor = useAuthStore.getState().user!;
