@@ -971,7 +971,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     && !documentsState.error && !documentsState.isLoading && !documentsState.isRefreshing
     && reportReadiness.returnRegistered;
   const returnGuidance = globalRefundScope
-    ? "La devolución se registra una sola vez en «Devolución global», con sus operaciones bancarias. Repartirla entre líneas POA no la suma dos veces."
+    ? "La devolución se registra una sola vez en «Devolución general del anticipo», con sus operaciones bancarias. Repartirla entre líneas POA no la suma dos veces."
     : !globalPreview
     ? "Valida informe para determinar devolución total. Los saldos por línea no determinan automáticamente una devolución ni una constancia requerida."
     : globalPreview.outcome === REXAN_OUTCOME.DEVOLUCION

@@ -2928,7 +2928,7 @@ describe("StructuredRenditionReportCard", () => {
     await user.click(screen.getByRole("button", { name: "Comprobar pendientes del informe" }));
 
     expect(await screen.findByText("Devolución requerida")).toBeInTheDocument();
-    expect(within(screen.getByTestId("rendition-readiness-checklist")).getByText(/La devolución general se consulta como operaciones bancarias/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("rendition-readiness-checklist")).getByText(/La devolución se registra una sola vez en «Devolución general del anticipo»/)).toBeInTheDocument();
     expect(mocks.validateReport).toHaveBeenCalledWith("request-1");
     expect(mocks.upsertLineReturn).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();

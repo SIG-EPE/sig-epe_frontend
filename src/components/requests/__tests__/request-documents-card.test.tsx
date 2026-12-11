@@ -4016,7 +4016,7 @@ describe("RequestDocumentsCard", () => {
       expect(screen.queryByText(/No incluye el comprobante en el informe|POA asignada.*informe/)).not.toBeInTheDocument();
       expect(screen.queryByRole("combobox", { name: /POA de/ })).not.toBeInTheDocument();
     } else if (state === "missing") {
-      expect(screen.getByText("Asigna la POA y confirma los datos del comprobante, en el orden que prefieras. Esto no lo agrega al informe.")).toBeInTheDocument();
+      expect(screen.getByText("Asigna la POA y luego confirma los datos del comprobante. Si cambias la POA después de confirmar, tendrás que confirmar de nuevo. Esto no lo agrega al informe.")).toBeInTheDocument();
       expect(screen.queryByText(/Asigna la POA antes de revisar y confirmar/)).not.toBeInTheDocument();
     }
     expect(api.post).not.toHaveBeenCalled();
