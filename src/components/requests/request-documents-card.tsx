@@ -778,6 +778,9 @@ const RECEIPT_DOCUMENT_CATEGORIES = new Set<string>([
   REQUEST_DOCUMENT_CATEGORY.CASH_RECEIPT,
 ]);
 
+// A refund proof uploaded as an expense would count as spending; its file name usually says what it is.
+const RETURN_PROOF_FILE_NAME = /devoluci[oó]n|reintegro/i;
+
 function isFiscalReceiptDocument(document: RequestDocument): boolean {
   return RECEIPT_DOCUMENT_CATEGORIES.has(document.document_category);
 }
@@ -1290,6 +1293,7 @@ export function RequestDocumentsCard({
   );
   const [file, setFile] = useState<File | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [returnProofLookalikes, setReturnProofLookalikes] = useState<string[]>([]);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [otherDisplayName, setOtherDisplayName] = useState("");
@@ -2024,6 +2028,9 @@ export function RequestDocumentsCard({
     setFile(selectedFiles[0] ?? null);
     setSuccessMessage(null);
     if (selectedFiles.length === 0) return;
+    // Only a rendition has refund proofs to mistake for a receipt.
+    setReturnProofLookalikes(isAdvanceSettlement && category && RECEIPT_DOCUMENT_CATEGORIES.has(category)
+      ? selectedFiles.map((selectedFile) => selectedFile.name).filter((name) => RETURN_PROOF_FILE_NAME.test(name)) : []);
     if (!category) {
       setValidationError("Selecciona una categoría para adjuntar documentos.");
       return;
@@ -2050,6 +2057,7 @@ export function RequestDocumentsCard({
 
   function applyUploadContextChange(change: PendingUploadContextChange): void {
     uploadQueue.reset();
+    setReturnProofLookalikes([]);
     setOtherQueueDrafts([]);
     if (change.kind === UPLOAD_CONTEXT_CHANGE_KIND.CATEGORY) {
       const nextCategory = change.value as RequestDocumentCategory;
@@ -3902,6 +3910,13 @@ export function RequestDocumentsCard({
                       Máximo 10 MB por archivo. Formatos permitidos:{" "}
                       {acceptedFormatsLabel}. Máximo 20 archivos por tanda.
                     </p>
+                    {returnProofLookalikes.length > 0 ? (
+                      <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+                        {returnProofLookalikes.map((name) => `«${name}»`).join(", ")}{" "}
+                        {returnProofLookalikes.length === 1 ? "parece una constancia de devolución. Si lo es, retírala" : "parecen constancias de devolución. Si lo son, retíralas"}{" "}
+                        de la cola y adjúntala{returnProofLookalikes.length === 1 ? "" : "s"} en «Constancias de devolución» de este paso: aquí solo van comprobantes de gasto.
+                      </p>
+                    ) : null}
                   </div>
                   {category === REQUEST_DOCUMENT_CATEGORY.OTHER && otherQueueDrafts.length > 0 ? (
                       <div ref={otherDraftsRef} className="order-last min-w-0 space-y-2 md:col-span-3">
