@@ -51,4 +51,24 @@ describe("App shell scroll", () => {
       expect($header[0].getBoundingClientRect().top, "header top").to.equal(0);
     });
   });
+
+  it("keeps the main area inside the screen when content is wider than it", () => {
+    cy.viewport(1280, 720);
+    cy.visit("/help");
+    cy.get("main > header", { timeout: 12000 }).should("be.visible");
+
+    // A wide table must scroll inside the content area; the shell must not grow past the screen.
+    cy.get("main > header").parent().children().last().then(($content) => {
+      const wide = $content[0].ownerDocument.createElement("div");
+      wide.style.width = "3000px";
+      wide.textContent = "Wide content";
+      $content[0].append(wide);
+    });
+
+    cy.window().then((win) => {
+      cy.get("main > header").parent().should(($main) => {
+        expect($main[0].getBoundingClientRect().right, "main right edge").to.be.at.most(win.innerWidth);
+      });
+    });
+  });
 });

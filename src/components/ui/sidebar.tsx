@@ -651,7 +651,9 @@ function SidebarInset({ className, ...props }: React.HTMLAttributes<HTMLElement>
   return (
     <main
       className={cn(
-        "relative flex min-h-0 flex-1 flex-col overflow-clip bg-background",
+        // min-w-0: overflow-clip is not a scroll container, so without it this flex item grows to its
+        // widest content and pushes wide tables off screen instead of letting them scroll.
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background",
         "peer-data-[variant=inset]:min-h-[calc(100svh-theme(spacing.4))] md:peer-data-[variant=inset]:m-2 md:peer-data-[state=collapsed]:peer-data-[variant=inset]:ml-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow",
         className,
       )}
