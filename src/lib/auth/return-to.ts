@@ -79,19 +79,21 @@ export function buildLoginPath(input: {
 
 // An explicit logout must not send the next user back to the previous user's page.
 // Single-use: the next login-path build consumes it, so involuntary loss keeps returnTo.
-let explicitLogoutPending = false;
+// It also expires: a logout that navigated straight to the login never consumes it,
+// and a later session expiry in the same tab must still keep returnTo.
+const EXPLICIT_LOGOUT_TTL_MS = 10_000;
+let explicitLogoutAt: number | null = null;
 
 export function markExplicitLogout(): void {
-  explicitLogoutPending = true;
+  explicitLogoutAt = Date.now();
 }
 
 export function buildLoginPathForCurrentLocation(
   reason?: string | null,
 ): string {
-  if (explicitLogoutPending) {
-    explicitLogoutPending = false;
-    return buildLoginPath({ returnTo: null, reason });
-  }
+  const explicitLogout = explicitLogoutAt !== null && Date.now() - explicitLogoutAt <= EXPLICIT_LOGOUT_TTL_MS;
+  explicitLogoutAt = null;
+  if (explicitLogout) return buildLoginPath({ returnTo: null, reason });
   const returnTo = typeof window === "undefined"
     ? null
     : `${window.location.pathname}${window.location.search}`;

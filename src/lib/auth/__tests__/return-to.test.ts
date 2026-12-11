@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildLoginPath,
@@ -95,5 +95,16 @@ describe("returnTo contract", () => {
     expect(buildLoginPathForCurrentLocation()).toBe("/login");
     // The marker is single-use: a later involuntary loss keeps returnTo.
     expect(buildLoginPathForCurrentLocation()).toBe("/login?returnTo=%2Frequests%2Fnew");
+  });
+
+  it("forgets an explicit logout the login path never consumed, so a later expiry keeps returnTo", async () => {
+    vi.useFakeTimers();
+    window.history.replaceState(null, "", "/requests/new");
+    try {
+      const { buildLoginPathForCurrentLocation, markExplicitLogout } = await import("@/lib/auth/return-to");
+      markExplicitLogout();
+      vi.advanceTimersByTime(60_000);
+      expect(buildLoginPathForCurrentLocation()).toBe("/login?returnTo=%2Frequests%2Fnew");
+    } finally { vi.useRealTimers(); }
   });
 });
