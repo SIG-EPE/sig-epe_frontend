@@ -318,17 +318,11 @@ describe("Tu avance panel", () => {
 });
 
 describe("rendition step 2: a refund proof picked as an expense receipt", () => {
-  function idleQueue(): RequestDocumentUploadQueueController {
-    const state = createRequestDocumentUploadQueueState();
-    return { state, items: state.items, summary: getRequestDocumentUploadQueueSummary(state), isRunning: false, isNavigationBlocked: false,
-      enqueue: vi.fn(), start: vi.fn(), pauseAfterCurrent: vi.fn(), resume: vi.fn(), retry: vi.fn(), retryFailed: vi.fn(),
-      remove: vi.fn(), minimize: vi.fn(), restore: vi.fn(), reset: vi.fn() };
-  }
   const pdf = (name: string) => new File(["x"], name, { type: "application/pdf" });
 
   it("warns that a file named like a refund proof belongs in the refund proofs section", async () => {
     serve(false);
-    render(<Card settlementStepLayout uploadQueue={idleQueue()} />);
+    render(<Card settlementStepLayout />);
     const heading = await screen.findByRole("heading", { name: "Sube tus comprobantes" });
     const uploader = heading.parentElement!.parentElement!;
     fireEvent.change(within(uploader).getByLabelText("Archivo"), { target: { files: [pdf("constancia-devolucion-g.pdf"), pdf("boleta-001.pdf")] } });
@@ -337,9 +331,20 @@ describe("rendition step 2: a refund proof picked as an expense receipt", () => 
     expect(warning).not.toHaveTextContent("boleta-001.pdf");
   });
 
+  it("drops the warning once the refund-proof lookalike leaves the queue", async () => {
+    serve(false);
+    render(<Card settlementStepLayout />);
+    const heading = await screen.findByRole("heading", { name: "Sube tus comprobantes" });
+    const uploader = heading.parentElement!.parentElement!;
+    fireEvent.change(within(uploader).getByLabelText("Archivo"), { target: { files: [pdf("constancia-devolucion-g.pdf"), pdf("boleta-001.pdf")] } });
+    expect(await within(uploader).findByText(/parece una constancia de devolución/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Retirar constancia-devolucion-g.pdf" }));
+    await waitFor(() => expect(within(uploader).queryByText(/parece una constancia de devolución/)).not.toBeInTheDocument());
+  });
+
   it("does not warn for ordinary expense receipts", async () => {
     serve(false);
-    render(<Card settlementStepLayout uploadQueue={idleQueue()} />);
+    render(<Card settlementStepLayout />);
     const heading = await screen.findByRole("heading", { name: "Sube tus comprobantes" });
     const uploader = heading.parentElement!.parentElement!;
     fireEvent.change(within(uploader).getByLabelText("Archivo"), { target: { files: [pdf("boleta-001.pdf"), pdf("factura-f001.pdf")] } });

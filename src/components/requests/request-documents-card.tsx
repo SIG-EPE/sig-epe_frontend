@@ -1306,7 +1306,6 @@ export function RequestDocumentsCard({
   );
   const [file, setFile] = useState<File | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [returnProofLookalikes, setReturnProofLookalikes] = useState<string[]>([]);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [otherDisplayName, setOtherDisplayName] = useState("");
@@ -1616,6 +1615,11 @@ export function RequestDocumentsCard({
   const queuedPendingItems = uploadQueue.items.filter(
     (item) => item.state === REQUEST_DOCUMENT_UPLOAD_FILE_STATE.QUEUED,
   );
+  // Only a rendition has refund proofs to mistake for a receipt; the warning follows the files still queued.
+  const returnProofLookalikes = isAdvanceSettlement
+    ? queuedPendingItems.filter((item) => RECEIPT_DOCUMENT_CATEGORIES.has(item.documentCategory) && RETURN_PROOF_FILE_NAME.test(item.file.name))
+      .map((item) => item.file.name)
+    : [];
   const uploadButtonDisabled =
     uploadActionsDisabled ||
     Boolean(validationError) ||
@@ -2041,9 +2045,6 @@ export function RequestDocumentsCard({
     setFile(selectedFiles[0] ?? null);
     setSuccessMessage(null);
     if (selectedFiles.length === 0) return;
-    // Only a rendition has refund proofs to mistake for a receipt.
-    setReturnProofLookalikes(isAdvanceSettlement && category && RECEIPT_DOCUMENT_CATEGORIES.has(category)
-      ? selectedFiles.map((selectedFile) => selectedFile.name).filter((name) => RETURN_PROOF_FILE_NAME.test(name)) : []);
     if (!category) {
       setValidationError("Selecciona una categoría para adjuntar documentos.");
       return;
@@ -2070,7 +2071,6 @@ export function RequestDocumentsCard({
 
   function applyUploadContextChange(change: PendingUploadContextChange): void {
     uploadQueue.reset();
-    setReturnProofLookalikes([]);
     setOtherQueueDrafts([]);
     if (change.kind === UPLOAD_CONTEXT_CHANGE_KIND.CATEGORY) {
       const nextCategory = change.value as RequestDocumentCategory;
