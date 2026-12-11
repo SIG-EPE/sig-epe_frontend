@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GlobalRefundSummary } from "@/components/requests/global-refund-summary";
@@ -12,8 +12,18 @@ const REFUND_WORDING = /depósito|operación bancaria|constancia|Total (requerid
 
 function renderSummary(data: GlobalRefundRead) {
   render(<GlobalRefundSummary data={data} error={null} loading={false} onRefresh={vi.fn()} />);
-  return screen.getByRole("region", { name: "Devolución global" });
+  return screen.getByRole("region", { name: "Devolución general del anticipo" });
 }
+
+describe("GlobalRefundSummary accessible name", () => {
+  it("names the region by its visible heading", () => {
+    render(<GlobalRefundSummary data={emptyRefund()} error={null} loading={false} onRefresh={vi.fn()} />);
+    const region = screen.getByRole("region", { name: "Devolución general del anticipo" });
+    const heading = within(region).getByRole("heading", { name: "Devolución general del anticipo" });
+    expect(region).toHaveAttribute("aria-labelledby", heading.id);
+    expect(screen.queryByRole("region", { name: "Devolución global" })).not.toBeInTheDocument();
+  });
+});
 
 describe("GlobalRefundSummary sin dinero por devolver", () => {
   it.each(["EXACT", "EXCESS"] as const)("%s muestra solo «No tienes que devolver dinero.»", (outcome) => {

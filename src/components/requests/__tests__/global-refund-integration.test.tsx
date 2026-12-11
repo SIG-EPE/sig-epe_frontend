@@ -94,7 +94,7 @@ describe("C2a real structured card gateway", () => {
   it("503 preserves report and old records read-only, never falls back to line writes or fake zeros", () => {
     mocks.error = "Configuración de devolución global pendiente. Los demás datos de la solicitud siguen disponibles.";
     render(<StructuredRenditionReportCard request={request()} />);
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     expect(summary).toHaveTextContent("Configuración de devolución global pendiente");
     expect(within(summary).getAllByText("Pendiente de lectura")).toHaveLength(3);
     expect(screen.getByRole("region", { name: "Resumen del informe" })).toHaveTextContent("190");
@@ -120,7 +120,7 @@ describe("C2a real structured card gateway", () => {
       blockers: ["GLOBAL_REFUND_OVER_REGISTERED"], accepted_rows_coherent: true, coherence: { state: "COHERENT", accepted_rows_coherent: true, rows: [] },
       can_finalize: false, can_generate_report: false, can_send: false, export_blocker: "GLOBAL_REFUND_NOT_READY" };
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveTextContent("Operación 1");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveTextContent("Operación 1");
     expect(screen.getByText(/no se descartan ni se reducen/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
     expect(document.body).not.toHaveTextContent("movement-hidden");
@@ -155,7 +155,7 @@ describe("C2a real structured card gateway", () => {
   it("keeps known global history on hold after an EXACT source refresh fails", () => {
     mocks.outcome = REXAN_OUTCOME.EXACT; mocks.hasGlobalHistory = true; mocks.error = "Lectura pendiente";
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveTextContent("Lectura pendiente");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveTextContent("Lectura pendiente");
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
   });
 
@@ -163,7 +163,7 @@ describe("C2a real structured card gateway", () => {
     actor(); mocks.outcome = outcome; mocks.report!.allocation_coverage = [];
     mocks.data = { ...emptyRefund(), required: "0.00", pending: "0.00", current_outcome: currentOutcome };
     render(<StructuredRenditionReportCard request={request()} />);
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     expect(summary).toHaveAttribute("aria-busy", "false");
     expect(within(summary).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(saveButton()).not.toBeInTheDocument();
@@ -173,14 +173,14 @@ describe("C2a real structured card gateway", () => {
   it("keeps the refund panel busy while the G2 read is still unknown", () => {
     actor(); mocks.outcome = REXAN_OUTCOME.EXACT; mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("No requiere devolución")).not.toBeInTheDocument();
     expect(saveButton()).not.toBeInTheDocument();
   });
 
   it("preserves reimbursement line controls outside the REXAN scope", () => {
     render(<StructuredRenditionReportCard request={{ ...request(), request_type: REQUEST_TYPE.REIMBURSEMENT }} />);
-    expect(screen.queryByRole("region", { name: "Devolución global" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Devolución general del anticipo" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar devolución" })).toBeInTheDocument();
   });
 
@@ -247,7 +247,7 @@ describe("C2a real structured card gateway", () => {
   it.each([false, true])("foreign ADMIN retains global read with explicit readOnly=%s", readOnly => {
     actor("admin", "ADMIN_SISTEMA"); mocks.data = current(); mocks.report!.allocation_coverage = [];
     render(<StructuredRenditionReportCard request={request()} readOnly={readOnly} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveTextContent("Operación 1");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveTextContent("Operación 1");
     expect(screen.queryByRole("button", { name: "Guardar devolución" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Importe operación/)).not.toBeInTheDocument();
     expect(api.patch).not.toHaveBeenCalled();
@@ -266,7 +266,7 @@ describe("C2a real structured card gateway", () => {
       document_ids: [`proof${index + 1}`], splits: [],
     })) };
     render(<StructuredRenditionReportCard request={request()} readOnly={readOnly} />);
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     if (readOnly) {
       expect(summary.querySelectorAll("details")).toHaveLength(2);
       const second = within(summary).getByText(/^Operación 2:/).closest("details")!;
@@ -379,7 +379,7 @@ describe("C2a real structured card gateway", () => {
   it("legacy presence blocks exact outcome even before GET reports legacy_blocked", () => {
     mocks.outcome = REXAN_OUTCOME.EXACT;
     render(<StructuredRenditionReportCard request={request()} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByText("Registros anteriores por línea POA (solo lectura)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generar informe/ })).toBeDisabled();
   });

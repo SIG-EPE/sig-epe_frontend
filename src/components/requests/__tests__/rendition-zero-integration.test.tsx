@@ -140,7 +140,7 @@ function refundRead(current: RequestRenditionReport, origin = 200): GlobalRefund
 }
 
 function refundTotals() {
-  return within(screen.getByRole("region", { name: "Devolución global" }));
+  return within(screen.getByRole("region", { name: "Devolución general del anticipo" }));
 }
 
 async function checkboxes() {
@@ -421,7 +421,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     expect(summary.getByText(`Gasto sustentado: ${formatRequestCurrency(1845.90)}`)).toBeInTheDocument();
     expect(summary.queryByText(/Exceso por pagar:/)).not.toBeInTheDocument();
     expect(summary.queryByText(/739|1285|9,000|Exceso pagado/)).not.toBeInTheDocument();
-    expect(summary.getByText(/registros anteriores requieren conciliación explícita/)).toBeInTheDocument();
+    expect(summary.getByText(/La devolución se registra una sola vez en «Devolución general del anticipo»/)).toBeInTheDocument();
     expect(fixture.calls.some((call) => call.init?.method === "POST")).toBe(false);
   });
 
@@ -430,7 +430,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     render(<StructuredRenditionReportCard request={globalRequest()} />);
     await screen.findByText("Resultado global: Coincide con el anticipo");
     const summary = within(screen.getByTestId("rendition-global-summary"));
-    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución general del anticipo" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(summary.queryByText(/Pago|Devolución requerida/)).not.toBeInTheDocument();
     const boxes = await checkboxes();
     fixture.pausePost();
@@ -457,7 +457,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     fixture.setRefund(refundRead(current, 1300));
     const onReadinessChange = vi.fn();
     const view = render(<StructuredRenditionReportCard request={globalRequest()} onReadinessChange={onReadinessChange} />);
-    await screen.findByRole("region", { name: "Devolución global" });
+    await screen.findByRole("region", { name: "Devolución general del anticipo" });
     await waitFor(() => expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(allZero ? 1300 : 300)));
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
     fixture.setReport({ ...current, status: "EXPORTED", settlement_report_document_id: "generated" });
@@ -475,7 +475,7 @@ describe("ZERO card through real request hooks and fetch wrapper", () => {
     const fixture = server(current);
     fixture.setRefund(refundRead(current, 1300));
     const view = render(<StructuredRenditionReportCard request={globalRequest()} />);
-    await screen.findByRole("region", { name: "Devolución global" });
+    await screen.findByRole("region", { name: "Devolución general del anticipo" });
     await waitFor(() => expect(refundTotals().getByText("Total por devolver").nextElementSibling).toHaveTextContent(formatRequestCurrency(1300)));
     expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();

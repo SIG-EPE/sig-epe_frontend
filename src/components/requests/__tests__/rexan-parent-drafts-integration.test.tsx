@@ -913,13 +913,13 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
     const finishRead = fixture.pauseRefundRead(); fixture.failNextRefundRead();
     fixture.refresh(fixture.source, { ...report(fixture.source), rows: report(fixture.source).rows.map(row => ({ ...row, detail: "Fuente actualizada" })) });
     await act(async () => { await probes.refetchReport?.(); });
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("button", { name: "Guardar devolución" })).not.toBeInTheDocument();
     expect(fixture.refund.movements.map(row => row.actual_amount).sort()).toEqual(["4.00", "6.00"]);
     await act(async () => finishRead());
-    await within(screen.getByRole("region", { name: "Devolución global" })).findByText(/No pudimos leer el estado de devolución global/);
+    await within(screen.getByRole("region", { name: "Devolución general del anticipo" })).findByText(/No pudimos leer el estado de devolución global/);
     expect(screen.queryByText("Cambios sin guardar")).not.toBeInTheDocument();
-    await user.click(within(screen.getByRole("region", { name: "Devolución global" })).getByRole("button", { name: "Consultar estado de devolución" }));
+    await user.click(within(screen.getByRole("region", { name: "Devolución general del anticipo" })).getByRole("button", { name: "Consultar estado de devolución" }));
     await clean();
     const removeSix = async () => {
       await user.click(bankButton("Gestionar transferencias"));
@@ -948,7 +948,7 @@ describe("phase03: caller editor + RequestForm + tarjeta y recursos reales", () 
       movements: [original.movements.find(row => row.actual_amount === "4.00")],
       remove_movement_ids: [original.movements.find(row => row.actual_amount === "6.00")!.id],
       retirement_confirmations: [{ movement_id: original.movements.find(row => row.actual_amount === "6.00")!.id, reason: "Registro equivocado, sin transferencia real", confirmed_not_bank_transfer: true }] });
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     expect(within(summary).getByText("Total registrado").nextElementSibling).toHaveTextContent("4.00");
     expect(within(summary).getByText("Total pendiente").nextElementSibling).toHaveTextContent("6.00");
     fireEvent.change(bank().getByLabelText("Importe asignado C"), { target: { value: "0" } });

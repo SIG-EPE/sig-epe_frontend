@@ -793,7 +793,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.documentsFetched = false;
     mocks.report = makeReport({ status: "EXPORTED", settlement_report_document_id: "generated-current" });
     const view = render(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
     expect(screen.queryByText("Documento generado pendiente")).not.toBeInTheDocument();
     expect(screen.queryByText(/Informe generado desactualizado:/)).not.toBeInTheDocument();
@@ -801,7 +801,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.documentsLoading = false;
     // Disabled/idle is not a successful empty read.
     view.rerender(<StructuredRenditionReportCard request={bankRequest({ status: "OBSERVED" })} />);
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(mocks.generateReport).not.toHaveBeenCalled();
   });
 
@@ -816,7 +816,7 @@ describe("StructuredRenditionReportCard", () => {
     const summary = within(screen.getByTestId("rendition-global-summary"));
     expect(summary.getByText(/Anticipo entregado:.*300/)).toBeInTheDocument();
     expect(summary.getByText(outcome === "EXACT" ? "Resultado global: Coincide con el anticipo" : "Resultado global: Exceso")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución general del anticipo" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Seleccionar constancias generales/ })).not.toBeInTheDocument();
     if (outcome === "EXCESS") expect(summary.queryByText(/Coincide con el anticipo/)).not.toBeInTheDocument();
@@ -827,7 +827,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.documentsError = new Error("Lectura interrumpida");
     render(<StructuredRenditionReportCard request={bankRequest()} />);
     expect(screen.getByRole("button", { name: "Reintentar lectura de documentos" })).toBeEnabled();
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "false");
     expect(screen.queryByText(/contexto actual no permite/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reintentar lectura de documentos" }));
     expect(mocks.refetchDocuments).toHaveBeenCalledTimes(1);
@@ -1358,7 +1358,7 @@ describe("StructuredRenditionReportCard", () => {
 
     render(<StructuredRenditionReportCard request={makeRequest()} />);
 
-    expect(within(screen.getByRole("region", { name: "Devolución global" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Devolución general del anticipo" })).getByText("No tienes que devolver dinero.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeEnabled();
   });
 
@@ -1453,7 +1453,7 @@ describe("StructuredRenditionReportCard", () => {
     render(<StructuredRenditionReportCard request={makeRequest({ relatedRequest: undefined })} />);
 
     expect(screen.getByLabelText("Resultado global por verificar")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("Devolución requerida")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Constancia de devolución \*/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generar informe" })).toBeDisabled();
@@ -1483,7 +1483,7 @@ describe("StructuredRenditionReportCard", () => {
     request.relatedRequest = { ...request.relatedRequest!, requested_amount: 300 };
     render(<StructuredRenditionReportCard request={request} />);
 
-    expect(screen.getByRole("region", { name: "Devolución global" })).toHaveTextContent("174.50");
+    expect(screen.getByRole("region", { name: "Devolución general del anticipo" })).toHaveTextContent("174.50");
     expect(screen.getByText(/registros anteriores por línea se conservan en solo lectura/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Registrar devolución" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Monto requerido a devolver")).not.toBeInTheDocument();
@@ -1861,6 +1861,30 @@ describe("StructuredRenditionReportCard", () => {
       expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/resultado es incierto/i));
       expect(mocks.toastSuccess).not.toHaveBeenCalled();
       expect(mocks.addReceiptRow).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the same notice while a bulk «Agregar seleccionados al informe» request is slow and removes it when it settles", async () => {
+      mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, rows: [], totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1"] }, allocation_coverage: [] });
+      mocks.receipts = [makeReceiptReview({ receipt: { ...makeReceiptReview().receipt, confirmed_by_id: "user-1", confirmed_at: "2026-06-02T12:00:00.000Z" } })];
+      const add = createDeferred<RequestRenditionRow>();
+      mocks.addReceiptRow.mockReturnValueOnce(add.promise);
+      render(<StructuredRenditionReportCard request={makeRequest()} />);
+      fireEvent.click(screen.getByLabelText(/Seleccionar Proveedor SAC/i));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(screen.getByRole("button", { name: "Agregar seleccionados al informe" }));
+
+      await advance(9_900);
+      expect(screen.queryByText(slowAddNotice)).not.toBeInTheDocument();
+
+      await advance(100);
+      const notice = screen.getByText(slowAddNotice);
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("aria-live", "polite");
+
+      await act(async () => { add.resolve(makeRow()); });
+      expect(screen.queryByText(slowAddNotice)).not.toBeInTheDocument();
+      expect(screen.getByText("1 de 1 comprobantes agregados")).toBeInTheDocument();
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("1 comprobante agregado al informe");
     });
   });
 
@@ -3089,7 +3113,7 @@ describe("StructuredRenditionReportCard", () => {
     mocks.globalData = null;
     mocks.globalError = "Configuración de devolución global pendiente. Los demás datos de la solicitud siguen disponibles.";
     render(<StructuredRenditionReportCard request={bankRequest()} />);
-    const summary = within(screen.getByRole("region", { name: "Devolución global" }));
+    const summary = within(screen.getByRole("region", { name: "Devolución general del anticipo" }));
     expect(summary.getAllByText("Pendiente de lectura")).toHaveLength(3);
     expect(summary.getByText("Configuración de devolución global pendiente. Los demás datos de la solicitud siguen disponibles.")).toHaveAttribute("role", "alert");
     expect(screen.getByText("Justificación: Historia intacta")).toBeInTheDocument();

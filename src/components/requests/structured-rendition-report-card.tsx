@@ -1316,6 +1316,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   const handleDeleteRow = () => deferRefundReads(deleteReportRow);
 
   // The notice covers only the request: once it settles, the success or uncertain path takes over.
+  // The single and the bulk add share it; the bulk add runs one request at a time.
   async function addReceiptRowWithSlowNotice(receiptId: string, allocationId: string): Promise<RequestRenditionRow> {
     const slowNoticeTimer = setTimeout(() => setIsReceiptAddSlow(true), SLOW_RECEIPT_ADD_NOTICE_DELAY_MS);
     try {
@@ -1408,7 +1409,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
         setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.PROCESSING } }));
         try {
-          const row = await actions.addReceiptRow(request.id, receiptId, allocationId);
+          const row = await addReceiptRowWithSlowNotice(receiptId, allocationId);
           reportState.upsertReportRow?.(row);
           completed += 1;
           setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.SUCCESS, message: "Agregado al informe." } }));

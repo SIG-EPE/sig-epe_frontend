@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasKnownNoRefund, refundOverRegisteredCents } from "@/lib/global-refund";
@@ -24,6 +24,7 @@ interface GlobalRefundSummaryProps {
 
 export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefresh = true, editor, editorPending = false, editorError = false }: GlobalRefundSummaryProps) {
   const [editorBusy, setEditorBusy] = useState(false);
+  const headingId = useId();
   const current = data && !data.legacy_blocked ? data : null;
   const editableOperations = Boolean(editor?.canWrite && current && !(editor.legacyCoverage?.some(line => line.line_return) && !current.refund_id));
   const needsReadRecovery = !data || Boolean(error) || loading || data.legacy_blocked || current?.source_fingerprint === null
@@ -46,8 +47,8 @@ export function GlobalRefundSummary({ data, error, loading, onRefresh, canRefres
     : planChanged ? `Agregaste o cambiaste comprobantes: ahora corresponde devolver ${amount(current.required)}. Ya registraste ${amount(current.registered)}; ${current.pending === "0.00" ? "no falta registrar nada" : `falta registrar ${amount(current.pending)}`}.`
     : null;
   return (
-    <section aria-label="Devolución global" aria-busy={loading || editorPending} className="space-y-3 rounded-md border p-4 text-sm">
-      <h3 className="font-semibold">Devolución general del anticipo</h3>
+    <section aria-labelledby={headingId} aria-busy={loading || editorPending} className="space-y-3 rounded-md border p-4 text-sm">
+      <h3 id={headingId} className="font-semibold">Devolución general del anticipo</h3>
       {notOwed ? <p>{NO_REFUND_OWED_MESSAGE}</p> : <p>Una operación bancaria se registra una sola vez, aunque tenga varias constancias o distribuciones POA.</p>}
       {loading ? <span className="sr-only" role="status">Consultando devolución global…</span> : null}
       {!canRefresh ? <p>La lectura global estará disponible cuando cargue el informe.</p> : null}

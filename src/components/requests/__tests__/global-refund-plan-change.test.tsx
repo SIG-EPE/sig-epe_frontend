@@ -49,7 +49,7 @@ function overRead(adopted = false): GlobalRefundCurrentRead {
 
 function renderSummary(data: GlobalRefundCurrentRead) {
   render(<GlobalRefundSummary data={data} error={null} loading={false} onRefresh={vi.fn()} />);
-  return screen.getByRole("region", { name: "Devolución global" });
+  return screen.getByRole("region", { name: "Devolución general del anticipo" });
 }
 
 describe("«Devolución general del anticipo» after receipts changed on a saved refund", () => {

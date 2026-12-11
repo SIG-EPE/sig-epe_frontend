@@ -503,7 +503,7 @@ describe("C2a editor and explicit save, offline only", () => {
     render(<Harness />); await singleOperation(1, "4");
     fireEvent.click(screen.getByRole("button", { name: "Guardar devolución" }));
     await screen.findByText("Devolución guardada");
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     expect(within(summary).getByText("Total registrado").nextElementSibling).toHaveTextContent("4.00");
     expect(within(summary).getByText("Total pendiente").nextElementSibling).toHaveTextContent("6.00");
     expect(summary).toHaveTextContent("La devolución todavía no está habilitada para generar el informe.");
@@ -539,7 +539,7 @@ describe("C2a editor and explicit save, offline only", () => {
     expect(screen.getByRole("textbox", { name: "Importe asignado C" })).toHaveValue("50.00");
     await prepareSourceReturn({ allocations: { C: "40", D: "20" } });
     expect(screen.getByText(/Total de la devolución.*S\/ 60.00/)).toHaveTextContent("S/ 40.00");
-    const summary = screen.getByRole("region", { name: "Devolución global" });
+    const summary = screen.getByRole("region", { name: "Devolución general del anticipo" });
     expect(within(summary).getByText("Total registrado").nextElementSibling).toHaveTextContent("0.00");
     expect(api.get).toHaveBeenCalledTimes(1); expect(api.patch).not.toHaveBeenCalled();
     const button = screen.getByRole("button", { name: "Guardar devolución" });
