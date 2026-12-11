@@ -714,6 +714,19 @@ function isResolvedReceiptCurrency(value: unknown): value is ResolvedReceiptCurr
   return value === REQUEST_CURRENCY.PEN || value === REQUEST_CURRENCY.USD;
 }
 
+/**
+ * The reading keeps the request currency on the receipt and drops the total when the document is in
+ * another currency, so the form alone would invite booking S/ 7.00 as USD 7.00. Say what was read.
+ */
+function getDetectedReceiptCurrencyWarning(review: RequestReceiptReview | null, requestCurrency: unknown): string | null {
+  const fields = review?.latest_extraction?.extracted_fields;
+  const detected = (fields?.currency as { value?: unknown } | undefined)?.value;
+  const amount = (fields?.amount as { value?: unknown } | undefined)?.value;
+  if (!isResolvedReceiptCurrency(detected) || !isResolvedReceiptCurrency(requestCurrency) || detected === requestCurrency) return null;
+  const read = typeof amount === "number" && Number.isFinite(amount) ? ` por ${formatRequestCurrency(amount, detected)}` : "";
+  return `La lectura detectó un comprobante en ${RECEIPT_CURRENCY_LABEL[detected]}${read}, pero esta solicitud está en ${RECEIPT_CURRENCY_LABEL[requestCurrency]}. Si el comprobante está en ${RECEIPT_CURRENCY_LABEL[detected]}, no lo confirmes: elimínalo, porque no se puede usar en esta solicitud.`;
+}
+
 /** A transport failure or timeout leaves the server outcome unknown: the write may have committed. */
 function isLostSaveResponse(error: unknown): boolean {
   if (error instanceof ApiRequestError) return !error.status;
@@ -4467,6 +4480,11 @@ export function RequestDocumentsCard({
                 <section aria-label="Datos del comprobante" className="space-y-4 p-6 md:min-h-0 md:flex-1 md:overflow-y-auto">
             {receiptToReview?.duplicate_classification_reason === REQUEST_RECEIPT_CLASSIFICATION_REASON.INCOMPLETE_EXTRACTION && (
               <p className="text-sm text-muted-foreground">Completa el documento del emisor, la serie, el número, la fecha y el total que figuran en el archivo. Guarda la corrección para volver a verificar coincidencias antes de confirmar.</p>
+            )}
+            {receiptForm && getDetectedReceiptCurrencyWarning(receiptToReview, request.currency) && (
+              <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                {getDetectedReceiptCurrencyWarning(receiptToReview, request.currency)}
+              </p>
             )}
             {receiptForm && (
               <div className="grid gap-3 sm:grid-cols-2">

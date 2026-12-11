@@ -4009,6 +4009,32 @@ describe("RequestDocumentsCard", () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  // The reading keeps the request currency on the receipt, so without this the form shows USD and an empty total
+  // for a receipt the OCR read as S/ 7.00, and typing 7 would book USD 7.00.
+  it.each([
+    [{ currency: { value: "PEN", confidence: 0.75 }, amount: { value: 7, confidence: 0.85 } }, true],
+    [{ currency: { value: "USD", confidence: 0.75 }, amount: { value: 6, confidence: 0.85 } }, false],
+    [null, false],
+  ])("warns when the reading detected another currency than the request: %j", async (fields, warns) => {
+    const review = makeReceiptReview();
+    review.receipt.currency = REQUEST_CURRENCY.USD;
+    review.latest_extraction = fields ? { id: "ext-1", provider: "tesseract", status: "REQUIRES_REVIEW", confidence: 0.8, error_message: null,
+      extracted_fields: fields, created_at: "2026-12-11T12:00:00.000Z", updated_at: "2026-12-11T12:00:00.000Z" } : null;
+    vi.mocked(api.get).mockImplementation(async (path) => path === "/requests/req-1/receipts" ? [review]
+      : [makeDocument({ document_category: REQUEST_DOCUMENT_CATEGORY.SALES_RECEIPT, original_filename: "boleta.png" })]);
+    const user = userEvent.setup();
+    render(<RequestDocumentsCard request={makeRequest({ request_type: REQUEST_TYPE.ADVANCE_SETTLEMENT, currency: REQUEST_CURRENCY.USD })} />);
+    await user.click(await screen.findByRole("button", { name: /revisar datos/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Revisar datos del comprobante" });
+    const text = "La lectura detectó un comprobante en Soles (PEN) por S/ 7.00, pero esta solicitud está en Dólares (USD). Si el comprobante está en Soles (PEN), no lo confirmes: elimínalo, porque no se puede usar en esta solicitud.";
+    if (warns) {
+      const warning = within(dialog).getByText(/La lectura detectó un comprobante en/);
+      expect(warning).toHaveAttribute("role", "alert");
+      expect(warning).toHaveTextContent(text);
+    }
+    else expect(within(dialog).queryByText(/La lectura detectó un comprobante en/)).not.toBeInTheDocument();
+  });
+
   it.each(["missing", "refreshing", "error", "other-request", "linked"])("distingue confirmación fiscal de inclusión en REXAN: %s", async (state) => {
     const review = makeReceiptReview();
     review.receipt.confirmed_at = "2026-05-01T11:00:00.000Z";
