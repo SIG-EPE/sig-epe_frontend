@@ -242,66 +242,41 @@ export function PaymentQueueTable({
   const someAssignableSelected = assignableRequests.some((request) =>
     selectedAssignmentIds.includes(request.id),
   );
-  const paymentSelectAllState = allSelectableSelected
-    ? true
-    : someSelectableSelected
-      ? "indeterminate"
-      : false;
-  const assignmentSelectAllState = allAssignableSelected
-    ? true
-    : someAssignableSelected
-      ? "indeterminate"
-      : false;
+  const showSelection = Boolean(
+    (effectiveBulkAssignmentMode && onToggleAllAssignments) || onToggleRequest,
+  );
+  const anySelected = someSelectableSelected || someAssignableSelected;
+  const everySelected =
+    (assignableRequests.length === 0 || allAssignableSelected) &&
+    (selectableRequests.length === 0 || allSelectableSelected) &&
+    assignableRequests.length + selectableRequests.length > 0;
+  const selectAllState = everySelected ? true : anySelected ? "indeterminate" : false;
 
   return (
     <div>
-      {(effectiveBulkAssignmentMode && onToggleAllAssignments) || onToggleRequest ? (
-        <p className="mb-2 text-xs text-muted-foreground">
-          «Asignar» elige trabajos para repartir. «Pagar» marca hasta {maxSelectedRequests} transferencias ya realizadas; para pagar una solicitud, primero asígnatela.
-        </p>
-      ) : null}
       <Table containerClassName={TABLE_BOUNDED_SCROLL_CONTAINER}>
         <TableHeader>
           <TableRow>
-            <TableHead className="sticky top-0 left-0 z-30 w-16 min-w-16 border-r bg-background px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1">
-              {effectiveBulkAssignmentMode && onToggleAllAssignments ? (
-                <div className="flex flex-col items-center gap-1">
-                  <span>Asignar</span>
-                  <label className="inline-flex size-8 items-center justify-center">
-                    <PaymentSelectionCheckbox
-                      checked={assignmentSelectAllState}
-                      disabled={assignableRequests.length === 0}
-                      onCheckedChange={(checked) =>
-                        onToggleAllAssignments(checked === true)
-                      }
-                      aria-label="Asignar trabajos: seleccionar esta página"
-                      title="Seleccionar trabajos asignables visibles"
-                      data-testid="assignment-select-all-checkbox"
-                    />
-                  </label>
-                </div>
-              ) : null}
-            </TableHead>
-            {onToggleRequest && (
-              <TableHead className={cn(TABLE_STICKY_HEAD, "w-16 min-w-16 px-1 py-2 text-center whitespace-normal [&:has([role=checkbox])]:pr-1")}>
-                <div className="flex flex-col items-center gap-1">
-                  <span>Pagar</span>
-                  <label className="inline-flex size-8 items-center justify-center">
-                    <span className="sr-only">Seleccionar pago</span>
-                    <PaymentSelectionCheckbox
-                      checked={paymentSelectAllState}
-                      disabled={!onToggleAll || selectableRequests.length === 0}
-                      onCheckedChange={(checked) =>
-                        onToggleAll?.(checked === true)
-                      }
-                      aria-label="Seleccionar solicitudes elegibles de esta página para pago masivo"
-                      title={`Seleccionar pagos (máx. ${maxSelectedRequests})`}
-                      data-testid="payment-select-all-checkbox"
-                    />
-                  </label>
-                </div>
+            {showSelection ? (
+              <TableHead className="sticky top-0 left-0 z-30 w-12 min-w-12 border-r bg-background px-1 py-2 text-center [&:has([role=checkbox])]:pr-1">
+                <label className="inline-flex size-8 items-center justify-center">
+                  <PaymentSelectionCheckbox
+                    checked={selectAllState}
+                    disabled={
+                      assignableRequests.length === 0 &&
+                      (!onToggleAll || selectableRequests.length === 0)
+                    }
+                    onCheckedChange={(checked) => {
+                      if (assignableRequests.length > 0) onToggleAllAssignments?.(checked);
+                      if (selectableRequests.length > 0) onToggleAll?.(checked);
+                    }}
+                    aria-label="Seleccionar las filas visibles"
+                    title={`Seleccionar las filas visibles (hasta ${maxSelectedRequests} pagos)`}
+                    data-testid="payment-select-all-checkbox"
+                  />
+                </label>
               </TableHead>
-            )}
+            ) : null}
             <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-25")}>Código</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>Tipo</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>A nombre de</TableHead>
@@ -383,6 +358,25 @@ export function PaymentQueueTable({
               request.status === REQUEST_STATUS.PAID
                 ? "Trabajo de pago completo: no hay constancia ni referencia pendiente"
                 : "No asignable en su estado actual";
+            const rowAssignable = Boolean(
+              effectiveBulkAssignmentMode &&
+                request.giof_work &&
+                isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode),
+            );
+            const rowPayable = Boolean(onToggleRequest) && !paymentUnavailableReason;
+            const paymentCapReached =
+              !selectedRequestIds.includes(request.id) &&
+              selectedRequestIds.length >= maxSelectedRequests;
+            const rowSelectable = rowAssignable || (rowPayable && !paymentCapReached);
+            const rowChecked =
+              (rowAssignable && selectedAssignmentIds.includes(request.id)) ||
+              (rowPayable && selectedRequestIds.includes(request.id));
+            const rowDisabledReason =
+              rowPayable && paymentCapReached
+                ? `Puedes seleccionar como máximo ${maxSelectedRequests} solicitudes.`
+                : onToggleRequest && paymentUnavailableReason
+                  ? paymentUnavailableReason
+                  : assignmentDisabledReason;
             const paymentRejection =
               request.status === REQUEST_STATUS.REJECTED &&
               "payment_rejection" in request
@@ -400,82 +394,45 @@ export function PaymentQueueTable({
             return (
               <Fragment key={request.id}>
                 <TableRow data-testid="payment-queue-row">
-                  <TableCell
-                    className="sticky left-0 z-10 w-16 min-w-16 border-r bg-background px-1 text-center [&:has([role=checkbox])]:pr-1"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    {effectiveBulkAssignmentMode && request.giof_work ? (
-                      <label className="inline-flex size-8 items-center justify-center">
+                  {showSelection ? (
+                    <TableCell
+                      className="sticky left-0 z-10 w-12 min-w-12 border-r bg-background px-1 text-center [&:has([role=checkbox])]:pr-1"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {/* One box per row: it selects the row for every action it allows. */}
+                      <label
+                        className={cn(
+                          "inline-flex size-8 items-center justify-center",
+                          !rowSelectable && "cursor-not-allowed",
+                        )}
+                        title={rowSelectable ? undefined : rowDisabledReason}
+                      >
                         <PaymentSelectionCheckbox
-                          checked={selectedAssignmentIds.includes(request.id)}
-                          disabled={
-                            !isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode)
+                          checked={rowChecked}
+                          disabled={!rowSelectable}
+                          title={rowSelectable ? undefined : rowDisabledReason}
+                          onCheckedChange={(checked) => {
+                            if (rowAssignable) onToggleAssignment?.(request.id, checked);
+                            if (rowPayable && (!checked || !paymentCapReached)) {
+                              onToggleRequest?.(request.id, checked);
+                            }
+                          }}
+                          aria-label={`Seleccionar ${request.request_code ?? request.sequential_number ?? request.id}`}
+                          aria-describedby={
+                            rowSelectable ? undefined : `payment-unavailable-${request.id}`
                           }
-                          title={
-                            isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode)
-                              ? "Seleccionar para asignar"
-                              : assignmentDisabledReason
-                          }
-                          onCheckedChange={(checked) =>
-                            onToggleAssignment?.(request.id, checked === true)
-                          }
-                          aria-label={
-                            isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode)
-                              ? `Seleccionar ${request.request_code ?? "pago"} para asignar`
-                              : `${request.request_code ?? "Pago"}: ${request.status === REQUEST_STATUS.PAID ? "trabajo de pago completo" : "no asignable en su estado actual"}`
+                          data-testid={
+                            rowSelectable ? "payment-row-checkbox" : "payment-row-checkbox-unavailable"
                           }
                         />
-                      </label>
-                    ) : null}
-                  </TableCell>
-                  {onToggleRequest && (
-                    <TableCell className="w-16 min-w-16 bg-background px-1 text-center [&:has([role=checkbox])]:pr-1">
-                      {paymentUnavailableReason ? (
-                        // Shown disabled instead of hidden, so the reason is visible.
-                        <label
-                          className="inline-flex size-8 cursor-not-allowed items-center justify-center"
-                          title={paymentUnavailableReason}
-                        >
-                          <PaymentSelectionCheckbox
-                            checked={false}
-                            disabled
-                            onCheckedChange={() => undefined}
-                            title={paymentUnavailableReason}
-                            aria-label={`Seleccionar ${request.request_code ?? request.sequential_number ?? request.id} para pago masivo`}
-                            aria-describedby={`payment-unavailable-${request.id}`}
-                            data-testid="payment-row-checkbox-unavailable"
-                          />
-                          <span
-                            id={`payment-unavailable-${request.id}`}
-                            className="sr-only"
-                          >
-                            {paymentUnavailableReason}
+                        {rowSelectable ? null : (
+                          <span id={`payment-unavailable-${request.id}`} className="sr-only">
+                            {rowDisabledReason}
                           </span>
-                        </label>
-                      ) : (
-                        <label className="inline-flex size-8 items-center justify-center">
-                          <PaymentSelectionCheckbox
-                            checked={selectedRequestIds.includes(request.id)}
-                            disabled={
-                              !selectedRequestIds.includes(request.id) &&
-                              selectedRequestIds.length >= maxSelectedRequests
-                            }
-                            title={
-                              !selectedRequestIds.includes(request.id) &&
-                              selectedRequestIds.length >= maxSelectedRequests
-                                ? `Puedes seleccionar como máximo ${maxSelectedRequests} solicitudes.`
-                                : undefined
-                            }
-                            onCheckedChange={(checked) =>
-                              onToggleRequest(request.id, checked === true)
-                            }
-                            aria-label={`Seleccionar ${request.request_code ?? request.sequential_number ?? request.id} para pago masivo`}
-                            data-testid="payment-row-checkbox"
-                          />
-                        </label>
-                      )}
+                        )}
+                      </label>
                     </TableCell>
-                  )}
+                  ) : null}
                   <TableCell className="font-medium whitespace-nowrap">
                     {request.request_code ?? request.sequential_number ?? "—"}
                   </TableCell>

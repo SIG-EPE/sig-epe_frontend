@@ -68,14 +68,18 @@ function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
   };
 }
 
-function renderQueue(requests: PaymentRequest[] = [makeRequest()]) {
+function renderQueue(
+  requests: PaymentRequest[] = [makeRequest()],
+  { canAssign = true }: { canAssign?: boolean } = {},
+) {
   return render(
     <PaymentQueueTable
       requests={requests}
       isLoading={false}
       onRegisterPayment={vi.fn()}
       currentUserId="giof-1"
-      isGiofManager
+      isGiofManager={canAssign}
+      bulkAssignmentMode={canAssign ? undefined : null}
       selectedRequestIds={[]}
       onToggleRequest={vi.fn()}
       onToggleAll={vi.fn()}
@@ -86,7 +90,7 @@ function renderQueue(requests: PaymentRequest[] = [makeRequest()]) {
   );
 }
 
-describe("Pagar checkbox", () => {
+describe("Row selection checkbox", () => {
   const otherLease = {
     ownerId: "giof-2",
     heartbeatAt: null,
@@ -130,10 +134,13 @@ describe("Pagar checkbox", () => {
       { payment_id: "payment-1" },
       /no está pendiente de pago/,
     ],
-  ])("shows a disabled Pagar box with the reason when %s", (_case, work, request, reason) => {
-    renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })]);
+  ])("shows a disabled box with the payment reason when %s", (_case, work, request, reason) => {
+    // Without assignment rights the box only selects for payment, so it carries the payment reason.
+    renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })], {
+      canAssign: false,
+    });
     const checkbox = screen.getByRole("checkbox", {
-      name: "Seleccionar SOL-1 para pago masivo",
+      name: "Seleccionar SOL-1",
     });
     expect(checkbox).toBeDisabled();
     expect(checkbox).not.toBeChecked();
@@ -180,7 +187,7 @@ describe("Pagar checkbox", () => {
         onToggleAll={vi.fn()}
       />,
     );
-    screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para pago masivo" }).click();
+    screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }).click();
     expect(onToggleRequest).not.toHaveBeenCalled();
     expect(screen.getByTestId("payment-select-all-checkbox")).toBeDisabled();
   });

@@ -385,7 +385,7 @@ describe("payment pending queue action", () => {
         screen.queryByText("Trabajos que puedes tomar"),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: /Marcar pagos seleccionados/i }),
+        screen.getByRole("button", { name: /^Registrar pagos \(/ }),
       ).toBeDisabled();
       expect(
         screen.queryByRole("button", { name: /^Tomar trabajo$/i }),
@@ -569,7 +569,7 @@ describe("payment pending queue action", () => {
       screen.queryByTestId("giof-claimable-PAYMENT"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Marcar pagos seleccionados/i }),
+      screen.queryByRole("button", { name: /^Registrar pagos \(/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -1100,12 +1100,11 @@ describe("payment pending queue action", () => {
     const { rerender } = render(<PaymentQueuePage />);
 
     const selectPage = screen.getByRole("checkbox", {
-      name: "Asignar trabajos: seleccionar esta página",
+      name: "Seleccionar las filas visibles",
     });
     await user.click(selectPage);
-    await user.click(screen.getByTestId("payment-row-checkbox"));
     expect(
-      screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
+      screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }),
     ).toBeChecked();
     expect(screen.getByTestId("payment-row-checkbox")).toBeChecked();
 
@@ -1116,7 +1115,7 @@ describe("payment pending queue action", () => {
     await user.click(screen.getByRole("tab", { name: "Historial pagado" }));
     rerender(<PaymentQueuePage />);
     expect(
-      screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
+      screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/todos los filtrados/i)).not.toBeInTheDocument();
   });
@@ -1434,10 +1433,10 @@ describe("payment pending queue action", () => {
     saveBulkMarkPaidRun(scope, persistedRun);
 
     await user.click(
-      screen.getByRole("checkbox", { name: /SOL-1 para pago masivo/ }),
+      screen.getByRole("checkbox", { name: /^Seleccionar SOL-1$/ }),
     );
     expect(
-      screen.getByRole("button", { name: "Marcar pagos seleccionados" }),
+      screen.getByRole("button", { name: /^Registrar pagos \(/ }),
     ).toBeEnabled();
     await user.click(screen.getByTestId("reject-payment-button"));
     expect(mocks.acquireLease).toHaveBeenCalledWith(
@@ -1466,7 +1465,7 @@ describe("payment pending queue action", () => {
     expect(mocks.invalidateRequestDomain).toHaveBeenCalledWith(request.id);
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Marcar pagos seleccionados" }),
+        screen.getByRole("button", { name: /^Registrar pagos \(/ }),
       ).toBeDisabled(),
     );
     expect(loadBulkMarkPaidRun(scope, { recover: false })).toBeNull();
@@ -1636,11 +1635,9 @@ describe("payment pending queue action", () => {
 
       render(<PaymentQueuePage />);
 
+      expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(1);
       expect(
-        screen.getAllByRole("checkbox", { name: /pago masivo/i }),
-      ).toHaveLength(2);
-      expect(
-        screen.getByRole("button", { name: /Marcar pagos seleccionados/i }),
+        screen.getByRole("button", { name: /^Registrar pagos \(/ }),
       ).toBeDisabled();
       expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
     },
@@ -1650,7 +1647,7 @@ describe("payment pending queue action", () => {
     roleCode = "ADMIN";
     render(<PaymentQueuePage />);
     expect(
-      screen.queryByRole("button", { name: /Marcar pagos seleccionados/ }),
+      screen.queryByRole("button", { name: /^Registrar pagos \(/ }),
     ).not.toBeInTheDocument();
     expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
   });
@@ -1693,7 +1690,7 @@ describe("payment pending queue action", () => {
     render(<PaymentQueuePage />);
     await user.click(screen.getByTestId("payment-row-checkbox"));
     await user.click(
-      screen.getByRole("button", { name: /Marcar pagos seleccionados/ }),
+      screen.getByRole("button", { name: /^Registrar pagos \(/ }),
     );
     expect(mocks.acquireLease).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/Fecha efectiva/), {
@@ -1805,7 +1802,7 @@ describe("payment pending queue action", () => {
       name: "Reconciliar y reanudar",
     });
     expect(
-      screen.getByRole("button", { name: /Marcar pagos seleccionados/i }),
+      screen.getByRole("button", { name: /^Registrar pagos \(/ }),
     ).toBeDisabled();
     await user.click(recover);
 
@@ -1926,7 +1923,7 @@ describe("payment pending queue action", () => {
     expect(mocks.acquireLease).not.toHaveBeenCalled();
   });
 
-  it("seleccionar asignación no selecciona pagos", () => {
+  it("select-all selects every action each row allows", () => {
     roleCode = "GIOF_MANAGER";
     const row = {
       ...pendingSourceRequest(),
@@ -1947,17 +1944,14 @@ describe("payment pending queue action", () => {
     });
 
     render(<PaymentQueuePage />);
-    fireEvent.click(screen.getByTestId("assignment-select-all-checkbox"));
+    fireEvent.click(screen.getByTestId("payment-select-all-checkbox"));
 
     expect(
       screen.getByRole("checkbox", {
-        name: "Seleccionar SOL-1 para asignar",
+        name: "Seleccionar SOL-1",
       }),
     ).toBeChecked();
-    expect(screen.getByTestId("payment-row-checkbox")).not.toBeChecked();
-    expect(
-      screen.getByRole("button", { name: /Marcar pagos seleccionados/ }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Registrar pagos (1)" })).toBeEnabled();
   });
 
   it("integra asignación dirigida Gestor en Datos pendientes sin habilitar marcado de pagos", async () => {
@@ -1985,11 +1979,11 @@ describe("payment pending queue action", () => {
     render(<PaymentQueuePage />);
 
     expect(
-      screen.queryByRole("button", { name: /Marcar pagos seleccionados/i }),
+      screen.queryByRole("button", { name: /^Registrar pagos \(/ }),
     ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("checkbox", {
-        name: "Seleccionar SOL-1 para asignar",
+        name: "Seleccionar SOL-1",
       }),
     );
     await user.click(
@@ -2039,7 +2033,7 @@ describe("payment pending queue action", () => {
       const user = userEvent.setup();
       render(<PaymentQueuePage />);
 
-      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
       expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeEnabled();
       expect(screen.getAllByRole("button", { name: "Limpiar" })).toHaveLength(1);
       await user.click(screen.getByRole("button", { name: "Asignarme seleccionados" }));
@@ -2056,7 +2050,7 @@ describe("payment pending queue action", () => {
         options.onClearSelection();
       });
       expect(refetch).toHaveBeenCalledWith({ force: true });
-      expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" })).not.toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" })).not.toBeChecked();
     });
 
     it("does not offer Asignarme for work already assigned to the Gestor", async () => {
@@ -2071,7 +2065,7 @@ describe("payment pending queue action", () => {
       const user = userEvent.setup();
       render(<PaymentQueuePage />);
 
-      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
       expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Asignarme seleccionados" })).not.toBeInTheDocument();
     });
@@ -2082,7 +2076,7 @@ describe("payment pending queue action", () => {
       const user = userEvent.setup();
       render(<PaymentQueuePage />);
 
-      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
       expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Asignarme seleccionados" })).not.toBeInTheDocument();
       expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
@@ -2106,7 +2100,7 @@ describe("payment pending queue action", () => {
       try {
         render(<PaymentQueuePage />);
 
-        await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }));
+        await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
         // «Asignarme» de la Manager asigna en un clic, sin ventana de confirmación.
         await user.click(screen.getByRole("button", { name: "Asignarme" }));
 
@@ -2119,7 +2113,7 @@ describe("payment pending queue action", () => {
         );
         await waitFor(() => expect(refetch).toHaveBeenCalled());
         expect(mocks.bulkSelfAssign).not.toHaveBeenCalled();
-        expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" })).not.toBeChecked();
+        expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" })).not.toBeChecked();
       } finally {
         vi.mocked(useGiofAssignees).mockImplementation(original!);
       }
@@ -2155,14 +2149,12 @@ describe("payment pending queue action", () => {
 
     expect(
       screen.getByRole("checkbox", {
-        name: "Seleccionar PAY-PAID-PENDING para asignar",
+        name: "Seleccionar PAY-PAID-PENDING",
       }),
     ).toBeEnabled();
-    expect(
-      screen.getByRole("checkbox", {
-        name: /PAY-PAID-COMPLETE.*trabajo de pago completo/i,
-      }),
-    ).toBeDisabled();
+    const completeBox = screen.getByRole("checkbox", { name: "Seleccionar PAY-PAID-COMPLETE" });
+    expect(completeBox).toBeDisabled();
+    expect(completeBox).toHaveAccessibleDescription(/Trabajo de pago completo/);
 
     currentQuery = "tab=rejected";
     const rejected = { ...eligible, status: REQUEST_STATUS.REJECTED };
@@ -2247,22 +2239,15 @@ describe("payment pending queue action", () => {
 
     fireEvent.click(
       screen.getByRole("checkbox", {
-        name: "Seleccionar PAY-ELIGIBLE para asignar",
+        name: "Seleccionar PAY-ELIGIBLE",
       }),
     );
     expect(onToggleAssignment).toHaveBeenCalledWith("eligible", true);
-    expect(
-      screen.getByRole("checkbox", { name: /PAY-OWN.*asignar/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("checkbox", { name: /PAY-LEASED.*asignar/i }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("checkbox", { name: /PAY-INELIGIBLE.*no asignable/i }),
-    ).toBeDisabled();
-    expect(
-      screen.getAllByRole("checkbox", { name: /pago masivo/i }).length,
-    ).toBeGreaterThan(1);
+    expect(screen.getByRole("checkbox", { name: "Seleccionar PAY-OWN" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Seleccionar PAY-LEASED" })).toBeEnabled();
+    const ineligible = screen.getByRole("checkbox", { name: "Seleccionar PAY-INELIGIBLE" });
+    expect(ineligible).toBeDisabled();
+    expect(ineligible).toHaveAccessibleDescription();
   });
 
   it("seleccionar todos admite como máximo cincuenta pagos", () => {
@@ -2290,16 +2275,12 @@ describe("payment pending queue action", () => {
     render(<PaymentQueuePage />);
     fireEvent.click(screen.getByTestId("payment-select-all-checkbox"));
 
-    expect(screen.getByText(/50\/50 para confirmar/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Registrar pagos (50)" })).toBeEnabled();
     const selectedPaymentCheckboxes = screen
       .getAllByTestId("payment-row-checkbox")
       .filter((checkbox) => checkbox instanceof HTMLInputElement && checkbox.checked);
+    // Selection for assignment and for payment both stop at 50 rows.
     expect(selectedPaymentCheckboxes).toHaveLength(50);
-    expect(
-      screen.getByRole("checkbox", {
-        name: "Seleccionar SOL-50 para pago masivo",
-      }),
-    ).toBeDisabled();
     expect(mocks.acquireLease).not.toHaveBeenCalled();
     expect(mocks.bulkMarkPaid).not.toHaveBeenCalled();
   });
@@ -2350,22 +2331,23 @@ describe("payment pending queue action", () => {
 
     expect(
       screen.getByRole("checkbox", {
-        name: "Seleccionar SOL-51 para pago masivo",
+        name: "Seleccionar SOL-51",
       }),
     ).toBeDisabled();
     // Foreign rows stay excluded from selection; the box is shown disabled
     // with the reason instead of being hidden.
     for (const code of ["SOL-FOREIGN-ASSIGNEE", "SOL-FOREIGN-LEASE"]) {
       const checkbox = screen.getByRole("checkbox", {
-        name: `Seleccionar ${code} para pago masivo`,
+        name: `Seleccionar ${code}`,
       });
       expect(checkbox).toBeDisabled();
       expect(checkbox).toHaveAccessibleDescription(
         /Asígnate esta solicitud/,
       );
     }
-    expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(51);
-    expect(screen.getByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela.")).toBeInTheDocument();
+    // 50 selected rows stay selectable; the 51st and the foreign rows show their reason.
+    expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(50);
+    expect(screen.getAllByTestId("payment-row-checkbox-unavailable")).toHaveLength(3);
   });
 
   it.each([

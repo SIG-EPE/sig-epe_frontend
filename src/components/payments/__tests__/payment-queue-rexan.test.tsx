@@ -289,19 +289,17 @@ describe("REXAN payment queue and modal", () => {
 
     expect(
       screen.getByRole("checkbox", {
-        name: "Seleccionar PAY-ACTIVE para asignar",
+        name: "Seleccionar PAY-ACTIVE",
       }),
     ).toBeEnabled();
     expect(
       screen.getByRole("checkbox", {
-        name: "Seleccionar PAY-PENDING-DATA para asignar",
+        name: "Seleccionar PAY-PENDING-DATA",
       }),
     ).toBeEnabled();
-    expect(
-      screen.getByRole("checkbox", {
-        name: "PAY-COMPLETE: trabajo de pago completo",
-      }),
-    ).toBeDisabled();
+    const complete = screen.getByRole("checkbox", { name: "Seleccionar PAY-COMPLETE" });
+    expect(complete).toBeDisabled();
+    expect(complete).toHaveAccessibleDescription(/Trabajo de pago completo/);
   });
 
   it("muestra el saldo REXAN para EXCESS y el monto normal para otros pagos", () => {
@@ -414,7 +412,7 @@ describe("REXAN payment queue and modal", () => {
     expect(onToggleAll).toHaveBeenCalledWith(true);
   });
 
-  it("mantiene independientes las selecciones simultáneas de pago masivo y asignación", async () => {
+  it("selects a row for every action it allows with a single box", async () => {
     const user = userEvent.setup();
     const onToggleRequest = vi.fn();
     const onToggleAssignment = vi.fn();
@@ -448,25 +446,14 @@ describe("REXAN payment queue and modal", () => {
       />,
     );
 
-    const paymentSelection = screen.getByRole("checkbox", {
-      name: "Seleccionar SOL-1 para pago masivo",
-    });
-    const assignmentSelection = screen.getByRole("checkbox", {
-      name: "Seleccionar SOL-1 para asignar",
-    });
-    await user.click(paymentSelection);
-    expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
-    expect(onToggleAssignment).not.toHaveBeenCalled();
-    expect(assignmentSelection).not.toBeChecked();
-
-    onToggleRequest.mockClear();
-    await user.click(assignmentSelection);
-    expect(onToggleAssignment).toHaveBeenCalledWith("req-1", true);
-    expect(onToggleRequest).not.toHaveBeenCalled();
-    expect(paymentSelection).not.toBeChecked();
+    const row = screen.getByTestId("payment-queue-row");
+    expect(within(row).getAllByRole("checkbox")).toHaveLength(1);
+    await user.click(within(row).getByRole("checkbox", { name: "Seleccionar SOL-1" }));
+    expect(onToggleRequest).toHaveBeenCalledExactlyOnceWith("req-1", true);
+    expect(onToggleAssignment).toHaveBeenCalledExactlyOnceWith("req-1", true);
   });
 
-  it("usa checkboxes nativos como Revisión y Rendiciones y separa los selectores compactos", async () => {
+  it("shows one native, sticky select-all box that covers both actions", async () => {
     const user = userEvent.setup();
     const onToggleAll = vi.fn();
     const onToggleAllAssignments = vi.fn();
@@ -490,129 +477,23 @@ describe("REXAN payment queue and modal", () => {
       />,
     );
 
-    const paymentSelectAll = screen.getByRole("checkbox", {
-      name: "Seleccionar solicitudes elegibles de esta página para pago masivo",
-    });
-    const assignmentSelectAll = screen.getByRole("checkbox", {
-      name: "Asignar trabajos: seleccionar esta página",
-    });
-    const assignmentHeader = assignmentSelectAll.closest("th");
-    const paymentHeader = paymentSelectAll.closest("th");
-
-    expect(paymentSelectAll.tagName).toBe("INPUT");
-    expect(assignmentSelectAll.tagName).toBe("INPUT");
-    expect(paymentSelectAll).toBePartiallyChecked();
-    expect(assignmentSelectAll).toBePartiallyChecked();
-    expect(paymentSelectAll).toHaveAttribute("aria-checked", "mixed");
-    expect(assignmentSelectAll).toHaveAttribute("aria-checked", "mixed");
-    expect(paymentHeader).toHaveClass("min-w-16");
-    expect(assignmentHeader).toHaveClass("sticky", "left-0", "min-w-16");
-    expect(assignmentHeader?.parentElement?.firstElementChild).toBe(assignmentHeader);
-    expect(assignmentHeader?.nextElementSibling).toBe(paymentHeader);
-    expect(paymentHeader?.nextElementSibling).toHaveTextContent("Código");
-    expect(paymentSelectAll.closest("label")).toHaveClass("inline-flex", "size-8");
-    const assignmentCell = screen
-      .getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" })
-      .closest("td");
-    expect(assignmentCell).toHaveClass("sticky", "left-0");
-    expect(assignmentCell?.parentElement?.firstElementChild).toBe(assignmentCell);
-    expect(within(assignmentCell!).getAllByRole("checkbox")).toHaveLength(1);
-    expect(assignmentSelectAll).toHaveClass("size-4");
-    expect(assignmentSelectAll.closest("label")).toHaveClass("size-8");
-    expect(
-      screen.getByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela."),
-    ).toBeInTheDocument();
+    const selectAll = screen.getByRole("checkbox", { name: "Seleccionar las filas visibles" });
+    expect(selectAll.tagName).toBe("INPUT");
+    expect(selectAll).toHaveAttribute("aria-checked", "mixed");
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers[0]).toContainElement(selectAll);
+    expect(headers[0]).toHaveClass("sticky", "left-0");
+    expect(headers[1]).toHaveTextContent("Código");
     for (const control of screen.getAllByRole("checkbox")) {
-      expect(control.tagName).toBe("INPUT");
       expect(control).toHaveAttribute("type", "checkbox");
       expect(control).toHaveClass("size-4");
-      expect(control).not.toHaveClass("rounded");
       expect(control.closest("label")).toHaveClass("size-8");
     }
-    expect(
-      screen.queryByText("Seleccionar trabajos asignables visibles"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/«Asignar» elige trabajos/)).not.toBeInTheDocument();
 
-    assignmentSelectAll.focus();
-    await user.keyboard(" ");
-    expect(onToggleAllAssignments).toHaveBeenCalledWith(true);
-    expect(onToggleAll).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["Asignar", "assignment-select-all-checkbox", "Asignar trabajos: seleccionar esta página"],
-    ["Pagar", "payment-select-all-checkbox", "Seleccionar solicitudes elegibles de esta página para pago masivo"],
-  ])("muestra encabezado visible %s directamente sobre su checkbox nativo", (title, testId, accessibleName) => {
-    render(
-      <PaymentQueueTable
-        requests={[makeRequest()]}
-        isLoading={false}
-        onRegisterPayment={vi.fn()}
-        currentUserId="giof-1"
-        isGiofManager
-        onToggleRequest={vi.fn()}
-        onToggleAll={vi.fn()}
-        onToggleAssignment={vi.fn()}
-        onToggleAllAssignments={vi.fn()}
-      />,
-    );
-
-    const control = screen.getByRole("checkbox", { name: accessibleName });
-    expect(control).toBe(screen.getByTestId(testId));
-    const header = control.closest("th")!;
-    const heading = within(header).getByText(title, { exact: true });
-    expect(heading).toBeVisible();
-    expect(heading).not.toHaveClass("sr-only");
-    expect(heading.nextElementSibling).toBe(control.closest("label"));
-    expect(heading.parentElement).toHaveClass("flex-col", "items-center", "gap-1");
-    expect(header).toHaveClass("min-w-16", "whitespace-normal");
-    expect(header).not.toHaveClass("w-10", "max-w-10", "overflow-hidden");
-    expect(control).toHaveAttribute("type", "checkbox");
-    expect(control.tagName).toBe("INPUT");
-    expect(control).toHaveClass("size-4");
-    expect(control).not.toHaveAttribute("data-state");
-    expect(control.closest("label")).toHaveClass("size-8");
-  });
-
-  it("encabezados visibles conservan handlers independientes y una sola ayuda", async () => {
-    const user = userEvent.setup();
-    const onToggleAll = vi.fn();
-    const onToggleAllAssignments = vi.fn();
-    render(
-      <PaymentQueueTable
-        requests={[makeRequest()]}
-        isLoading={false}
-        onRegisterPayment={vi.fn()}
-        currentUserId="giof-1"
-        isGiofManager
-        onToggleRequest={vi.fn()}
-        onToggleAll={onToggleAll}
-        onToggleAssignment={vi.fn()}
-        onToggleAllAssignments={onToggleAllAssignments}
-      />,
-    );
-
-    const headers = screen.getAllByRole("columnheader");
-    expect(within(headers[0]).getByText("Asignar", { exact: true })).toBeVisible();
-    expect(within(headers[1]).getByText("Pagar", { exact: true })).toBeVisible();
-    expect(headers[2]).toHaveTextContent("Código");
-    expect(headers[0]).toHaveClass("sticky", "left-0");
-    expect(headers[1]).not.toHaveClass("left-0");
-    const cells = within(screen.getByTestId("payment-queue-row")).getAllByRole("cell");
-    expect(cells[0]).toHaveClass("sticky", "left-0", "w-16", "min-w-16", "text-center");
-    expect(cells[1]).toHaveClass("w-16", "min-w-16", "text-center");
-    expect(cells[1]).not.toHaveClass("sticky");
-    expect(screen.getAllByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela.")).toHaveLength(1);
-    expect(screen.queryByText("Seleccionar pagos (máx. 50)")).not.toBeInTheDocument();
-    expect(screen.queryByText("Seleccionar trabajos asignables visibles")).not.toBeInTheDocument();
-
-    await user.click(within(headers[0]).getByRole("checkbox").closest("label")!);
+    await user.click(selectAll);
     expect(onToggleAllAssignments).toHaveBeenCalledExactlyOnceWith(true);
-    expect(onToggleAll).not.toHaveBeenCalled();
-    onToggleAllAssignments.mockClear();
-    await user.click(within(headers[1]).getByRole("checkbox").closest("label")!);
     expect(onToggleAll).toHaveBeenCalledExactlyOnceWith(true);
-    expect(onToggleAllAssignments).not.toHaveBeenCalled();
   });
 
   it("muestra badges pendientes y acción para completar datos sin editar monto", () => {

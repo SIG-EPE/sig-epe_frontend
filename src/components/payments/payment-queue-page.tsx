@@ -935,6 +935,14 @@ export function PaymentQueuePage() {
     );
   }
 
+  const canSelectRows =
+    Boolean(bulkAssignmentMode) ||
+    (canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED);
+  const selectedRowCount = new Set([
+    ...selectedAssignmentIds,
+    ...selectedPaymentIds,
+  ]).size;
+
   return (
     <div data-inbox className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -1040,52 +1048,83 @@ export function PaymentQueuePage() {
           />
         </div>
         <CardContent className="px-0">
-          {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
+          {canSelectRows ? (
             <div
-              className="mb-3 flex items-center gap-3"
-              aria-label="Marcado de pagos independiente de asignación"
+              role="region"
+              aria-label="Selección"
+              aria-live="polite"
+              className={cn(
+                "flex min-h-13 flex-wrap items-center gap-3 border-b px-4 py-2",
+                selectedRowCount > 0 ? "bg-primary/5" : "bg-muted/40",
+              )}
             >
-              <p className="text-sm">
-                {selectedPaymentIds.length}/50 para confirmar transferencia
-                realizada
-              </p>
-              <Button
-                disabled={!selectedPaymentIds.length || bulkOpen}
-                onClick={() => {
-                  setBulkRequests(
-                    displayedRequests.filter(
-                      (row) =>
-                        selectedPaymentIds.includes(row.id) &&
-                        isBulkPaymentSelectable(row, user?.id),
-                    ),
-                  );
-                  setBulkOpen(true);
-                }}
-              >
-                Marcar pagos seleccionados
-              </Button>
+              {selectedRowCount > 0 ? (
+                <strong className="text-sm">
+                  {selectedRowCount} de {displayedRequests.length}{" "}
+                  {selectedRowCount === 1 ? "seleccionada" : "seleccionadas"}
+                </strong>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  {tab === PAYMENT_QUEUE_TAB.APPROVED && canManagePayments
+                    ? "Selecciona filas para asignarte o registrar pagos."
+                    : "Selecciona filas para asignarte su seguimiento."}
+                </span>
+              )}
+              <span className="flex-1" />
+              <>
+                  {canSelfAssignPayments ? (
+                    // Hides itself when no selected row can be self-assigned, and stays
+                    // mounted while its confirmation or result is open.
+                    <GiofBulkAssignmentBar
+                      mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+                      pool={GIOF_WORK_POOL.PAYMENT}
+                      items={selectedAssignmentItems}
+                      onClear={() => setSelectedAssignmentIds([])}
+                      refetchPoolQueue={(options) => activeQueue.refetch(options)}
+                      showClear={false}
+                    />
+                  ) : null}
+                  {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
+                  selectedAssignmentItems.length > 0 ? (
+                    <GiofBulkAssignmentBar
+                      pool={GIOF_WORK_POOL.PAYMENT}
+                      items={selectedAssignmentItems}
+                      onClear={() => setSelectedAssignmentIds([])}
+                      onSuccess={() => activeQueue.refetch()}
+                    />
+                  ) : null}
+                  {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
+                    <Button
+                      size="sm"
+                      disabled={!selectedPaymentIds.length || bulkOpen}
+                      onClick={() => {
+                        setBulkRequests(
+                          displayedRequests.filter(
+                            (row) =>
+                              selectedPaymentIds.includes(row.id) &&
+                              isBulkPaymentSelectable(row, user?.id),
+                          ),
+                        );
+                        setBulkOpen(true);
+                      }}
+                    >
+                      Registrar pagos ({selectedPaymentIds.length})
+                    </Button>
+                  ) : null}
+                  {selectedRowCount > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setSelectedAssignmentIds([]);
+                        setSelectedPaymentIds([]);
+                      }}
+                    >
+                      Quitar selección
+                    </Button>
+                  ) : null}
+              </>
             </div>
-          ) : null}
-          {canSelfAssignPayments ? (
-            // Hides itself when no selected row can be self-assigned, and stays
-            // mounted while its confirmation or result is open.
-            <GiofBulkAssignmentBar
-              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-              pool={GIOF_WORK_POOL.PAYMENT}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              refetchPoolQueue={(options) => activeQueue.refetch(options)}
-              showClear={false}
-            />
-          ) : null}
-          {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
-          selectedAssignmentItems.length > 0 ? (
-            <GiofBulkAssignmentBar
-              pool={GIOF_WORK_POOL.PAYMENT}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              onSuccess={() => activeQueue.refetch()}
-            />
           ) : null}
           {displayedIsRefreshing && !displayedError && (
             <p
