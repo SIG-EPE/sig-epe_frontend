@@ -421,6 +421,33 @@ describe("RequestsPage", () => {
       expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=in_progress&page=1");
     });
 
+    it("says how many of the matching requests the list shows when there are more", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      const rows = Array.from({ length: 20 }, (_, index) =>
+        makeRequest({ id: `r${index}`, status: REQUEST_STATUS.SUBMITTED }),
+      );
+      useRequestsMock.mockReturnValue({
+        requests: rows,
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      expect(screen.getByText("Mostrando 1–20 de 57 solicitudes.")).toBeInTheDocument();
+    });
+
+    it("does not add the shown count when every request fits", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      expect(screen.queryByText(/^Mostrando /)).not.toBeInTheDocument();
+    });
+
     it("labels the results panel with the active tab", () => {
       currentQuery = "view=in_progress";
       authUser = makeUser("SOLICITANTE_EPE");

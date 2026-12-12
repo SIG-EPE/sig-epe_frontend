@@ -1495,6 +1495,12 @@ export function RequestsPage() {
               refetchPoolQueue={(options) => refetch(options)}
             />
           )}
+          {!isLoading && displayedRequests.length > 0 && displayedTotal > displayedRequests.length && (
+            // The list has no pager yet: say plainly that more requests match.
+            <p className="mt-3 text-sm text-muted-foreground">
+              {`Mostrando ${(page - 1) * limit + 1}–${(page - 1) * limit + displayedRequests.length} de ${displayedTotal} solicitudes.`}
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>
