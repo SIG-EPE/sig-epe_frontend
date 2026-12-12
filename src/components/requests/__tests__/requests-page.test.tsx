@@ -317,6 +317,16 @@ describe("RequestsPage", () => {
     expect(screen.getByRole("menuitem", { name: "Gestionar documentos extra" })).toHaveAttribute("href", expect.stringContaining("context=operational&manageExtra=1"));
   });
 
+  it("does not call the results a tab panel when no tab bar is shown", () => {
+    currentQuery = "scope=review&unknown_filter=1";
+    authUser = makeUser("GIOF_MANAGER");
+
+    render(<RequestsPage />);
+
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+  });
+
   it("restaura la Bandeja de Revisión para GIOF_MANAGER con controles de asignación pero sin acciones de gestor", () => {
     currentQuery = "scope=review";
     authUser = makeUser("GIOF_MANAGER");
@@ -437,6 +447,25 @@ describe("RequestsPage", () => {
       render(<RequestsPage />);
 
       expect(screen.getByText("Mostrando 1–20 de 57 solicitudes.")).toBeInTheDocument();
+    });
+
+    it("counts the shown range from the page in the URL", () => {
+      currentQuery = "page=3";
+      authUser = makeUser("SOLICITANTE_EPE");
+      const rows = Array.from({ length: 17 }, (_, index) =>
+        makeRequest({ id: `p${index}`, status: REQUEST_STATUS.SUBMITTED }),
+      );
+      useRequestsMock.mockReturnValue({
+        requests: rows,
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      expect(screen.getByText("Mostrando 41–57 de 57 solicitudes.")).toBeInTheDocument();
     });
 
     it("does not add the shown count when every request fits", () => {

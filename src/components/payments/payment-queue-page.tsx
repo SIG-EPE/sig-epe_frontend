@@ -1144,8 +1144,8 @@ export function PaymentQueuePage() {
         />
       )}
 
-      <Card className="gap-0 py-0" {...inboxTabPanelProps(PAYMENT_RESULTS_PANEL_ID, paymentTabs, tab)}>
-        <CardContent className="px-0">
+      <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
+        <CardContent className="px-0" {...inboxTabPanelProps(PAYMENT_RESULTS_PANEL_ID, paymentTabs, tab)}>
           {canSelectRows ? (
             <SelectionBar
               markedCount={selectedRowCount}

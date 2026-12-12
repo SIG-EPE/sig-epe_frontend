@@ -518,8 +518,9 @@ describe("payment pending queue action", () => {
 
     const filters = screen.getByRole("region", { name: "Filtros de la cola de pagos" });
     expect(within(filters).queryByLabelText("Ordenar por")).not.toBeInTheDocument();
-    // The results card is the panel of the active view tab.
-    const results = screen.getByRole("tabpanel", { name: /^Pendientes/ });
+    const results = screen.getByRole("region", { name: "Resultados de pagos" });
+    // Inside the results landmark, the panel of the active view tab.
+    expect(within(results).getByRole("tabpanel", { name: /^Pendientes/ })).toBeInTheDocument();
     await user.selectOptions(within(results).getByLabelText("Ordenar por"), "payable_amount_desc");
 
     expect(replaceMock).toHaveBeenLastCalledWith(

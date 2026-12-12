@@ -120,11 +120,11 @@ const REVIEW_STATUS_TABS: ReadonlyArray<{
   { value: ALL_STATUSES_FILTER, label: "Todas" },
 ];
 
-type MineView = "all" | "to_fix" | "in_progress" | "drafts" | "closed";
-// Tabs of «Mis Solicitudes» group statuses by what the requester has to do next.
 /** The results area every tab bar of this page filters. */
 const REQUEST_RESULTS_PANEL_ID = "request-results";
 
+type MineView = "all" | "to_fix" | "in_progress" | "drafts" | "closed";
+// Tabs of «Mis Solicitudes» group statuses by what the requester has to do next.
 const MINE_VIEWS: ReadonlyArray<{
   value: MineView;
   label: string;
@@ -807,12 +807,17 @@ export function RequestsPage() {
   }));
   const reviewStatusTabs = buildReviewStatusTabs(reviewStatusFacets);
   const reviewStatusValue = (reviewFilters.status ?? ALL_STATUSES_FILTER) as ReviewStatusTab;
-  // The table is the one panel every tab bar filters; the most specific bar shown names it.
-  const resultsPanelProps = isReviewInbox
+  const showsReviewStatusTabs = isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl;
+  const showsScopeTabs = canUseHistory && !isReviewInbox;
+  // The table is the one panel every tab bar filters; the most specific bar shown
+  // names it. With no tab bar on screen it is a plain area.
+  const resultsPanelProps = showsReviewStatusTabs
     ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, reviewStatusTabs, reviewStatusValue)
     : isMine
       ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, mineTabs, mineView.value)
-      : inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, scopeTabs, requestScope);
+      : showsScopeTabs
+        ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, scopeTabs, requestScope)
+        : {};
 
   function getStatusCount(cardStatus: RequestStatus) {
     return statusCounts?.[cardStatus] ?? 0;
@@ -904,7 +909,7 @@ export function RequestsPage() {
         )}
       </header>
 
-      {canUseHistory && !isReviewInbox && (
+      {showsScopeTabs && (
         <InboxTabs
           label="Alcance de solicitudes"
           tabs={scopeTabs}
@@ -1074,7 +1079,7 @@ export function RequestsPage() {
             )}
           </div>
 
-          {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
+          {showsReviewStatusTabs && (
             <InboxTabs
               label="Estado de revisión"
               tabs={reviewStatusTabs}
