@@ -516,27 +516,23 @@ describe("payment pending queue action", () => {
     const user = userEvent.setup();
     const { rerender } = render(<PaymentQueuePage />);
 
-    expect(
-      screen.getByRole("group", { name: "Vista de pagos" }),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("payment-filter-approved")).toHaveTextContent(
+    const views = screen.getByRole("tablist", { name: "Vista de pagos" });
+    expect(within(views).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Pendientes",
-    );
-    expect(screen.getByTestId("payment-filter-paid")).toHaveTextContent(
       "Historial pagado",
-    );
-    expect(screen.getByTestId("payment-filter-pending-data")).toHaveTextContent(
       "Datos pendientes",
-    );
-    expect(screen.getByTestId("payment-filter-rejected")).toHaveTextContent(
       "Pagos rechazados",
+    ]);
+    expect(within(views).getByRole("tab", { name: "Pendientes" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
     expect(mocks.usePaymentQueue).toHaveBeenCalledWith(
       expect.objectContaining({ status: REQUEST_STATUS.APPROVED }),
       expect.anything(),
     );
 
-    await user.click(screen.getByTestId("payment-filter-pending-data"));
+    await user.click(screen.getByRole("tab", { name: "Datos pendientes" }));
     expect(replaceMock).toHaveBeenLastCalledWith(
       "/payments?tab=pending-data&work_scope=all", { scroll: false });
     rerender(<PaymentQueuePage />);
@@ -548,7 +544,7 @@ describe("payment pending queue action", () => {
       expect.anything(),
     );
 
-    await user.click(screen.getByTestId("payment-filter-rejected"));
+    await user.click(screen.getByRole("tab", { name: "Pagos rechazados" }));
     expect(replaceMock).toHaveBeenLastCalledWith(
       "/payments?tab=rejected&work_scope=all", { scroll: false });
     rerender(<PaymentQueuePage />);
@@ -579,7 +575,9 @@ describe("payment pending queue action", () => {
       }),
       { enabled: true },
     );
-    expect(screen.getByText("Monto no pagado")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Resumen" })).getByText("Pagos rechazados"),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Completitud del pago")).toBeDisabled();
     expect(
       screen.queryByTestId("giof-claimable-PAYMENT"),
@@ -1102,7 +1100,7 @@ describe("payment pending queue action", () => {
     rerender(<PaymentQueuePage />);
     expect(screen.getByTestId("payment-row-checkbox")).not.toBeChecked();
 
-    await user.click(screen.getByTestId("payment-filter-paid"));
+    await user.click(screen.getByRole("tab", { name: "Historial pagado" }));
     rerender(<PaymentQueuePage />);
     expect(
       screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
@@ -1147,8 +1145,10 @@ describe("payment pending queue action", () => {
       }),
       expect.anything(),
     );
-    expect(screen.getByText("PEN 270.00")).toBeInTheDocument();
-    expect(screen.getByText("Monto pagado")).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Resumen" });
+    expect(within(summary).getByText("Pagos")).toBeInTheDocument();
+    expect(within(summary).getByText("Pagado en soles")).toBeInTheDocument();
+    expect(within(summary).getByText("PEN 270.00")).toBeInTheDocument();
     expect(screen.getByText("2 resultados filtrados")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Quitar filtro Búsqueda: REXAN" }),
@@ -2409,9 +2409,10 @@ describe("payment-only Excel action", () => {
       vi.mocked(downloadPaymentQueueExport).mockResolvedValue(result);
       const user = userEvent.setup();
       render(<PaymentQueuePage />);
-      const resultsHeader = screen.getByText("Solicitudes para pago").parentElement?.parentElement;
-      expect(resultsHeader).toContainElement(screen.getByRole("button", { name: "Exportar Excel" }));
-      expect(resultsHeader).not.toContainElement(screen.getByRole("group", { name: "Vista de pagos" }));
+      const pageHeader = screen.getByRole("heading", { level: 1, name: "Cola de Pagos" }).closest("header");
+      expect(pageHeader).toContainElement(screen.getByRole("button", { name: "Exportar Excel" }));
+      expect(pageHeader).toHaveTextContent("Las cuatro vistas, con los filtros aplicados");
+      expect(pageHeader).not.toContainElement(screen.getByRole("tablist", { name: "Vista de pagos" }));
       await user.click(screen.getByRole("button", { name: "Exportar Excel" }));
       expect(downloadPaymentQueueExport).toHaveBeenCalledOnce();
       expect(downloadPaymentQueueExport).toHaveBeenCalledWith(
@@ -2448,7 +2449,7 @@ describe("payment-only Excel action", () => {
 
   it("explains the complete workbook scope when the payment export is ready", () => {
     render(<PaymentQueuePage />);
-    expect(screen.getByText(/solicitudes aprobadas pendientes de pago, pagos rechazados sin pago y pagos registrados/)).toBeInTheDocument();
+    expect(screen.getByText("Las cuatro vistas, con los filtros aplicados")).toBeInTheDocument();
   });
 
   it("exports applied pending-data and manager assignee filters, not draft controls", async () => {
@@ -2552,11 +2553,11 @@ describe("payment Excel demo visibility", () => {
         refetch: vi.fn(),
       });
       render(<PaymentQueuePage />);
-      expect(screen.getByText("Solicitudes para pago")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 1, name: "Cola de Pagos" })).toBeInTheDocument();
       expect(
         screen.queryByRole("button", { name: "Exportar Excel" }),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText(/El Excel incluye solicitudes aprobadas/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Las cuatro vistas, con los filtros aplicados")).not.toBeInTheDocument();
       expect(downloadPaymentQueueExport).not.toHaveBeenCalled();
     },
   );

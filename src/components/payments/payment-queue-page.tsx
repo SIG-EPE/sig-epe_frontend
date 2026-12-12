@@ -14,15 +14,19 @@ import {
   savePaymentQueueExport,
 } from "@/lib/payment-queue-export";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  SummaryStrip,
+  type SummaryItem,
+} from "@/components/inbox/summary-strip";
+import type { PaymentQueueSummary } from "@/types/requests";
 import { usePaymentQueue, useRetryRexanActivation } from "@/hooks/use-requests";
-import { canRejectBankPayment, getApiErrorMessage, getPaymentRexanStatusLabel } from "@/lib/requests";
+import {
+  canRejectBankPayment,
+  getApiErrorMessage,
+  getPaymentRexanStatusLabel,
+} from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import {
   REQUEST_STATUS,
@@ -169,10 +173,53 @@ function getPaymentCompletionOperationalContext(
   };
 }
 
-function getSummaryAmountTitle(tab: string): string {
-  if (tab === PAYMENT_QUEUE_TAB.REJECTED) return "Monto no pagado";
-  if (tab === PAYMENT_QUEUE_TAB.APPROVED) return "Monto por pagar";
-  return "Monto pagado";
+const PAYMENT_VIEW_TABS: InboxTab<PaymentQueueTab>[] = [
+  { value: PAYMENT_QUEUE_TAB.APPROVED, label: "Pendientes" },
+  { value: PAYMENT_QUEUE_TAB.PAID, label: "Historial pagado" },
+  { value: PAYMENT_QUEUE_TAB.PENDING_DATA, label: "Datos pendientes" },
+  { value: PAYMENT_QUEUE_TAB.REJECTED, label: "Pagos rechazados" },
+];
+
+const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
+
+/** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
+function buildPaymentSummaryItems(
+  tab: PaymentQueueTab,
+  summary: PaymentQueueSummary | null | undefined,
+  fallbackCount: number,
+): SummaryItem[] {
+  const countLabel =
+    tab === PAYMENT_QUEUE_TAB.APPROVED
+      ? "Por pagar"
+      : tab === PAYMENT_QUEUE_TAB.PENDING_DATA
+        ? "Pagos por completar"
+        : tab === PAYMENT_QUEUE_TAB.REJECTED
+          ? "Pagos rechazados"
+          : "Pagos";
+  const amountPrefix =
+    tab === PAYMENT_QUEUE_TAB.APPROVED
+      ? "En"
+      : tab === PAYMENT_QUEUE_TAB.REJECTED
+        ? "No pagado en"
+        : "Pagado en";
+  const items: SummaryItem[] = [
+    { label: countLabel, value: String(summary?.count ?? fallbackCount) },
+  ];
+  const amounts = Object.entries(summary?.payable_amount_by_currency ?? {});
+  for (const [currency, amount] of amounts) {
+    items.push({
+      label: `${amountPrefix} ${CURRENCY_NAME[currency] ?? currency}`,
+      value: formatExactMoney(amount, currency),
+    });
+  }
+  if (amounts.length === 0) items.push({ label: "Monto", value: "—" });
+  if (summary?.accounting_amount_pen !== undefined) {
+    items.push({
+      label: "Equivalente en soles",
+      value: formatExactMoney(summary.accounting_amount_pen, "PEN"),
+    });
+  }
+  return items;
 }
 
 export function PaymentQueuePage() {
@@ -889,60 +936,72 @@ export function PaymentQueuePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Cola de Pagos</h1>
-        <p className="text-muted-foreground">
-          Gestiona solicitudes en proceso de pago y consulta el historial
-          pagado.
-        </p>
-      </div>
+    <div data-inbox className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Cola de Pagos</h1>
+          <p className="text-muted-foreground">
+            Transfiere lo aprobado y sigue cada pago hasta cerrarlo.
+          </p>
+        </div>
+        {isPaymentExportReady() && canExportPayment && !hasInvalidUrl ? (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isExportingPayment}
+                aria-busy={isExportingPayment}
+                onClick={() => void exportPaymentExcel()}
+              >
+                {isExportingPayment ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {isExportingPayment ? "Exportando Excel..." : "Exportar Excel"}
+              </Button>
+              {isExportingPayment ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={paymentExportControllerRef.current?.signal.aborted}
+                  onClick={() => paymentExportControllerRef.current?.abort()}
+                >
+                  Cancelar descarga
+                </Button>
+              ) : null}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              Las cuatro vistas, con los filtros aplicados
+            </span>
+          </div>
+        ) : null}
+      </header>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Resultados</CardTitle>
-            <CardDescription>
-              Resumen exacto de todos los filtros aplicados
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold">
-              {activeQueue.summary?.count ?? displayedTotal}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{getSummaryAmountTitle(tab)}</CardTitle>
-            <CardDescription>
-              Total por moneda de los resultados filtrados
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-4">
-            {Object.entries(
-              activeQueue.summary?.payable_amount_by_currency ?? {},
-            ).map(([currency, amount]) => (
-              <p key={currency} className="text-2xl font-bold">
-                {formatExactMoney(amount, currency)}
-              </p>
-            ))}
-            {Object.keys(activeQueue.summary?.payable_amount_by_currency ?? {})
-              .length === 0 ? (
-              <p className="text-2xl font-bold">—</p>
-            ) : null}
-          </CardContent>
-          {activeQueue.summary?.accounting_amount_pen !== undefined ? (
-            <CardContent className="text-sm text-muted-foreground">
-              Equivalente en soles:{" "}
-              {formatExactMoney(activeQueue.summary.accounting_amount_pen, "PEN")}
-              {activeQueue.summary.totals_complete
-                ? "."
-                : ` (faltan ${activeQueue.summary.unresolved_count ?? "—"} con tipo de cambio pendiente).`}
-            </CardContent>
-          ) : null}
-        </Card>
-      </div>
+      <InboxTabs
+        label="Vista de pagos"
+        tabs={PAYMENT_VIEW_TABS}
+        value={tab}
+        onChange={setTab}
+      />
+
+      <SummaryStrip
+        items={buildPaymentSummaryItems(
+          tab,
+          activeQueue.summary,
+          displayedTotal,
+        )}
+        warning={
+          activeQueue.summary?.accounting_amount_pen !== undefined &&
+          !activeQueue.summary.totals_complete
+            ? `Faltan ${activeQueue.summary.unresolved_count ?? "—"} tipos de cambio: el equivalente en soles es parcial.`
+            : undefined
+        }
+      />
 
       {hasInvalidUrl ? (
         <QueueFilterReset
@@ -973,119 +1032,8 @@ export function PaymentQueuePage() {
         />
       )}
 
-      <Card>
-        <CardHeader className="gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <CardTitle>Solicitudes para pago</CardTitle>
-              <CardDescription>
-                {tab === PAYMENT_QUEUE_TAB.APPROVED
-                  ? "Solicitudes en gestión de transferencia."
-                  : tab === PAYMENT_QUEUE_TAB.PENDING_DATA
-                    ? "Pagos con referencia, constancia o TC final pendiente."
-                    : tab === PAYMENT_QUEUE_TAB.REJECTED
-                      ? "Pagos rechazados después de la aprobación, sin incluir rechazos de revisión."
-                      : "Pagos registrados."}
-              </CardDescription>
-            </div>
-            {isPaymentExportReady() && canExportPayment && !hasInvalidUrl ? (
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isExportingPayment}
-                  aria-busy={isExportingPayment}
-                  onClick={() => void exportPaymentExcel()}
-                >
-                  {isExportingPayment ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isExportingPayment ? "Exportando Excel..." : "Exportar Excel"}
-                </Button>
-                {isExportingPayment ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={paymentExportControllerRef.current?.signal.aborted}
-                    onClick={() => paymentExportControllerRef.current?.abort()}
-                  >
-                    Cancelar descarga
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="min-w-0">
-            <div
-              className="inline-flex flex-wrap rounded-md border p-1"
-              role="group"
-              aria-label="Vista de pagos"
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.APPROVED)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.APPROVED &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-approved"
-              >
-                Pendientes
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.PAID)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.PAID &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-paid"
-              >
-                Historial pagado
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.PENDING_DATA)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.PENDING_DATA &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-pending-data"
-              >
-                Datos pendientes
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.REJECTED)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.REJECTED &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-rejected"
-              >
-                Pagos rechazados
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isPaymentExportReady() && canExportPayment && !hasInvalidUrl && (
-            <p className="mb-3 text-sm text-muted-foreground">
-              El Excel incluye solicitudes aprobadas pendientes de pago, pagos
-              rechazados sin pago y pagos registrados que coincidan con los
-              filtros aplicados.
-            </p>
-          )}
+      <Card className="gap-0 py-0">
+        <CardContent className="px-0">
           {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
             <div
               className="mb-3 flex items-center gap-3"
