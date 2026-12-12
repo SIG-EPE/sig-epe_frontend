@@ -14,13 +14,13 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { InboxTabs } from "@/components/inbox/inbox-tabs";
+import { SummaryStrip } from "@/components/inbox/summary-strip";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,10 +39,8 @@ import {
   ACTIVE_REVIEW_STATUSES,
   REQUEST_LIST_SORT,
   REQUEST_LIST_SORT_OPTIONS,
-  REQUEST_REVIEW_QUEUE_CARDS,
   REQUEST_STATUS_FILTER_OPTIONS,
   REQUEST_STATUS_SUMMARY_CARDS,
-  getRequestReviewQueueCount,
   getRequestReviewQueueFilter,
   getRequestReviewQueueForStatus,
   parseRequestListSort,
@@ -61,7 +59,6 @@ import {
   downloadRequestReviewExport,
   saveRequestReviewExport,
 } from "@/lib/request-review-export";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   DRIVE_SYNC_STATUS,
@@ -179,6 +176,13 @@ function getRequestReviewExportErrorMessage(error: unknown): string {
   }
   return "No se pudo descargar el Excel. Inténtalo nuevamente.";
 }
+
+/** The history summary shows the statuses that still need someone: review, correction and payment. */
+const HISTORY_SUMMARY_STATUSES: readonly RequestStatus[] = [
+  REQUEST_STATUS.SUBMITTED,
+  REQUEST_STATUS.OBSERVED,
+  REQUEST_STATUS.APPROVED,
+];
 
 export function RequestsPage() {
   const router = useRouter();
@@ -536,14 +540,6 @@ export function RequestsPage() {
     );
   }
 
-  function setReviewQueueFilter(queue: RequestReviewQueue) {
-    const filter = getRequestReviewQueueFilter(queue);
-    setActiveQueue(queue);
-    setStatus(filter.status);
-    setSort(filter.sort);
-    replaceQuery({ queue, status: filter.status, sort: filter.sort, page: 1 });
-  }
-
   function setSearchFilter(value: string) {
     setSearch(value);
     replaceQuery({ search: value.trim() || undefined, page: 1 });
@@ -710,8 +706,8 @@ export function RequestsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div data-inbox className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1
             className="text-2xl font-bold tracking-tight"
@@ -725,10 +721,10 @@ export function RequestsPage() {
           </h1>
           <p className="text-muted-foreground">
             {isHistory
-              ? "Consulta solicitudes históricas con filtros avanzados."
+              ? "El historial de todas las solicitudes de la organización."
               : isReviewInbox
-                ? "Abre una solicitud enviada para observar, aprobar o rechazar."
-                : "Consulta y crea solicitudes de pago."}
+                ? "Abre una solicitud enviada para observarla, aprobarla o rechazarla."
+                : "Crea solicitudes de pago y sigue en qué paso está cada una."}
           </p>
         </div>
         {requestScope === REQUEST_SCOPE.MINE && (
@@ -740,102 +736,82 @@ export function RequestsPage() {
             Nueva solicitud
           </Button>
         )}
-      </div>
+            {isReviewInbox && (isGiofOperational || isRolePending) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void exportReviewExcel()}
+              disabled={
+                isRolePending ||
+                hasUnsupportedReviewUrl ||
+                isExportingReview
+              }
+              aria-busy={isExportingReview}
+              aria-describedby="request-review-export-state"
+            >
+              {isExportingReview ? (
+                <Loader2
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Download className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isExportingReview ? "Exportando Excel..." : "Exportar Excel"}
+            </Button>
+            {isExportingReview && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={cancelReviewExport}
+              >
+                Cancelar descarga
+              </Button>
+            )}
+            <span
+              id="request-review-export-state"
+              className={
+                isExportingReview
+                  ? "text-sm text-muted-foreground"
+                  : "sr-only"
+              }
+              role={isExportingReview ? "status" : undefined}
+              aria-live="polite"
+            >
+              {isExportingReview
+                ? "Preparando el Excel. La cancelación es best-effort."
+                : isRolePending
+                  ? "Esperando la información del rol para habilitar la exportación."
+                  : hasUnsupportedReviewUrl
+                    ? "Restablece los filtros inválidos antes de exportar."
+                    : "Exporta todo el universo que coincide con los filtros activos."}
+            </span>
+          </div>
+        )}
+      </header>
 
-      {(isGiofOperational || canUseHistory) && (
-        <div className="flex flex-wrap gap-2" data-testid="requests-scope-tabs">
-          <Button
-            variant={requestScope === "mine" ? "default" : "outline"}
-            onClick={() => setScopeFilter("mine")}
-          >
-            Mis solicitudes
-          </Button>
-          {isGiofOperational && (
-            <Button
-              variant={requestScope === "review" ? "default" : "outline"}
-              onClick={() => setScopeFilter("review")}
-            >
-              Bandeja
-            </Button>
-          )}
-          {canUseHistory && (
-            <Button
-              variant={requestScope === "history" ? "default" : "outline"}
-              onClick={() => setScopeFilter("history")}
-            >
-              Historial
-            </Button>
-          )}
-        </div>
+      {canUseHistory && !isReviewInbox && (
+        <InboxTabs
+          label="Alcance de solicitudes"
+          tabs={[
+            { value: REQUEST_SCOPE.MINE, label: "Mis solicitudes" },
+            { value: REQUEST_SCOPE.HISTORY, label: "Historial" },
+          ]}
+          value={requestScope}
+          onChange={setScopeFilter}
+        />
       )}
 
-      {requestScope !== REQUEST_SCOPE.MINE && !isReviewInbox && (
-        <div
-          className={cn(
-            "grid gap-3 sm:grid-cols-2",
-            isGiofReviewInbox ? "lg:grid-cols-3" : "lg:grid-cols-5",
-          )}
-          data-testid="requests-status-summary"
-        >
-          {isGiofReviewInbox
-            ? REQUEST_REVIEW_QUEUE_CARDS.map((card) => {
-                const isActive = activeQueue === card.value;
-
-                return (
-                  <button
-                    key={card.value}
-                    type="button"
-                    onClick={() => setReviewQueueFilter(card.value)}
-                    className={cn(
-                      "rounded-lg border bg-card p-4 text-left shadow-sm transition-all hover:shadow-md",
-                      isActive
-                        ? "border-primary ring-2 ring-primary"
-                        : "border-border",
-                    )}
-                    data-testid={`requests-review-queue-card-${card.value}`}
-                    aria-pressed={isActive}
-                  >
-                    <p className="text-2xl font-bold text-foreground">
-                      {getRequestReviewQueueCount(summaryRequests, card.value)}
-                    </p>
-                    <p className="text-sm font-medium text-foreground">
-                      {card.label}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {card.description}
-                    </p>
-                  </button>
-                );
-              })
-            : REQUEST_STATUS_SUMMARY_CARDS.map((card) => {
-                const isActive = status === card.value;
-
-                return (
-                  <button
-                    key={card.value}
-                    type="button"
-                    onClick={() =>
-                      setStatusFilter(isActive ? undefined : card.value)
-                    }
-                    className={cn(
-                      "rounded-lg border bg-card p-4 text-left shadow-sm transition-all hover:shadow-md",
-                      isActive
-                        ? "border-primary ring-2 ring-primary"
-                        : "border-border",
-                    )}
-                    data-testid={`requests-status-card-${card.value.toLowerCase()}`}
-                    aria-pressed={isActive}
-                  >
-                    <p className="text-2xl font-bold text-foreground">
-                      {getStatusCount(card.value)}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {card.label}
-                    </p>
-                  </button>
-                );
-              })}
-        </div>
+      {isHistory && (
+        <SummaryStrip
+          items={[
+            { label: "Solicitudes", value: String(displayedTotal), hint: "con los filtros aplicados" },
+            ...REQUEST_STATUS_SUMMARY_CARDS.filter((card) =>
+              HISTORY_SUMMARY_STATUSES.includes(card.value),
+            ).map((card) => ({ label: card.label, value: String(getStatusCount(card.value)) })),
+          ]}
+        />
       )}
 
       {isReviewInbox && hasUnsupportedReviewUrl && (
@@ -857,74 +833,9 @@ export function RequestsPage() {
       <Card>
         <CardHeader className="gap-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <CardTitle>Solicitudes registradas</CardTitle>
-              <CardDescription>
-                {isHistory
-                  ? "Filtra por fechas, responsable, documentos y Drive."
-                  : isReviewInbox
-                    ? "Abre una solicitud enviada para observar, aprobar o rechazar."
-                    : `Total: ${displayedTotal}`}
-              </CardDescription>
-              {isReviewInbox && (
-                <p className="text-sm text-muted-foreground">
-                  Total: {displayedTotal}
-                </p>
-              )}
-            </div>
-            {isReviewInbox && (isGiofOperational || isRolePending) && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void exportReviewExcel()}
-                  disabled={
-                    isRolePending ||
-                    hasUnsupportedReviewUrl ||
-                    isExportingReview
-                  }
-                  aria-busy={isExportingReview}
-                  aria-describedby="request-review-export-state"
-                >
-                  {isExportingReview ? (
-                    <Loader2
-                      className="h-4 w-4 animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isExportingReview ? "Exportando Excel..." : "Exportar Excel"}
-                </Button>
-                {isExportingReview && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={cancelReviewExport}
-                  >
-                    Cancelar descarga
-                  </Button>
-                )}
-                <span
-                  id="request-review-export-state"
-                  className={
-                    isExportingReview
-                      ? "text-sm text-muted-foreground"
-                      : "sr-only"
-                  }
-                  role={isExportingReview ? "status" : undefined}
-                  aria-live="polite"
-                >
-                  {isExportingReview
-                    ? "Preparando el Excel. La cancelación es best-effort."
-                    : isRolePending
-                      ? "Esperando la información del rol para habilitar la exportación."
-                      : hasUnsupportedReviewUrl
-                        ? "Restablece los filtros inválidos antes de exportar."
-                        : "Exporta todo el universo que coincide con los filtros activos."}
-                </span>
-              </div>
-            )}
+            <p className="text-sm text-muted-foreground">
+              {displayedTotal} {displayedTotal === 1 ? "solicitud" : "solicitudes"}
+            </p>
             {!isReviewInbox && (
               <div className="flex w-full flex-col gap-2 lg:max-w-3xl">
                 <div className="relative">

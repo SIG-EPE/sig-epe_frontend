@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -570,19 +571,35 @@ describe("RequestsPage", () => {
     expect(screen.getByTestId("requests-page-title")).toHaveTextContent(
       "Mis Solicitudes",
     );
-    expect(
-      screen.queryByRole("button", { name: "Mis solicitudes" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Mis solicitudes" })).not.toBeInTheDocument();
     expect(screen.getByTestId("new-request-button")).toBeInTheDocument();
   });
 
-  it("keeps the scope tabs for GIOF operational roles", () => {
+  it("shows Mis solicitudes and Historial as tabs for GIOF, without the inbox the menu already has", async () => {
+    const user = userEvent.setup();
     render(<RequestsPage />);
 
-    expect(
-      screen.getByRole("button", { name: "Mis solicitudes" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bandeja" })).toBeInTheDocument();
+    const scopes = screen.getByRole("tablist", { name: "Alcance de solicitudes" });
+    expect(within(scopes).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Mis solicitudes",
+      "Historial",
+    ]);
+    expect(within(scopes).getByRole("tab", { name: "Mis solicitudes" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(within(scopes).getByRole("tab", { name: "Historial" }));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringContaining("scope=history"));
+  });
+
+  it("shows no scope tabs in the review inbox and puts its export in the page header", () => {
+    currentQuery = "scope=review";
+    render(<RequestsPage />);
+
+    expect(screen.queryByRole("tablist", { name: "Alcance de solicitudes" })).not.toBeInTheDocument();
+    const header = screen.getByTestId("requests-page-title").closest("header");
+    expect(header).toContainElement(screen.getByRole("button", { name: "Exportar Excel" }));
   });
 
   it("carga Mis Solicitudes por defecto con scope propio", () => {
@@ -998,7 +1015,7 @@ describe("RequestsPage", () => {
     expect(
       screen.queryByTestId("requests-sort-control"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Total: 1")).toBeInTheDocument();
+    expect(screen.getByText("1 solicitud")).toBeInTheDocument();
   });
 
   it("no consulta parámetros de revisión inválidos y ofrece una recuperación segura", async () => {
