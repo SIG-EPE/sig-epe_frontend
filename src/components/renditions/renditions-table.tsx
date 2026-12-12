@@ -208,13 +208,14 @@ export function RenditionsTable({
                     ) : null}
                   </TableCell>
                 )}
-                <TableCell className="font-medium whitespace-nowrap">
+                <TableCell className="min-w-44 max-w-60 font-medium">
                   <div className="flex flex-col">
-                    <span>{primaryRequestCode}</span>
+                    <span className="whitespace-nowrap">{primaryRequestCode}</span>
                     {originRequestCode &&
                       originRequestCode !== primaryRequestCode && (
                         <span className="text-xs text-muted-foreground">
-                          Origen / anticipo: {originRequestCode}
+                          Origen / anticipo:{" "}
+                          <span className="whitespace-nowrap">{originRequestCode}</span>
                         </span>
                       )}
                     <span className="text-xs text-muted-foreground">
@@ -222,7 +223,7 @@ export function RenditionsTable({
                     </span>
                   </div>
                 </TableCell>
-                <TableCell className="max-w-xs">
+                <TableCell className="max-w-52">
                   <div className="flex flex-col gap-1">
                     <span className="truncate font-medium">
                       {registeredParty}
@@ -269,6 +270,7 @@ export function RenditionsTable({
                 <TableCell>
                   <div className="flex flex-col gap-1">
                     <Badge
+                      className="whitespace-nowrap"
                       variant={getRenditionStatusTone(row.rendition_status)}
                       aria-label={`Estado derivado de rendición: ${derivedStatusLabel}`}
                     >
@@ -276,6 +278,7 @@ export function RenditionsTable({
                     </Badge>
                     {renditionLifecycleLabel ? (
                       <Badge
+                        className="whitespace-nowrap"
                         variant="outline"
                         aria-label={`Lifecycle de rendición: ${renditionLifecycleLabel}`}
                       >
@@ -291,7 +294,7 @@ export function RenditionsTable({
                     )}
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap">
                   {row.giof_work?.requestId && (
                     <GiofWorkStatus
                       requestId={row.giof_work.requestId}
