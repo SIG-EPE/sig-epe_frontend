@@ -23,6 +23,7 @@ import {
 } from "@/lib/queue-filters/primitives";
 import {
   REQUEST_REVIEW_SELECTOR_STATUSES,
+  REQUEST_REVIEW_TAB_STATUSES,
   REQUEST_STATUS_SURFACE,
   formatRequestStatus,
 } from "@/lib/request-status-vocabulary";
@@ -43,7 +44,10 @@ const REQUEST_TYPE_LABEL: Readonly<Record<RequestType, string>> = {
   [REQUEST_TYPE.ADVANCE_SETTLEMENT]: "Rendición",
 };
 
-const REQUEST_STATUS_OPTIONS = REQUEST_REVIEW_SELECTOR_STATUSES.map(
+const REQUEST_STATUS_OPTIONS = REQUEST_REVIEW_SELECTOR_STATUSES.filter(
+  (value) =>
+    !(REQUEST_REVIEW_TAB_STATUSES as readonly RequestStatus[]).includes(value),
+).map(
   (value) => ({
     value,
     label: formatRequestStatus(value, {
