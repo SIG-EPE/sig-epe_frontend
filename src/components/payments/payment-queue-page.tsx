@@ -1213,6 +1213,7 @@ export function PaymentQueuePage() {
                       items={selectedAssignmentItems}
                       onClear={() => unmarkRows(selectedAssignmentIds)}
                       onSuccess={() => activeQueue.refetch()}
+                      inline
                     />
                   ) : null}
                   {canPayRows && selectedPaymentIds.length > 0 ? (
@@ -1240,7 +1241,9 @@ export function PaymentQueuePage() {
                       Quitar selección
                     </Button>
                   ) : null}
-                  <span className="h-6 w-px bg-border" aria-hidden="true" />
+                  {selectedRowCount > 0 ? (
+                    <span className="h-6 w-px bg-border" aria-hidden="true" />
+                  ) : null}
                   <PaymentQueueSortControl
                     value={urlFilters.sort}
                     onChange={(sort) => changeFilters({ sort })}

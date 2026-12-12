@@ -2120,7 +2120,9 @@ describe("payment pending queue action", () => {
 
       await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
       expect(screen.getByRole("button", { name: "Asignar / reasignar" })).toBeEnabled();
-      expect(screen.getAllByRole("button", { name: "Limpiar" })).toHaveLength(1);
+      // The selection bar offers one clear action for every button it holds.
+      expect(screen.queryByRole("button", { name: "Limpiar" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "Quitar selección" })).toHaveLength(1);
       await user.click(screen.getByRole("button", { name: "Asignarme 1 solicitud" }));
       await user.click(screen.getByRole("button", { name: "Confirmar asignación" }));
 
