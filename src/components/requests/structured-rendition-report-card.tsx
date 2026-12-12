@@ -1330,7 +1330,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
   }
 
   // The notice covers only the request: once it settles, the success or uncertain path takes over.
-  // The single and the bulk add share it; the bulk add runs one request at a time.
+  // The bulk add keeps its own timer for the whole batch.
   async function addReceiptRowWithSlowNotice(receiptId: string, allocationId: string): Promise<RequestRenditionRow> {
     return withSlowNotice(() => actions.addReceiptRow(request.id, receiptId, allocationId));
   }
@@ -1402,6 +1402,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
     let failed = 0;
     let uncertainResult = false;
     const failedReceiptIds = new Set<string>();
+    // One notice timer for the whole batch: several quick adds in a row can still take a minute.
+    const slowNoticeTimer = setTimeout(() => setIsSlowActionRunning(true), SLOW_ACTION_NOTICE_DELAY_MS);
 
     try {
       for (const receiptReview of selectedReceipts) {
@@ -1417,7 +1419,7 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
 
         setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.PROCESSING } }));
         try {
-          const row = await addReceiptRowWithSlowNotice(receiptId, allocationId);
+          const row = await actions.addReceiptRow(request.id, receiptId, allocationId);
           reportState.upsertReportRow?.(row);
           completed += 1;
           setBulkReceiptResults((current) => ({ ...current, [receiptId]: { status: BULK_RECEIPT_ADD_STATUS.SUCCESS, message: "Agregado al informe." } }));
@@ -1435,6 +1437,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         }
         setBulkReceiptProgress({ completed, total: selectedReceipts.length, failed });
       }
+      clearTimeout(slowNoticeTimer);
+      setIsSlowActionRunning(false);
 
       setSelectedReceiptIds(failedReceiptIds);
       if (!uncertainResult) {
@@ -1449,6 +1453,8 @@ export function StructuredRenditionReportCard({ request, guidanceAllocations = [
         }
       }
     } finally {
+      clearTimeout(slowNoticeTimer);
+      setIsSlowActionRunning(false);
       setIsBulkAddingReceipts(false);
     }
   }

@@ -1998,6 +1998,30 @@ describe("StructuredRenditionReportCard", () => {
     });
   });
 
+  it("shows the slow notice when a bulk add of several quick receipts runs longer than 10 seconds in total", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mocks.documents = [makeDocument(), makeDocument({ id: "document-2", request_allocation_id: "allocation-1" })];
+      mocks.report = makeReport({ status: REQUEST_RENDITION_REPORT_STATUS.DRAFT, rows: [], totals: { total_amount: 0, by_allocation: [], missing_allocations: ["allocation-1"] }, allocation_coverage: [] });
+      const confirmed = { confirmed_by_id: "user-1", confirmed_at: "2026-06-02T12:00:00.000Z" };
+      mocks.receipts = [
+        makeReceiptReview({ receipt: { ...makeReceiptReview().receipt, ...confirmed } }),
+        makeReceiptReview({ receipt: { ...makeReceiptReview().receipt, ...confirmed, id: "receipt-2", document_id: "document-2" } }),
+      ];
+      const slowAdd = () => new Promise<RequestRenditionRow>((resolve) => setTimeout(() => resolve(makeRow()), 6_000));
+      mocks.addReceiptRow.mockImplementationOnce(slowAdd).mockImplementationOnce(slowAdd);
+      render(<StructuredRenditionReportCard request={makeRequest()} />);
+      for (const checkbox of screen.getAllByLabelText(/Seleccionar Proveedor SAC/i)) fireEvent.click(checkbox);
+      fireEvent.click(screen.getByRole("button", { name: "Agregar seleccionados al informe" }));
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+      expect(mocks.addReceiptRow).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Esto puede tardar hasta un minuto. No cierres esta página.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("mantiene add individual, add seleccionados y generate bloqueados mientras el refetch está pendiente", async () => {
     const refetch = createDeferred<void>();
     mocks.documents = [makeDocument({ id: "document-2", request_allocation_id: "allocation-1" })];
