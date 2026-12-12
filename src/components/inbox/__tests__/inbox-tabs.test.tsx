@@ -1,0 +1,46 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { InboxTabs } from "@/components/inbox/inbox-tabs";
+
+const tabs = [
+  { value: "approved", label: "Pendientes", count: 5 },
+  { value: "paid", label: "Historial pagado", count: 36 },
+  { value: "pending_data", label: "Datos pendientes", count: 10, tone: "warn" as const },
+  { value: "rejected", label: "Pagos rechazados" },
+];
+
+describe("InboxTabs", () => {
+  it("marks only the active view as selected and shows each count", () => {
+    render(<InboxTabs label="Vista de pagos" tabs={tabs} value="paid" onChange={vi.fn()} />);
+
+    expect(screen.getByRole("tablist", { name: "Vista de pagos" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Historial pagado 36" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Pendientes 5" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: "Pagos rechazados" })).toBeInTheDocument();
+  });
+
+  it("asks to change the view when another tab is clicked, and not for the active one", async () => {
+    const onChange = vi.fn();
+    render(<InboxTabs label="Vista de pagos" tabs={tabs} value="approved" onChange={onChange} />);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Datos pendientes 10" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Pendientes 5" }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("pending_data");
+  });
+
+  it("moves between views with the arrow keys", async () => {
+    const onChange = vi.fn();
+    render(<InboxTabs label="Vista de pagos" tabs={tabs} value="approved" onChange={onChange} />);
+
+    screen.getByRole("tab", { name: "Pendientes 5" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{ArrowLeft}");
+
+    expect(onChange).toHaveBeenNthCalledWith(1, "paid");
+    expect(onChange).toHaveBeenNthCalledWith(2, "rejected");
+  });
+});

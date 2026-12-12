@@ -1,0 +1,81 @@
+"use client";
+
+import type { KeyboardEvent } from "react";
+
+import { cn } from "@/lib/utils";
+
+export type InboxTabTone = "neutral" | "warn" | "bad";
+
+export interface InboxTab<T extends string> {
+  value: T;
+  label: string;
+  count?: number;
+  tone?: InboxTabTone;
+}
+
+interface InboxTabsProps<T extends string> {
+  label: string;
+  tabs: InboxTab<T>[];
+  value: T;
+  onChange: (value: T) => void;
+}
+
+const COUNT_TONE: Record<InboxTabTone, string> = {
+  neutral: "bg-muted text-foreground/80",
+  warn: "bg-amber-100 text-amber-900",
+  bad: "bg-red-100 text-red-800",
+};
+
+/** Views of an inbox: an underlined tab bar whose counts say how much work each view holds. */
+export function InboxTabs<T extends string>({ label, tabs, value, onChange }: InboxTabsProps<T>) {
+  function select(next: T) {
+    if (next !== value) onChange(next);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(index + step + tabs.length) % tabs.length];
+    select(next.value);
+  }
+
+  return (
+    <div role="tablist" aria-label={label} className="flex flex-wrap border-b">
+      {tabs.map((tab, index) => {
+        const active = tab.value === value;
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onClick={() => select(tab.value)}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            className={cn(
+              "-mb-px inline-flex h-12 cursor-pointer items-center gap-2 border-b-[3px] px-3.5 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "border-primary font-semibold text-foreground"
+                : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {tab.label}
+            {/* The space keeps the count apart in the accessible name: "Pendientes 5". */}
+            {tab.count !== undefined ? " " : null}
+            {tab.count !== undefined ? (
+              <span
+                className={cn(
+                  "px-1.5 py-px text-xs font-semibold tabular-nums",
+                  active ? "bg-primary text-primary-foreground" : COUNT_TONE[tab.tone ?? "neutral"],
+                )}
+              >
+                {tab.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
