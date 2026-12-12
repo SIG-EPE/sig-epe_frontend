@@ -259,7 +259,7 @@ export function RequestReviewFilters({
 
   return (
     <section
-      className="space-y-4 rounded-xl border bg-muted/20 p-4"
+      className="space-y-3"
       aria-label="Filtros de revisión de solicitudes"
     >
       <GiofWorkScopeFilter
@@ -384,7 +384,7 @@ export function RequestReviewFilters({
         onClick={() => setAdvancedOpen((current) => !current)}
       >
         <ChevronDown aria-hidden="true" className="size-4" />
-        Filtros avanzados
+        Más filtros
       </Button>
 
       {advancedOpen && (

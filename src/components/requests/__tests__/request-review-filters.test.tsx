@@ -195,7 +195,7 @@ describe("RequestReviewFilters", () => {
     const { onChange } = renderFilters();
 
     const disclosure = screen.getByRole("button", {
-      name: "Filtros avanzados",
+      name: "Más filtros",
     });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await user.click(disclosure);
@@ -367,12 +367,12 @@ describe("RequestReviewFilters", () => {
     const { rerender } = render(<RequestReviewFilters {...props} />);
 
     await user.type(screen.getByLabelText("Buscar solicitudes"), "borrador");
-    await user.click(screen.getByRole("button", { name: "Filtros avanzados" }));
+    await user.click(screen.getByRole("button", { name: "Más filtros" }));
     rerender(<RequestReviewFilters {...props} filters={{}} isRefreshing />);
 
     expect(screen.getByLabelText("Buscar solicitudes")).toHaveValue("borrador");
     expect(
-      screen.getByRole("button", { name: "Filtros avanzados" }),
+      screen.getByRole("button", { name: "Más filtros" }),
     ).toHaveAttribute("aria-expanded", "true");
   });
 });

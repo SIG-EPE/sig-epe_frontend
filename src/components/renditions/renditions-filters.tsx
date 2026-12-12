@@ -158,7 +158,7 @@ export function RenditionsFilters({
 
   return (
     <section
-      className="space-y-4 rounded-xl border bg-muted/20 p-4"
+      className="space-y-3"
       aria-label="Filtros de la bandeja de rendiciones"
     >
       {isOperational && (
@@ -256,9 +256,9 @@ export function RenditionsFilters({
           </select>
         </label>
       </div>
-      <details className="rounded-md border bg-background p-3">
+      <details className="border bg-background p-3">
         <summary className="cursor-pointer text-sm font-medium">
-          Filtros avanzados
+          Más filtros
         </summary>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <label className="space-y-1 text-sm">
