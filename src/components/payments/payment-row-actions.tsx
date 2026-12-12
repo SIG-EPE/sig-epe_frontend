@@ -76,8 +76,10 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
     ...secondary.filter((action) => action.destructive),
   ];
   const firstDestructive = ordered.findIndex((action) => action.destructive);
+  if (!primary && ordered.length === 0) return null;
+  // Max width keeps the actions column narrow: the main action and ⋯ share a line.
   return (
-    <>
+    <div className="flex max-w-40 flex-wrap items-center justify-end gap-1">
       {primary ? <ActionButton action={primary} isPrimary /> : null}
       {ordered.length === 1 ? <ActionButton action={ordered[0]} isPrimary={false} /> : null}
       {ordered.length > 1 ? (
@@ -93,7 +95,8 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
               <MoreHorizontal className="size-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          {/* The menu renders in a portal outside [data-inbox], so it squares itself. */}
+          <DropdownMenuContent align="end" className="rounded-none [&_*]:rounded-none">
             {ordered.map((action, index) => (
               <Fragment key={action.key}>
                 {index === firstDestructive && index > 0 ? <DropdownMenuSeparator /> : null}
@@ -121,6 +124,6 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-    </>
+    </div>
   );
 }

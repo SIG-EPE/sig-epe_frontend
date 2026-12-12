@@ -310,7 +310,7 @@ export function PaymentQueueTable({
             <TableHead className={cn(TABLE_STICKY_HEAD, "text-right")}>Monto</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>Fechas / estado</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>Área</TableHead>
-            <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-40")}>
+            <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-24")}>
               Asignación
             </TableHead>
             <TableHead className={cn(TABLE_STICKY_END_HEAD, "text-right")}>Acciones</TableHead>
@@ -461,10 +461,10 @@ export function PaymentQueueTable({
                   <TableCell className="font-medium whitespace-nowrap">
                     {request.request_code ?? request.sequential_number ?? "—"}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">
+                  <TableCell className="min-w-24">
                     {REQUEST_TYPE_LABELS[request.request_type]}
                   </TableCell>
-                  <TableCell className="max-w-64">
+                  <TableCell className="max-w-48">
                     <div className="flex flex-col gap-1">
                       <span className="truncate font-medium">
                         {registeredParty}
@@ -477,7 +477,7 @@ export function PaymentQueueTable({
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="min-w-36 text-right font-medium">
+                  <TableCell className="min-w-32 text-right font-medium">
                     <div className="flex flex-col gap-1">
                       <span>
                         {formatExactMoney(
@@ -502,7 +502,7 @@ export function PaymentQueueTable({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="min-w-44">
+                  <TableCell className="min-w-40">
                     <div className="flex flex-col gap-1">
                       {request.status === REQUEST_STATUS.PAID ? (
                         <>
@@ -587,11 +587,11 @@ export function PaymentQueueTable({
                       ) : null}
                     </div>
                   </TableCell>
-                  <TableCell className="max-w-48 truncate" title={areaSummary}>
+                  <TableCell className="max-w-32 truncate" title={areaSummary}>
                     {areaSummary}
                   </TableCell>
                   <TableCell>
-                    <div className="flex min-w-36 items-start gap-2">
+                    <div className="flex min-w-24 items-start gap-2">
                       <GiofWorkStatus
                         requestId={request.id}
                         work={request.giof_work}
