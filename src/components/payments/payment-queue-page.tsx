@@ -598,17 +598,19 @@ export function PaymentQueuePage() {
   const selectedPaymentIds = selectedRowIds.filter((id) =>
     payableRowIds.includes(id),
   );
-  const selfAssignableItems = canSelfAssignPayments
-    ? getGiofCurrentPageSelection(
-        assignmentItems,
-        selectedRowIds,
-        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
-      )
-    : [];
+  // A marked id stops counting once no action applies to it (for example after a
+  // refetch), so the count, the cap and the table all read the same rows.
+  const actionableRowIds = new Set([...assignableRowIds, ...payableRowIds]);
+  const markedRowIds = selectedRowIds.filter((id) => actionableRowIds.has(id));
 
   function markRows(ids: string[]): void {
     setSelectedRowIds((current) =>
-      [...new Set([...current, ...ids])].slice(0, MAX_SELECTED_ROWS),
+      [
+        ...new Set([
+          ...current.filter((id) => actionableRowIds.has(id)),
+          ...ids,
+        ]),
+      ].slice(0, MAX_SELECTED_ROWS),
     );
   }
 
@@ -1059,7 +1061,15 @@ export function PaymentQueuePage() {
   const canSelectRows =
     Boolean(bulkAssignmentMode) ||
     (canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED);
-  const selectedRowCount = selectedRowIds.length;
+  const selectedRowCount = markedRowIds.length;
+  // Same rows the self-assignment button takes, so its label and the sentence match it.
+  const selfAssignableItems = canSelfAssignPayments
+    ? getGiofCurrentPageSelection(
+        selectedAssignmentItems,
+        selectedAssignmentItems.map((item) => item.requestId),
+        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
+      )
+    : [];
   const selectionExplanation = describePaymentSelection({
     marked: selectedRowCount,
     assignable: canSelfAssignPayments
