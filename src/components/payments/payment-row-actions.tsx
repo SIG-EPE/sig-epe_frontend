@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 import { MoreHorizontal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -76,6 +76,9 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
     ...secondary.filter((action) => action.destructive),
   ];
   const firstDestructive = ordered.findIndex((action) => action.destructive);
+  // A menu action often opens a dialog. Running it only after the menu has returned
+  // focus to its trigger lets the dialog keep focus, and return it to ⋯ when it closes.
+  const pendingAction = useRef<(() => void) | null>(null);
   if (!primary && ordered.length === 0) return null;
   // Max width keeps the actions column narrow: the main action and ⋯ share a line.
   return (
@@ -96,7 +99,15 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
             </Button>
           </DropdownMenuTrigger>
           {/* The menu renders in a portal outside [data-inbox], so it squares itself. */}
-          <DropdownMenuContent align="end" className="rounded-none [&_*]:rounded-none">
+          <DropdownMenuContent
+            align="end"
+            className="rounded-none [&_*]:rounded-none"
+            onCloseAutoFocus={() => {
+              const run = pendingAction.current;
+              pendingAction.current = null;
+              if (run) window.setTimeout(run, 0);
+            }}
+          >
             {ordered.map((action, index) => (
               <Fragment key={action.key}>
                 {index === firstDestructive && index > 0 ? <DropdownMenuSeparator /> : null}
@@ -113,7 +124,9 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
                 ) : (
                   <DropdownMenuItem
                     className={cn(action.destructive && "text-destructive focus:text-destructive")}
-                    onSelect={action.onSelect}
+                    onSelect={() => {
+                      pendingAction.current = action.onSelect ?? null;
+                    }}
                     data-testid={action.testId}
                   >
                     {action.label}

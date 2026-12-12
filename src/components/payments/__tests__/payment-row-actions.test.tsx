@@ -1,8 +1,26 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { PaymentRowActions } from "../payment-row-actions";
+
+/** A row whose menu action opens a dialog that focuses its first field, as the rejection modals do. */
+function RowWithDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <PaymentRowActions
+        label="SOL-4"
+        secondary={[
+          { key: "receipt", label: "Ver constancia", href: "/receipt" },
+          { key: "reject", label: "Rechazar por el banco", destructive: true, onSelect: () => setOpen(true) },
+        ]}
+      />
+      {open ? <input aria-label="Motivo del rechazo" autoFocus /> : null}
+    </>
+  );
+}
 
 describe("PaymentRowActions", () => {
   it("keeps a single rare action as a visible button, without a menu", async () => {
@@ -46,6 +64,19 @@ describe("PaymentRowActions", () => {
     ]);
     await user.click(within(menu).getByRole("menuitem", { name: "Rechazar por el banco" }));
     expect(rejectBank).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves focus in the dialog a menu action opens, not on the menu trigger", async () => {
+    const user = userEvent.setup();
+    render(<RowWithDialog />);
+
+    await user.click(screen.getByRole("button", { name: "Más acciones de SOL-4" }));
+    await user.click(screen.getByRole("menuitem", { name: "Rechazar por el banco" }));
+
+    const field = await screen.findByRole("textbox", { name: "Motivo del rechazo" });
+    // Give the menu time to close and return focus, which used to steal it from the dialog.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => expect(field).toHaveFocus());
   });
 
   it("shows nothing extra when the row has no rare actions", () => {
