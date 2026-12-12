@@ -157,6 +157,31 @@ describe("useCachedResource", () => {
     expect(queryFn.mock.calls.filter(([, key]) => key === "A")).toHaveLength(1);
   });
 
+  it("marca como previos los datos de otra clave mientras llega la nueva", async () => {
+    const requestB = deferred<{ value: string }>();
+    const { result, rerender } = renderHook(
+      ({ keyPart }: { keyPart: string }) => useCachedResource<{ value: string }>({
+        key: ["requests", "previous", keyPart],
+        ttlMs: QUERY_CACHE_TTL_MS.MUTABLE_LIST,
+        queryFn: () => (keyPart === "A" ? Promise.resolve({ value: "A" }) : requestB.promise),
+      }),
+      { initialProps: { keyPart: "A" } },
+    );
+    await waitFor(() => expect(result.current.data?.value).toBe("A"));
+    expect(result.current.isPreviousData).toBe(false);
+
+    rerender({ keyPart: "B" });
+    expect(result.current.data?.value).toBe("A");
+    expect(result.current.isPreviousData).toBe(true);
+
+    await act(async () => {
+      requestB.resolve({ value: "B" });
+      await requestB.promise;
+    });
+    await waitFor(() => expect(result.current.data?.value).toBe("B"));
+    expect(result.current.isPreviousData).toBe(false);
+  });
+
   it("mantiene datos previos y coalesce refetch concurrente hasta la lectura real", async () => {
     const queryFn = vi.fn().mockResolvedValueOnce({ value: "inicial" });
     const { result } = renderHook(() => useCachedResource<{ value: string }>({ key: ["users", "list"], ttlMs: QUERY_CACHE_TTL_MS.MUTABLE_LIST, queryFn }));

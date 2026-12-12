@@ -438,6 +438,7 @@ export function usePaymentQueue(
     isLoading: resource.isLoading,
     isInitialLoading: resource.isInitialLoading,
     isRefreshing: resource.isRefreshing,
+    isPreviousData: resource.isPreviousData,
     error: resource.error,
     refetch: resource.refetch,
   };

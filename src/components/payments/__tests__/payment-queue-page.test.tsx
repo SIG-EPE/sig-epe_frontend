@@ -552,6 +552,36 @@ describe("payment pending queue action", () => {
     ]);
   });
 
+  it("no muestra las cifras de otra pestaña mientras carga la elegida", () => {
+    mocks.usePaymentQueue.mockReturnValue({
+      requests: [],
+      total: 36,
+      limit: 20,
+      isLoading: false,
+      isRefreshing: true,
+      // Still the previous tab's response: its count is Historial pagado's 36.
+      isPreviousData: true,
+      error: null,
+      refetch: vi.fn(),
+      summary: {
+        count: 36,
+        payable_amount_by_currency: { PEN: "8229.99" },
+        status_counts: {},
+        tab_counts: { approved: 5, paid: 36, pending_data: 10, rejected: 6 },
+      },
+    });
+    render(<PaymentQueuePage />);
+
+    const views = screen.getByRole("tablist", { name: "Vista de pagos" });
+    expect(within(views).getByRole("tab", { name: "Pendientes 5" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const summary = screen.getByRole("region", { name: "Resumen" });
+    expect(within(summary).getByText("Por pagar").nextElementSibling).toHaveTextContent("—");
+    expect(within(summary).queryByText(/8,229\.99/)).not.toBeInTheDocument();
+  });
+
   it("conserva los tabs, consulta Pagos rechazados y traduce Datos pendientes", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<PaymentQueuePage />);

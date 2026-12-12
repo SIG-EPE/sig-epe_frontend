@@ -201,16 +201,22 @@ const PAYMENT_VIEW_TABS: (InboxTab<PaymentQueueTab> & {
 
 /**
  * Tabs with the backend counts. The active tab shows the visible total, because its
- * own filters (such as completeness) are cleared when switching to it.
+ * own filters (such as completeness) are cleared when switching to it. While the
+ * previous tab's response is still shown, its total belongs to that other tab.
  */
 function buildPaymentViewTabs(
   active: PaymentQueueTab,
   summary: PaymentQueueSummary | null | undefined,
+  isPreviousData: boolean,
 ): InboxTab<PaymentQueueTab>[] {
   const counts = summary?.tab_counts;
   return PAYMENT_VIEW_TABS.map(({ countKey, ...tab }) => ({
     ...tab,
-    count: !counts ? undefined : tab.value === active ? summary.count : counts[countKey],
+    count: !counts
+      ? undefined
+      : tab.value === active && !isPreviousData
+        ? summary.count
+        : counts[countKey],
   }));
 }
 
@@ -226,7 +232,7 @@ function formatPendingRateCount(count: number | null | undefined): string {
 function buildPaymentSummaryItems(
   tab: PaymentQueueTab,
   summary: PaymentQueueSummary | null | undefined,
-  fallbackCount: number,
+  fallbackCount: number | null,
 ): SummaryItem[] {
   const countLabel =
     tab === PAYMENT_QUEUE_TAB.APPROVED
@@ -243,7 +249,7 @@ function buildPaymentSummaryItems(
         ? "No pagado en"
         : "Pagado en";
   const items: SummaryItem[] = [
-    { label: countLabel, value: String(summary?.count ?? fallbackCount) },
+    { label: countLabel, value: String(summary?.count ?? fallbackCount ?? "—") },
   ];
   const amounts = Object.entries(summary?.payable_amount_by_currency ?? {});
   for (const [currency, amount] of amounts) {
@@ -1084,17 +1090,18 @@ export function PaymentQueuePage() {
 
       <InboxTabs
         label="Vista de pagos"
-        tabs={buildPaymentViewTabs(tab, activeQueue.summary)}
+        tabs={buildPaymentViewTabs(tab, activeQueue.summary, activeQueue.isPreviousData === true)}
         value={tab}
         onChange={setTab}
       />
 
       <SummaryStrip
-        items={buildPaymentSummaryItems(
-          tab,
-          activeQueue.summary,
-          displayedTotal,
-        )}
+        items={
+          // Another tab's figures under this tab's labels would mislead: wait for its own.
+          activeQueue.isPreviousData
+            ? buildPaymentSummaryItems(tab, null, null)
+            : buildPaymentSummaryItems(tab, activeQueue.summary, displayedTotal)
+        }
         warning={
           activeQueue.summary?.accounting_amount_pen !== undefined &&
           !activeQueue.summary.totals_complete

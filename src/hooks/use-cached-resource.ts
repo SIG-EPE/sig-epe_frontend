@@ -27,6 +27,8 @@ export interface CachedResourceState<T> {
   data: T | null;
   isInitialLoading: boolean;
   isRefreshing: boolean;
+  /** True while the visible data still belongs to the previous key. */
+  isPreviousData: boolean;
   isLoading: boolean;
   error: Error | null;
   refetch: (options?: { force?: boolean }) => Promise<void>;
@@ -164,6 +166,7 @@ export function useCachedResource<T>({
     isLoading: effectiveIsInitialLoading,
     isInitialLoading: effectiveIsInitialLoading,
     isRefreshing: enabled && !isWaitingForAuth && isRefreshing,
+    isPreviousData: visibleData !== null && !hasDataForCurrentKey,
     error: visibleError,
     refetch,
   };
