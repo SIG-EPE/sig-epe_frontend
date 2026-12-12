@@ -390,6 +390,26 @@ describe("RequestsPage", () => {
       );
     });
 
+    it("keeps the last counts on the tabs while the next list loads", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+      const { rerender } = render(<RequestsPage />);
+
+      // A new filter or search clears the list data until the backend answers.
+      useRequestsMock.mockImplementation(() => ({
+        requests: [],
+        total: 0,
+        isLoading: true,
+        error: null,
+        refetch: vi.fn(),
+      }));
+      rerender(<RequestsPage />);
+
+      const tabs = screen.getByRole("tablist", { name: "Qué tienes que hacer" });
+      expect(within(tabs).getByRole("tab", { name: "Todas 11" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Borradores 7" })).toBeInTheDocument();
+    });
+
     it("filters the list by the statuses of the chosen tab and keeps it in the URL", async () => {
       const user = userEvent.setup();
       authUser = makeUser("SOLICITANTE_EPE");

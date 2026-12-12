@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { CACHED_RESOURCE_CACHE_MODE } from "@/hooks/use-cached-resource";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useLastDefined } from "@/hooks/use-last-defined";
 import { useRequestReview, useRequests } from "@/hooks/use-requests";
 import { ApiRequestError } from "@/lib/api-client";
 import { ROLE_CODE, ROUTES } from "@/lib/constants";
@@ -777,7 +778,15 @@ export function RequestsPage() {
 
   const toFixCount = isMine ? toFixResource.total : 0;
   const firstToFix = toFixResource.requests[0];
-  const statusCounts = isReviewInbox ? undefined : legacyResource.statusCounts;
+  // The list reloads without its previous data, so the tabs keep the last counts.
+  const statusCounts = useLastDefined(
+    isReviewInbox ? undefined : legacyResource.statusCounts,
+    requestScope,
+  );
+  const reviewStatusFacets = useLastDefined(
+    reviewResource.summary?.status_facets,
+    String(isReviewInbox),
+  );
   const mineTabs: InboxTab<MineView>[] = MINE_VIEWS.map((view) => ({
     value: view.value,
     label: view.label,
@@ -1053,7 +1062,7 @@ export function RequestsPage() {
           {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
             <InboxTabs
               label="Estado de revisión"
-              tabs={buildReviewStatusTabs(reviewResource.summary?.status_facets)}
+              tabs={buildReviewStatusTabs(reviewStatusFacets)}
               value={
                 (reviewFilters.status ?? ALL_STATUSES_FILTER) as ReviewStatusTab
               }
