@@ -16,11 +16,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
-import { SelectionBar } from "@/components/inbox/selection-bar";
+import { AssignmentSelectionBar } from "@/components/inbox/assignment-selection-bar";
 import {
   MAX_SELECTED_ROWS,
-  countRows,
-  describeSelection,
 } from "@/components/inbox/selection-copy";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import {
@@ -78,7 +76,6 @@ import {
   type RequestType,
 } from "@/types/requests";
 import { RequestListTable } from "./request-list-table";
-import { GiofBulkAssignmentBar } from "@/components/giof-work/giof-work-controls";
 import { RequestReviewFilters } from "./request-review-filters";
 import {
   canManageGiofAssignments,
@@ -90,7 +87,6 @@ import {
 import { REQUEST_STATUS_SURFACE } from "@/lib/request-status-vocabulary";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
-  GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_POOL,
   GIOF_WORK_SCOPE,
   type GiofWorkScope,
@@ -570,14 +566,6 @@ export function RequestsPage() {
     bulkAssignmentMode !== undefined &&
     !hasUnsupportedReviewUrl &&
     roleCode === ROLE_CODE.GIOF_GESTOR;
-  // Same rows the self-assignment button takes, so its label and the sentence match it.
-  const selfAssignableItems = canSelfAssignReview
-    ? getGiofCurrentPageSelection(
-        selectedAssignmentItems,
-        selectedAssignmentItems.map((item) => item.requestId),
-        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
-      )
-    : [];
   const assignmentResultIdentity = assignmentItems
     .map((item) => `${item.requestId}:${item.work.assignmentVersion}`)
     .join("|");
@@ -1412,47 +1400,13 @@ export function RequestsPage() {
         <CardContent>
           {bulkAssignmentMode && !hasUnsupportedReviewUrl ? (
             <div className="-mx-6 mb-4">
-              <SelectionBar
-                markedCount={selectedAssignmentItems.length}
-                explanation={describeSelection({
-                  marked: selectedAssignmentItems.length,
-                  assignable: canSelfAssignReview
-                    ? selfAssignableItems.length
-                    : selectedAssignmentItems.length,
-                  reassignable: selectedAssignmentItems.length,
-                  payable: 0,
-                  takeovers: selfAssignableItems.filter(
-                    (item) => item.work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.OTHER,
-                  ).length,
-                  toSelf: canSelfAssignReview,
-                  canPay: false,
-                })}
+              <AssignmentSelectionBar
+                items={selectedAssignmentItems}
+                pool={GIOF_WORK_POOL.REQUEST}
+                canSelfAssign={canSelfAssignReview}
                 onClear={() => setSelectedAssignmentIds([])}
-              >
-                {canSelfAssignReview ? (
-                  // Hides itself when no marked row can be self-assigned, and stays
-                  // mounted while its confirmation or result is open.
-                  <GiofBulkAssignmentBar
-                    mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-                    pool={GIOF_WORK_POOL.REQUEST}
-                    items={selectedAssignmentItems}
-                    onClear={() => setSelectedAssignmentIds([])}
-                    refetchPoolQueue={() => refetch()}
-                    showClear={false}
-                    inline
-                    triggerLabel={`Asignarme ${countRows(selfAssignableItems.length)}`}
-                  />
-                ) : null}
-                {selectedAssignmentItems.length > 0 ? (
-                  <GiofBulkAssignmentBar
-                    pool={GIOF_WORK_POOL.REQUEST}
-                    items={selectedAssignmentItems}
-                    onClear={() => setSelectedAssignmentIds([])}
-                    onSuccess={() => refetch()}
-                    inline
-                  />
-                ) : null}
-              </SelectionBar>
+                onAssigned={() => refetch()}
+              />
             </div>
           ) : null}
           {isRefreshing && !error && (
