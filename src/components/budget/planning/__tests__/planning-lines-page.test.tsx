@@ -34,6 +34,9 @@ vi.mock("@/hooks/use-budget", () => ({
   usePlanningLineStats: () => statsMock,
   usePlanningLines: (filters: unknown) => usePlanningLinesMock(filters),
 }));
+const downloadMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api-client", () => ({ api: { download: downloadMock } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const readiness = vi.hoisted(() => ({ enabled: true }));
 vi.mock("@/hooks/use-catalogs", () => ({
   usePoaHierarchyCapability: () => ({ enabled: readiness.enabled }),
@@ -198,6 +201,23 @@ describe("PlanningLinesPage code search", () => {
     expect(
       screen.getByRole("searchbox", { name: "Buscar por código" }),
     ).toHaveValue("PoA-17");
+  });
+
+  it("exports the same code the list is filtered by", async () => {
+    vi.useRealTimers();
+    auth.role = "GIOF_MANAGER";
+    currentQuery = "status=DRAFT&code=AGT-POA2026-041";
+    downloadMock.mockResolvedValue({ blob: new Blob(["x"]), filename: "poa.xlsx" });
+    URL.createObjectURL = vi.fn(() => "blob:poa");
+    URL.revokeObjectURL = vi.fn();
+    render(<PlanningLinesPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Exportar Excel (fuente + actual)" }));
+
+    const url = new URL(downloadMock.mock.calls[0][0] as string, "http://local");
+    expect(url.pathname).toBe("/budget/planning-lines/export.xlsx");
+    expect(url.searchParams.get("code")).toBe("AGT-POA2026-041");
+    expect(url.searchParams.get("status")).toBe("DRAFT");
   });
 
   it("restores code from URL and clear removes only code", async () => {

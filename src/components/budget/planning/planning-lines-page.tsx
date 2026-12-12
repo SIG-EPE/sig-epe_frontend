@@ -213,6 +213,7 @@ export function PlanningLinesPage() {
         params.set("fiscal_year_id", effectiveFiscalYearId);
       if (orgUnitId) params.set("org_unit_id", orgUnitId);
       if (effectiveStatus) params.set("status", effectiveStatus);
+      if (effectiveCode) params.set("code", effectiveCode);
       params.set(
         "measure_authority",
         process.env.NEXT_PUBLIC_POA_SOURCE_MONTHS_ENABLED === "true"
