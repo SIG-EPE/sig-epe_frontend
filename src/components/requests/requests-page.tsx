@@ -541,6 +541,7 @@ export function RequestsPage() {
     ? requests
     : sortRequestsForList(requests, sort);
   const displayedTotal = total;
+  const totalPages = Math.max(1, Math.ceil(displayedTotal / limit));
   const bulkAssignmentMode = isGiofReviewInbox
     ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
     : undefined;
@@ -1500,11 +1501,37 @@ export function RequestsPage() {
               refetchPoolQueue={(options) => refetch(options)}
             />
           )}
-          {!isLoading && displayedRequests.length > 0 && displayedTotal > displayedRequests.length && (
-            // The list has no pager yet: say plainly that more requests match.
-            <p className="mt-3 text-sm text-muted-foreground">
-              {`Mostrando ${(page - 1) * limit + 1}–${(page - 1) * limit + displayedRequests.length} de ${displayedTotal} solicitudes.`}
-            </p>
+          {totalPages > 1 && (
+            <nav
+              aria-label="Paginación de solicitudes"
+              className="mt-4 flex flex-wrap items-center justify-between gap-2"
+            >
+              <p className="text-sm text-muted-foreground">
+                {!isLoading && displayedRequests.length > 0
+                  ? `Mostrando ${(page - 1) * limit + 1}–${(page - 1) * limit + displayedRequests.length} de ${displayedTotal} solicitudes.`
+                  : `${displayedTotal} solicitudes.`}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1 || isLoading}
+                  onClick={() => replaceQuery({ page: Math.max(1, page - 1) })}
+                >
+                  Anterior
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages || isLoading}
+                  onClick={() => replaceQuery({ page: Math.min(totalPages, page + 1) })}
+                >
+                  Siguiente
+                </Button>
+              </div>
+            </nav>
           )}
         </CardContent>
       </Card>

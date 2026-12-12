@@ -475,6 +475,52 @@ describe("RequestsPage", () => {
       render(<RequestsPage />);
 
       expect(screen.queryByText(/^Mostrando /)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("navigation", { name: "Paginación de solicitudes" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("moves to the next page from the pager, which cannot go back from page 1", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 20 }, (_, index) =>
+          makeRequest({ id: `n${index}`, status: REQUEST_STATUS.SUBMITTED }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Anterior" })).toBeDisabled();
+      await user.click(within(pager).getByRole("button", { name: "Siguiente" }));
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?page=2");
+    });
+
+    it("goes back a page from the last page, which cannot go further", async () => {
+      const user = userEvent.setup();
+      currentQuery = "view=closed&page=3";
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 17 }, (_, index) =>
+          makeRequest({ id: `l${index}`, status: REQUEST_STATUS.PAID }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+      await user.click(within(pager).getByRole("button", { name: "Anterior" }));
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=closed&page=2");
     });
 
     it("labels the results panel with the active tab", () => {
@@ -568,6 +614,35 @@ describe("RequestsPage", () => {
     expect(replaceMock).toHaveBeenLastCalledWith(
       "/requests?scope=review&work_scope=all&status=ALL",
     );
+  });
+
+  it("pages through the review inbox when more requests match than one page shows", async () => {
+    const user = userEvent.setup();
+    currentQuery = "scope=review&status=ALL";
+    useRequestReviewMock.mockReturnValue({
+      requests: Array.from({ length: 20 }, (_, index) => makeRequest({ id: `v${index}` })),
+      total: 93,
+      page: 1,
+      limit: 20,
+      summary: {
+        count: 93,
+        requested_amount_by_currency: { PEN: "100.00" },
+        status_counts: { SUBMITTED: 93 },
+        status_facets: { SUBMITTED: 93 },
+      },
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<RequestsPage />);
+
+    expect(screen.getByText("Mostrando 1–20 de 93 solicitudes.")).toBeInTheDocument();
+    const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+    await user.click(within(pager).getByRole("button", { name: "Siguiente" }));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringMatching(/[?&]page=2(&|$)/));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringContaining("status=ALL"));
   });
 
   it("muestra los cuatro alcances compartidos en Review para Gestor", async () => {
