@@ -377,7 +377,7 @@ describe("RequestsPage", () => {
 
     await user.click(within(tabs).getByRole("tab", { name: /Todas/ }));
     expect(replaceMock).toHaveBeenLastCalledWith(
-      expect.stringMatching(/status=ALL|status=all/i),
+      "/requests?scope=review&work_scope=all&status=ALL",
     );
   });
 
