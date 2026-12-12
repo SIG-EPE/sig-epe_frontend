@@ -1072,6 +1072,14 @@ describe("RequestsPage", () => {
     vi.useRealTimers();
   });
 
+  it("da nombre accesible al buscador, no solo un placeholder", () => {
+    render(<RequestsPage />);
+
+    expect(screen.getByRole("textbox", { name: "Buscar solicitudes" })).toBe(
+      screen.getByTestId("requests-search-input"),
+    );
+  });
+
   it("debouncea la búsqueda y no consulta el backend por términos demasiado cortos", () => {
     vi.useFakeTimers();
     render(<RequestsPage />);

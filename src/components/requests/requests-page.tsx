@@ -964,11 +964,15 @@ export function RequestsPage() {
             {!isReviewInbox && (
               <div className="flex w-full flex-col gap-2 lg:max-w-3xl">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  />
                   <Input
                     value={search}
                     onChange={(event) => setSearchFilter(event.target.value)}
                     placeholder="Buscar por código, concepto, beneficiario o línea POA..."
+                    aria-label="Buscar solicitudes"
                     className="h-11 pl-9"
                     data-testid="requests-search-input"
                   />
