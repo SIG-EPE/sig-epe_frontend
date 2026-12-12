@@ -2127,6 +2127,25 @@ describe("payment pending queue action", () => {
       expect(within(bar).getByRole("button", { name: "Registrar el pago de 1 solicitud" })).toBeEnabled();
     });
 
+    it("clears the selection when a refresh changes the rows, so no stale row stays marked", async () => {
+      queueWith([unassignedRow(), payableRow()]);
+      const user = userEvent.setup();
+      const { rerender } = render(<PaymentQueuePage />);
+
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }));
+      await user.click(screen.getByRole("checkbox", { name: "Seleccionar SOL-2" }));
+      expect(screen.getByText("2 solicitudes marcadas")).toBeInTheDocument();
+
+      // SOL-2 was paid by someone else and no longer comes back in the queue.
+      queueWith([unassignedRow()]);
+      rerender(<PaymentQueuePage />);
+
+      const bar = screen.getByRole("region", { name: "Selección" });
+      expect(within(bar).queryByText(/marcada/)).not.toBeInTheDocument();
+      expect(within(bar).queryByRole("button", { name: /^Registrar el pago/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Seleccionar SOL-1" })).not.toBeChecked();
+    });
+
     it("offers only the action that applies when every marked row allows the same one", async () => {
       queueWith([unassignedRow(), payableRow()]);
       const user = userEvent.setup();
