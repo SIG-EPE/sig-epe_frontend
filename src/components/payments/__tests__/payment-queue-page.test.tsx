@@ -525,6 +525,33 @@ describe("payment pending queue action", () => {
       "/payments?work_scope=all&sort=payable_amount_desc", { scroll: false });
   });
 
+  it("muestra en cada pestaña cuántos pagos tiene, y en la activa los resultados visibles", () => {
+    mocks.usePaymentQueue.mockReturnValue({
+      requests: [],
+      total: 4,
+      limit: 20,
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+      summary: {
+        count: 4,
+        payable_amount_by_currency: {},
+        status_counts: {},
+        tab_counts: { approved: 5, paid: 36, pending_data: 10, rejected: 6 },
+      },
+    });
+    render(<PaymentQueuePage />);
+
+    const views = screen.getByRole("tablist", { name: "Vista de pagos" });
+    expect(within(views).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Pendientes 4",
+      "Historial pagado 36",
+      "Datos pendientes 10",
+      "Pagos rechazados 6",
+    ]);
+  });
+
   it("conserva los tabs, consulta Pagos rechazados y traduce Datos pendientes", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<PaymentQueuePage />);

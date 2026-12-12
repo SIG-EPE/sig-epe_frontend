@@ -26,7 +26,7 @@ import {
   SummaryStrip,
   type SummaryItem,
 } from "@/components/inbox/summary-strip";
-import type { PaymentQueueSummary } from "@/types/requests";
+import type { PaymentQueueSummary, PaymentQueueTabCounts } from "@/types/requests";
 import { usePaymentQueue, useRetryRexanActivation } from "@/hooks/use-requests";
 import {
   canRejectBankPayment,
@@ -180,12 +180,39 @@ function getPaymentCompletionOperationalContext(
   };
 }
 
-const PAYMENT_VIEW_TABS: InboxTab<PaymentQueueTab>[] = [
-  { value: PAYMENT_QUEUE_TAB.APPROVED, label: "Pendientes" },
-  { value: PAYMENT_QUEUE_TAB.PAID, label: "Historial pagado" },
-  { value: PAYMENT_QUEUE_TAB.PENDING_DATA, label: "Datos pendientes" },
-  { value: PAYMENT_QUEUE_TAB.REJECTED, label: "Pagos rechazados" },
+const PAYMENT_VIEW_TABS: (InboxTab<PaymentQueueTab> & {
+  countKey: keyof PaymentQueueTabCounts;
+})[] = [
+  { value: PAYMENT_QUEUE_TAB.APPROVED, label: "Pendientes", countKey: "approved" },
+  { value: PAYMENT_QUEUE_TAB.PAID, label: "Historial pagado", countKey: "paid" },
+  {
+    value: PAYMENT_QUEUE_TAB.PENDING_DATA,
+    label: "Datos pendientes",
+    countKey: "pending_data",
+    tone: "warn",
+  },
+  {
+    value: PAYMENT_QUEUE_TAB.REJECTED,
+    label: "Pagos rechazados",
+    countKey: "rejected",
+    tone: "bad",
+  },
 ];
+
+/**
+ * Tabs with the backend counts. The active tab shows the visible total, because its
+ * own filters (such as completeness) are cleared when switching to it.
+ */
+function buildPaymentViewTabs(
+  active: PaymentQueueTab,
+  summary: PaymentQueueSummary | null | undefined,
+): InboxTab<PaymentQueueTab>[] {
+  const counts = summary?.tab_counts;
+  return PAYMENT_VIEW_TABS.map(({ countKey, ...tab }) => ({
+    ...tab,
+    count: !counts ? undefined : tab.value === active ? summary.count : counts[countKey],
+  }));
+}
 
 const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
 
@@ -1057,7 +1084,7 @@ export function PaymentQueuePage() {
 
       <InboxTabs
         label="Vista de pagos"
-        tabs={PAYMENT_VIEW_TABS}
+        tabs={buildPaymentViewTabs(tab, activeQueue.summary)}
         value={tab}
         onChange={setTab}
       />

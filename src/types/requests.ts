@@ -1845,6 +1845,15 @@ export interface PaymentQueueSummary {
   count: number;
   payable_amount_by_currency: Partial<Record<RequestCurrency, string>>;
   status_counts: Partial<Record<RequestStatus, number>>;
+  /** Rows each tab shows with the same filters, as after switching to it. */
+  tab_counts?: PaymentQueueTabCounts;
+}
+
+export interface PaymentQueueTabCounts {
+  approved: number;
+  paid: number;
+  pending_data: number;
+  rejected: number;
 }
 
 export interface PaymentQueueResponse extends Omit<
