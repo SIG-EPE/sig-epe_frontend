@@ -88,14 +88,17 @@ export function PaymentRowActions({ label, primary, secondary }: PaymentRowActio
       {ordered.length > 1 ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
+            {/* Words when nothing else competes for the narrow column; the
+                accessible name starts with the visible words. */}
             <Button
               size="sm"
               variant="ghost"
-              className="size-10 p-0"
+              className={primary ? "size-10 p-0" : "h-10 gap-1 px-2"}
               aria-label={`Más acciones de ${label}`}
               title="Más acciones"
             >
               <MoreHorizontal className="size-4" aria-hidden="true" />
+              {primary ? null : <span>Más acciones</span>}
             </Button>
           </DropdownMenuTrigger>
           {/* The menu renders in a portal outside [data-inbox], so it squares itself. */}

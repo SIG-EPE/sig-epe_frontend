@@ -39,6 +39,34 @@ describe("PaymentRowActions", () => {
     expect(reject).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the words «Más acciones» on the menu button when the row has no main action", () => {
+    const { rerender } = render(
+      <PaymentRowActions
+        label="SOL-5"
+        secondary={[
+          { key: "receipt", label: "Ver constancia", href: "/receipt" },
+          { key: "reject", label: "Rechazar por el banco", destructive: true, onSelect: vi.fn() },
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Más acciones de SOL-5" })).toHaveTextContent("Más acciones");
+
+    rerender(
+      <PaymentRowActions
+        label="SOL-5"
+        primary={{ key: "view", label: "Ver solicitud", href: "/requests/5" }}
+        secondary={[
+          { key: "receipt", label: "Ver constancia", href: "/receipt" },
+          { key: "reject", label: "Rechazar por el banco", destructive: true, onSelect: vi.fn() },
+        ]}
+      />,
+    );
+
+    // Next to a main action only the icon fits the narrow column.
+    expect(screen.getByRole("button", { name: "Más acciones de SOL-5" })).not.toHaveTextContent("Más acciones");
+  });
+
   it("groups two or more rare actions in a menu, with rejections last", async () => {
     const user = userEvent.setup();
     const rejectBank = vi.fn();
