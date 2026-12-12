@@ -1380,8 +1380,8 @@ function isObservedRendition(row: RenditionDeadlineSource): boolean {
 
 export function getRenditionDueLabel(row: RenditionDeadlineSource): string {
   const deadlineDate = getRenditionDeadlineDate(row);
-  // An observed rendition keeps its «Observada» status past the deadline, so
-  // the deadline column shows the delay instead of a contradictory «Vencida».
+  // Past the deadline an observed rendition is counted as «Vencida»; the deadline
+  // column shows how many days late it is.
   if (isObservedRendition(row)) {
     const days = getRenditionDaysRemaining(row);
     const overdue = hasCanonicalDeadline(row)
@@ -2630,7 +2630,8 @@ export function getPaymentRequestRenditionStatus(
   const observedSettlement = getLatestAdvanceSettlementByStatuses(request, [
     REQUEST_STATUS.OBSERVED,
   ]);
-  if (observedSettlement) return RENDITION_STATUS.OBSERVED;
+  // Past its deadline an observed rendition counts as overdue, like the renditions inbox.
+  if (observedSettlement) return isRenditionDueDatePast(request) ? RENDITION_STATUS.OVERDUE : RENDITION_STATUS.OBSERVED;
 
   const activeSettlement = getLatestAdvanceSettlementByStatuses(request, [
     REQUEST_STATUS.DRAFT,
@@ -2661,6 +2662,8 @@ export function getPaymentRequestRenditionStatusLabel(
 ): string | null {
   const status = getPaymentRequestRenditionStatus(request);
   if (!status) return null;
+  if (status === RENDITION_STATUS.OVERDUE && getLatestAdvanceSettlementByStatuses(request, [REQUEST_STATUS.OBSERVED]))
+    return `${getRenditionStatusLabel(RENDITION_STATUS.OVERDUE)} · ${getRenditionStatusLabel(RENDITION_STATUS.OBSERVED)}`;
   const draft = status === RENDITION_STATUS.IN_REVIEW
     && getActiveAdvanceSettlement(request)?.status === REQUEST_STATUS.DRAFT;
   if (!draft) return getRenditionStatusLabel(status);

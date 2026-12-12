@@ -26,7 +26,8 @@ describe("estado de la rendición de un anticipo pagado", () => {
     [REQUEST_STATUS.SUBMITTED, "2099-12-31", "En revisión"],
     [REQUEST_STATUS.SUBMITTED, "2020-01-01", "En revisión"],
     [REQUEST_STATUS.IN_VALIDATION, "2020-01-01", "En revisión"],
-    [REQUEST_STATUS.OBSERVED, "2020-01-01", "Observada"],
+    [REQUEST_STATUS.OBSERVED, "2099-12-31", "Observada"],
+    [REQUEST_STATUS.OBSERVED, "2020-01-01", "Vencida · Observada"],
   ] as const)("rendición %s con plazo %s se muestra «%s»", (status, dueDate, label) => {
     expect(getPaymentRequestRenditionStatusLabel(paidAdvance(status, dueDate))).toBe(label);
   });
