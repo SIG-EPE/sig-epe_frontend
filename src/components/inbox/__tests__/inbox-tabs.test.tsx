@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { InboxTabs } from "@/components/inbox/inbox-tabs";
+import { InboxTabs, inboxTabPanelProps } from "@/components/inbox/inbox-tabs";
 
 const tabs = [
   { value: "approved", label: "Pendientes", count: 5 },
@@ -20,6 +20,22 @@ describe("InboxTabs", () => {
     expect(screen.getByRole("tab", { name: "Historial pagado 36" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Pendientes 5" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Pagos rechazados" })).toBeInTheDocument();
+  });
+
+  it("ties every tab to the results panel, which the active tab labels", () => {
+    render(
+      <>
+        <InboxTabs label="Vista de pagos" tabs={tabs} value="paid" onChange={vi.fn()} panelId="results" />
+        <section {...inboxTabPanelProps("results", tabs, "paid")}>
+          <p>Tabla</p>
+        </section>
+      </>,
+    );
+
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab).toHaveAttribute("aria-controls", "results");
+    }
+    expect(screen.getByRole("tabpanel", { name: "Historial pagado 36" })).toHaveTextContent("Tabla");
   });
 
   it("keeps the first tab reachable by keyboard when the value matches no tab", () => {

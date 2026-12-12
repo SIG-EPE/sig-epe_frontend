@@ -410,7 +410,7 @@ describe("RequestsPage", () => {
       expect(within(tabs).getByRole("tab", { name: "Borradores 7" })).toBeInTheDocument();
     });
 
-    it("filters the list by the statuses of the chosen tab and keeps it in the URL", async () => {
+    it("writes the chosen tab and page 1 to the URL", async () => {
       const user = userEvent.setup();
       authUser = makeUser("SOLICITANTE_EPE");
       mockRequesterRequests();
@@ -419,6 +419,17 @@ describe("RequestsPage", () => {
       await user.click(screen.getByRole("tab", { name: "En curso 2" }));
 
       expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=in_progress&page=1");
+    });
+
+    it("labels the results panel with the active tab", () => {
+      currentQuery = "view=in_progress";
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const panel = screen.getByRole("tabpanel", { name: "En curso 2" });
+      expect(screen.getByRole("tab", { name: "En curso 2" })).toHaveAttribute("aria-controls", panel.id);
     });
 
     it("asks the list for the statuses of the tab in the URL", () => {

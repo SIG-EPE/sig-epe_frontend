@@ -9,7 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { InboxTabs, type InboxTab, type InboxTabTone } from "@/components/inbox/inbox-tabs";
+import { InboxTabs, inboxTabPanelProps, type InboxTab, type InboxTabTone } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
 import { AssignmentSelectionBar } from "@/components/inbox/assignment-selection-bar";
 import {
@@ -104,6 +104,9 @@ function sumStatusFacets(
     0,
   );
 }
+
+/** The results card is the one panel the status tabs filter. */
+const RENDITION_RESULTS_PANEL_ID = "renditions-results";
 
 const DUE_SOON_CARD = RENDITION_SUMMARY_CARDS.find((card) => card.key === "due-soon")!;
 
@@ -267,6 +270,19 @@ export function RenditionsInboxPage() {
   const hasPreviousPage = currentPage > 1;
   const hasNextPage = currentPage * inbox.limit < inbox.total;
   const exactCount = inbox.summary?.count ?? inbox.total;
+  const activeView: RenditionView = effectiveFilters.status ?? ALL_RENDITIONS;
+  const renditionTabs = RENDITION_VIEW_TABS.map((view) => ({
+    ...view,
+    count:
+      view.value === ALL_RENDITIONS
+        ? sumStatusFacets(inbox.facets?.status.counts)
+        : (inbox.facets?.status.counts[view.value] ??
+          getRenditionSummaryCount(
+            RENDITION_SUMMARY_CARDS.find((card) => card.status === view.value)!,
+            inbox.counts,
+            inbox.renditions,
+          )),
+  }));
 
   return (
     <div data-inbox className="space-y-5">
@@ -296,20 +312,10 @@ export function RenditionsInboxPage() {
 
       <InboxTabs
         label="Vista de rendiciones"
-        tabs={RENDITION_VIEW_TABS.map((view) => ({
-          ...view,
-          count:
-            view.value === ALL_RENDITIONS
-              ? sumStatusFacets(inbox.facets?.status.counts)
-              : (inbox.facets?.status.counts[view.value] ??
-                getRenditionSummaryCount(
-                  RENDITION_SUMMARY_CARDS.find((card) => card.status === view.value)!,
-                  inbox.counts,
-                  inbox.renditions,
-                )),
-        }))}
-        value={effectiveFilters.status ?? ALL_RENDITIONS}
+        tabs={renditionTabs}
+        value={activeView}
         onChange={(view) => setStatusFilter(view === ALL_RENDITIONS ? undefined : view)}
+        panelId={RENDITION_RESULTS_PANEL_ID}
       />
 
       <SummaryStrip
@@ -344,7 +350,7 @@ export function RenditionsInboxPage() {
         />
       )}
 
-      <Card className="gap-0 py-0">
+      <Card className="gap-0 py-0" {...inboxTabPanelProps(RENDITION_RESULTS_PANEL_ID, renditionTabs, activeView)}>
         <CardContent className="space-y-4 py-4">
           {bulkAssignmentMode ? (
             <div className="-mx-6 -mt-4">

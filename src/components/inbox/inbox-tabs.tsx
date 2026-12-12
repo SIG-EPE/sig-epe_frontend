@@ -18,6 +18,13 @@ interface InboxTabsProps<T extends string> {
   tabs: InboxTab<T>[];
   value: T;
   onChange: (value: T) => void;
+  /** Id of the InboxTabPanel these tabs filter; every tab points to it. */
+  panelId?: string;
+}
+
+/** Id of a tab, so the panel can name the active one. */
+function tabId(panelId: string, value: string) {
+  return `${panelId}-tab-${value}`;
 }
 
 const COUNT_TONE: Record<InboxTabTone, string> = {
@@ -27,7 +34,7 @@ const COUNT_TONE: Record<InboxTabTone, string> = {
 };
 
 /** Views of an inbox: an underlined tab bar whose counts say how much work each view holds. */
-export function InboxTabs<T extends string>({ label, tabs, value, onChange }: InboxTabsProps<T>) {
+export function InboxTabs<T extends string>({ label, tabs, value, onChange, panelId }: InboxTabsProps<T>) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
 
   function select(next: T) {
@@ -63,6 +70,8 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
             }}
             type="button"
             role="tab"
+            id={panelId ? tabId(panelId, tab.value) : undefined}
+            aria-controls={panelId}
             aria-selected={active}
             tabIndex={index === focusIndex ? 0 : -1}
             onClick={() => select(tab.value)}
@@ -92,4 +101,18 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
       })}
     </div>
   );
+}
+
+/**
+ * Props for the one region every tab filters, spread on the existing results
+ * element. The tabs change the URL, not the panel, so a single panel labelled by
+ * the active tab is the whole tab pattern.
+ */
+export function inboxTabPanelProps<T extends string>(id: string, tabs: InboxTab<T>[], value: T) {
+  const active = tabs.find((tab) => tab.value === value) ?? tabs[0];
+  return {
+    role: "tabpanel" as const,
+    id,
+    "aria-labelledby": active ? tabId(id, active.value) : undefined,
+  };
 }

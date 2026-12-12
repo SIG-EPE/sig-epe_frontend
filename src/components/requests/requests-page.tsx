@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
+import { InboxTabs, inboxTabPanelProps, type InboxTab } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
 import { AssignmentSelectionBar } from "@/components/inbox/assignment-selection-bar";
 import {
@@ -122,6 +122,9 @@ const REVIEW_STATUS_TABS: ReadonlyArray<{
 
 type MineView = "all" | "to_fix" | "in_progress" | "drafts" | "closed";
 // Tabs of «Mis Solicitudes» group statuses by what the requester has to do next.
+/** The results area every tab bar of this page filters. */
+const REQUEST_RESULTS_PANEL_ID = "request-results";
+
 const MINE_VIEWS: ReadonlyArray<{
   value: MineView;
   label: string;
@@ -186,6 +189,11 @@ const REQUEST_SCOPE = {
 type RequestHistoryDateMode =
   (typeof REQUEST_HISTORY_DATE_MODE)[keyof typeof REQUEST_HISTORY_DATE_MODE];
 type RequestScope = (typeof REQUEST_SCOPE)[keyof typeof REQUEST_SCOPE];
+
+const scopeTabs: InboxTab<RequestScope>[] = [
+  { value: REQUEST_SCOPE.MINE, label: "Mis solicitudes" },
+  { value: REQUEST_SCOPE.HISTORY, label: "Historial" },
+];
 
 function getServerSearchValue(value: string): string | undefined {
   const trimmedValue = value.trim();
@@ -797,6 +805,14 @@ export function RequestsPage() {
           .filter(([status]) => !view.statuses || view.statuses.includes(status as RequestStatus))
           .reduce((sum, [, count]) => sum + (count ?? 0), 0),
   }));
+  const reviewStatusTabs = buildReviewStatusTabs(reviewStatusFacets);
+  const reviewStatusValue = (reviewFilters.status ?? ALL_STATUSES_FILTER) as ReviewStatusTab;
+  // The table is the one panel every tab bar filters; the most specific bar shown names it.
+  const resultsPanelProps = isReviewInbox
+    ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, reviewStatusTabs, reviewStatusValue)
+    : isMine
+      ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, mineTabs, mineView.value)
+      : inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, scopeTabs, requestScope);
 
   function getStatusCount(cardStatus: RequestStatus) {
     return statusCounts?.[cardStatus] ?? 0;
@@ -891,12 +907,10 @@ export function RequestsPage() {
       {canUseHistory && !isReviewInbox && (
         <InboxTabs
           label="Alcance de solicitudes"
-          tabs={[
-            { value: REQUEST_SCOPE.MINE, label: "Mis solicitudes" },
-            { value: REQUEST_SCOPE.HISTORY, label: "Historial" },
-          ]}
+          tabs={scopeTabs}
           value={requestScope}
           onChange={setScopeFilter}
+          panelId={REQUEST_RESULTS_PANEL_ID}
         />
       )}
 
@@ -906,6 +920,7 @@ export function RequestsPage() {
           tabs={mineTabs}
           value={mineView.value}
           onChange={setMineView}
+          panelId={REQUEST_RESULTS_PANEL_ID}
         />
       )}
 
@@ -1062,10 +1077,9 @@ export function RequestsPage() {
           {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
             <InboxTabs
               label="Estado de revisión"
-              tabs={buildReviewStatusTabs(reviewStatusFacets)}
-              value={
-                (reviewFilters.status ?? ALL_STATUSES_FILTER) as ReviewStatusTab
-              }
+              tabs={reviewStatusTabs}
+              value={reviewStatusValue}
+              panelId={REQUEST_RESULTS_PANEL_ID}
               onChange={(next) =>
                 updateReviewFilters({
                   status: next === ALL_STATUSES_FILTER ? undefined : next,
@@ -1406,7 +1420,7 @@ export function RequestsPage() {
             </div>
           )}
         </CardHeader>
-        <CardContent>
+        <CardContent {...resultsPanelProps}>
           {bulkAssignmentMode && !hasUnsupportedReviewUrl ? (
             <div className="-mx-6 mb-4">
               <AssignmentSelectionBar

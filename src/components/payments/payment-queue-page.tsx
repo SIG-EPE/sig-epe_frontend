@@ -15,7 +15,7 @@ import {
 } from "@/lib/payment-queue-export";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
+import { InboxTabs, inboxTabPanelProps, type InboxTab } from "@/components/inbox/inbox-tabs";
 import { SelectionBar } from "@/components/inbox/selection-bar";
 import {
   MAX_SELECTED_ROWS,
@@ -220,6 +220,9 @@ function buildPaymentViewTabs(
   }));
 }
 
+/** The results card is the one panel the view tabs filter. */
+const PAYMENT_RESULTS_PANEL_ID = "payment-queue-results";
+
 const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
 
 /** unresolved_count counts payments still waiting on an exchange rate, not rates. */
@@ -387,6 +390,7 @@ export function PaymentQueuePage() {
   const displayedError = activeQueue.error;
   const displayedIsLoading = activeQueue.isLoading;
   const displayedIsRefreshing = activeQueue.isRefreshing;
+  const paymentTabs = buildPaymentViewTabs(tab, activeQueue.summary, activeQueue.isPreviousData === true);
   const displayedTotal = activeQueue.total;
   const displayedLimit = activeQueue.limit || 50;
   const page = activeQueue.page;
@@ -1090,9 +1094,10 @@ export function PaymentQueuePage() {
 
       <InboxTabs
         label="Vista de pagos"
-        tabs={buildPaymentViewTabs(tab, activeQueue.summary, activeQueue.isPreviousData === true)}
+        tabs={paymentTabs}
         value={tab}
         onChange={setTab}
+        panelId={PAYMENT_RESULTS_PANEL_ID}
       />
 
       <SummaryStrip
@@ -1139,7 +1144,7 @@ export function PaymentQueuePage() {
         />
       )}
 
-      <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
+      <Card className="gap-0 py-0" {...inboxTabPanelProps(PAYMENT_RESULTS_PANEL_ID, paymentTabs, tab)}>
         <CardContent className="px-0">
           {canSelectRows ? (
             <SelectionBar
