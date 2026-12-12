@@ -1755,6 +1755,8 @@ export interface RequestReviewSummary {
   count: number;
   requested_amount_by_currency: Partial<Record<RequestCurrency, string>>;
   status_counts: Partial<Record<RequestStatus, number>>;
+  /** Same filters without the status one; absent from older backends. */
+  status_facets?: Partial<Record<RequestStatus, number>>;
 }
 
 export interface RequestReviewResponse extends RequestsListResponse {

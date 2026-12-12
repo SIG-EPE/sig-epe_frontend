@@ -22,6 +22,13 @@ describe("InboxTabs", () => {
     expect(screen.getByRole("tab", { name: "Pagos rechazados" })).toBeInTheDocument();
   });
 
+  it("keeps the first tab reachable by keyboard when the value matches no tab", () => {
+    render(<InboxTabs label="Vista de pagos" tabs={tabs} value="draft" onChange={vi.fn()} />);
+
+    expect(screen.getByRole("tab", { name: "Pendientes 5" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("tab", { name: "Historial pagado 36" })).toHaveAttribute("tabindex", "-1");
+  });
+
   it("asks to change the view when another tab is clicked, and not for the active one", async () => {
     const onChange = vi.fn();
     render(<InboxTabs label="Vista de pagos" tabs={tabs} value="approved" onChange={onChange} />);

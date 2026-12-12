@@ -41,7 +41,8 @@ export function SelectionBar({
         aria-label="Selección"
         className={cn("space-y-1.5 border-b px-4 py-2.5", active ? "bg-primary/5" : "bg-muted/40")}
       >
-        <div className="flex min-h-9 flex-wrap items-center gap-3">
+        {/* With nothing marked and no trailing control the head would be an empty band. */}
+        <div className={cn("flex min-h-9 flex-wrap items-center gap-3", !active && !trailing && "hidden")}>
           {active ? (
             <strong className="text-sm">
               {markedCount === 1 ? `1 ${noun.one} marcada` : `${markedCount} ${noun.many} marcadas`}

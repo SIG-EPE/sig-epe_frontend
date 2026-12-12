@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { InboxTabs } from "@/components/inbox/inbox-tabs";
+import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
 import { SelectionBar } from "@/components/inbox/selection-bar";
 import {
@@ -105,6 +105,41 @@ const ALL_STATUSES_FILTER = "ALL";
 // The review inbox opens on what is waiting for review; «Todos los estados» is kept in
 // the URL as ALL_STATUSES_FILTER so choosing it does not snap back to this default.
 const REVIEW_INBOX_DEFAULT_STATUS = REQUEST_STATUS.SUBMITTED;
+const ALL_REVIEW_STATUSES = "ALL";
+type ReviewStatusTab =
+  | typeof REQUEST_STATUS.SUBMITTED
+  | typeof REQUEST_STATUS.OBSERVED
+  | typeof REQUEST_STATUS.APPROVED
+  | typeof REQUEST_STATUS.REJECTED
+  | typeof ALL_REVIEW_STATUSES;
+const REVIEW_STATUS_TABS: ReadonlyArray<{
+  value: ReviewStatusTab;
+  label: string;
+  tone?: InboxTab<ReviewStatusTab>["tone"];
+}> = [
+  { value: REQUEST_STATUS.SUBMITTED, label: "Por revisar" },
+  { value: REQUEST_STATUS.OBSERVED, label: "Observadas", tone: "warn" },
+  { value: REQUEST_STATUS.APPROVED, label: "Aprobadas" },
+  { value: REQUEST_STATUS.REJECTED, label: "Rechazadas" },
+  { value: ALL_REVIEW_STATUSES, label: "Todas" },
+];
+
+/** Status tabs of the review inbox; counts come from status_facets, which ignore the status filter. */
+function buildReviewStatusTabs(
+  facets: Partial<Record<string, number>> | undefined,
+): InboxTab<ReviewStatusTab>[] {
+  const total = facets
+    ? Object.values(facets).reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    : undefined;
+  return REVIEW_STATUS_TABS.map((tab) => ({
+    ...tab,
+    count: !facets
+      ? undefined
+      : tab.value === ALL_REVIEW_STATUSES
+        ? total
+        : (facets[tab.value] ?? 0),
+  }));
+}
 const REQUEST_SEARCH_DEBOUNCE_MS = 500;
 const REQUEST_SEARCH_MIN_LENGTH = 2;
 const REQUESTS_RATE_LIMIT_MESSAGE =
@@ -936,6 +971,20 @@ export function RequestsPage() {
             )}
           </div>
 
+          {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
+            <InboxTabs
+              label="Estado de revisión"
+              tabs={buildReviewStatusTabs(reviewResource.summary?.status_facets)}
+              value={
+                (reviewFilters.status ?? ALL_REVIEW_STATUSES) as ReviewStatusTab
+              }
+              onChange={(next) =>
+                updateReviewFilters({
+                  status: next === ALL_REVIEW_STATUSES ? undefined : next,
+                })
+              }
+            />
+          )}
           {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
             <RequestReviewFilters
               filters={reviewFilters}

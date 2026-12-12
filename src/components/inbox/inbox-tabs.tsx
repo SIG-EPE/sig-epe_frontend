@@ -44,6 +44,13 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
     select(tabs[nextIndex].value);
   }
 
+  // A value outside the tabs (a status only another filter offers) must not leave the
+  // tablist without a keyboard stop, so the first tab takes it.
+  const focusIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.value === value),
+  );
+
   return (
     <div role="tablist" aria-label={label} className="flex flex-wrap border-b">
       {tabs.map((tab, index) => {
@@ -57,7 +64,7 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
             type="button"
             role="tab"
             aria-selected={active}
-            tabIndex={active ? 0 : -1}
+            tabIndex={index === focusIndex ? 0 : -1}
             onClick={() => select(tab.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cn(

@@ -338,6 +338,49 @@ describe("RequestsPage", () => {
     expect(screen.queryByText("Trabajos que puedes tomar")).not.toBeInTheDocument();
   });
 
+  it("shows review status tabs with counts that ignore the selected status, and switches the status filter", async () => {
+    const user = userEvent.setup();
+    currentQuery = "scope=review";
+    useRequestReviewMock.mockReturnValue({
+      requests: [makeRequest()],
+      total: 4,
+      page: 1,
+      limit: 20,
+      summary: {
+        count: 4,
+        requested_amount_by_currency: { PEN: "100.00" },
+        status_counts: { SUBMITTED: 4 },
+        status_facets: { SUBMITTED: 4, OBSERVED: 2, APPROVED: 7 },
+      },
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<RequestsPage />);
+
+    const tabs = screen.getByRole("tablist", { name: "Estado de revisión" });
+    expect(within(tabs).getByRole("tab", { name: /Por revisar/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tabs).getByRole("tab", { name: /Por revisar/ })).toHaveTextContent("4");
+    expect(within(tabs).getByRole("tab", { name: /Observadas/ })).toHaveTextContent("2");
+    expect(within(tabs).getByRole("tab", { name: /Rechazadas/ })).toHaveTextContent("0");
+    expect(within(tabs).getByRole("tab", { name: /Todas/ })).toHaveTextContent("13");
+
+    await user.click(within(tabs).getByRole("tab", { name: /Observadas/ }));
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&status=OBSERVED",
+    );
+
+    await user.click(within(tabs).getByRole("tab", { name: /Todas/ }));
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      expect.stringMatching(/status=ALL|status=all/i),
+    );
+  });
+
   it("muestra los cuatro alcances compartidos en Review para Gestor", async () => {
     const user = userEvent.setup();
     currentQuery = "scope=review";
