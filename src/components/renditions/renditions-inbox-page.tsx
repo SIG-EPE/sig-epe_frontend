@@ -12,6 +12,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { InboxTabs, type InboxTab, type InboxTabTone } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
+import { SelectionBar } from "@/components/inbox/selection-bar";
+import {
+  MAX_SELECTED_ROWS,
+  RENDITION_NOUN,
+  countRows,
+  describeSelection,
+} from "@/components/inbox/selection-copy";
 import { useRenditionsInbox } from "@/hooks/use-requests";
 import { ApiRequestError } from "@/lib/api-client";
 import { isRenditionExportReady } from "@/lib/business-queue-export-readiness";
@@ -36,6 +43,7 @@ import {
 import { useAuthStore } from "@/stores/auth-store";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
+  GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_POOL,
   GIOF_WORK_SCOPE,
   type GiofWorkScope,
@@ -165,6 +173,14 @@ export function RenditionsInboxPage() {
   // active GIOF_GESTOR role; a Manager assigns themselves through the target bar.
   const canSelfAssignRenditions =
     bulkAssignmentMode !== undefined && roleCode === ROLE_CODE.GIOF_GESTOR;
+  // Same rows the self-assignment button takes, so its label and the sentence match it.
+  const selfAssignableItems = canSelfAssignRenditions
+    ? getGiofCurrentPageSelection(
+        selectedAssignmentItems,
+        selectedAssignmentItems.map((item) => item.requestId),
+        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
+      )
+    : [];
   const assignmentResultIdentity = assignmentItems
     .map((item) => `${item.requestId}:${item.work.assignmentVersion}`)
     .join("|");
@@ -238,7 +254,7 @@ export function RenditionsInboxPage() {
       return;
     setSelectedAssignmentIds((current) =>
       checked
-        ? [...new Set([...current, requestId])].slice(0, 50)
+        ? [...new Set([...current, requestId])].slice(0, MAX_SELECTED_ROWS)
         : current.filter((id) => id !== requestId),
     );
   }
@@ -326,26 +342,52 @@ export function RenditionsInboxPage() {
 
       <Card className="gap-0 py-0">
         <CardContent className="space-y-4 py-4">
-          {canSelfAssignRenditions ? (
-            // Hides itself when no selected row can be self-assigned, and stays
-            // mounted while its confirmation or result is open.
-            <GiofBulkAssignmentBar
-              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-              pool={GIOF_WORK_POOL.REXAN}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              refetchPoolQueue={() => inbox.refetch()}
-              showClear={false}
-            />
-          ) : null}
-          {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
-          selectedAssignmentItems.length > 0 ? (
-            <GiofBulkAssignmentBar
-              pool={GIOF_WORK_POOL.REXAN}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              onSuccess={() => inbox.refetch()}
-            />
+          {bulkAssignmentMode ? (
+            <div className="-mx-6 -mt-4">
+              <SelectionBar
+                markedCount={selectedAssignmentItems.length}
+                explanation={describeSelection({
+                  marked: selectedAssignmentItems.length,
+                  assignable: canSelfAssignRenditions
+                    ? selfAssignableItems.length
+                    : selectedAssignmentItems.length,
+                  reassignable: selectedAssignmentItems.length,
+                  payable: 0,
+                  takeovers: selfAssignableItems.filter(
+                    (item) => item.work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.OTHER,
+                  ).length,
+                  toSelf: canSelfAssignRenditions,
+                  canPay: false,
+                  noun: RENDITION_NOUN,
+                })}
+                onClear={() => setSelectedAssignmentIds([])}
+                noun={RENDITION_NOUN}
+              >
+                {canSelfAssignRenditions ? (
+                  // Hides itself when no marked row can be self-assigned, and stays
+                  // mounted while its confirmation or result is open.
+                  <GiofBulkAssignmentBar
+                    mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+                    pool={GIOF_WORK_POOL.REXAN}
+                    items={selectedAssignmentItems}
+                    onClear={() => setSelectedAssignmentIds([])}
+                    refetchPoolQueue={() => inbox.refetch()}
+                    showClear={false}
+                    inline
+                    triggerLabel={`Asignarme ${countRows(selfAssignableItems.length, RENDITION_NOUN)}`}
+                  />
+                ) : null}
+                {selectedAssignmentItems.length > 0 ? (
+                  <GiofBulkAssignmentBar
+                    pool={GIOF_WORK_POOL.REXAN}
+                    items={selectedAssignmentItems}
+                    onClear={() => setSelectedAssignmentIds([])}
+                    onSuccess={() => inbox.refetch()}
+                    inline
+                  />
+                ) : null}
+              </SelectionBar>
+            </div>
           ) : null}
           {inbox.isRefreshing && !inbox.error && (
             <p
@@ -394,7 +436,7 @@ export function RenditionsInboxPage() {
                         )
                         .map((row) => row.giof_work?.requestId)
                         .filter((id): id is string => Boolean(id))
-                        .slice(0, 50)
+                        .slice(0, MAX_SELECTED_ROWS)
                     : [],
                 )
               }

@@ -439,8 +439,11 @@ describe("RequestsPage", () => {
         name: "Seleccionar SOL-1 para asignar",
       }),
     );
+    const bar = screen.getByRole("region", { name: "Selección" });
+    expect(within(bar).getByText("1 solicitud marcada")).toBeInTheDocument();
+    expect(bar).toHaveTextContent("La solicitud marcada se puede asignar a ti.");
     await user.click(
-      screen.getByRole("button", { name: "Asignarme seleccionados" }),
+      screen.getByRole("button", { name: "Asignarme 1 solicitud" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirmar asignación" }),
@@ -473,7 +476,7 @@ describe("RequestsPage", () => {
       screen.getByRole("button", { name: "Asignar / reasignar" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+      screen.queryByRole("button", { name: /^Asignarme \d/ }),
     ).not.toBeInTheDocument();
     expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });

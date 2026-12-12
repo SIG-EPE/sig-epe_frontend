@@ -16,6 +16,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { InboxTabs, type InboxTab } from "@/components/inbox/inbox-tabs";
+import { SelectionBar } from "@/components/inbox/selection-bar";
+import {
+  MAX_SELECTED_ROWS,
+  countRows as countRequests,
+  describeSelection,
+} from "@/components/inbox/selection-copy";
 import {
   SummaryStrip,
   type SummaryItem,
@@ -187,88 +193,6 @@ const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
 function formatPendingRateCount(count: number | null | undefined): string {
   if (count === undefined || count === null) return "Hay pagos sin tipo de cambio";
   return count === 1 ? "1 pago sin tipo de cambio" : `${count} pagos sin tipo de cambio`;
-}
-
-/** Most rows one bulk action takes; the backend bulk endpoints accept up to 50. */
-const MAX_SELECTED_ROWS = 50;
-
-function countRequests(count: number): string {
-  return count === 1 ? "1 solicitud" : `${count} solicitudes`;
-}
-
-interface PaymentSelectionCounts {
-  marked: number;
-  /** Marked rows the visible «Asignarme» button takes. */
-  assignable: number;
-  /** Marked rows «Asignar / reasignar» can move to someone else. */
-  reassignable: number;
-  payable: number;
-  /** Self-assignable rows that already belong to someone else. */
-  takeovers: number;
-  toSelf: boolean;
-  canPay: boolean;
-}
-
-/**
- * One plain sentence about the selection, so the bar reads without knowing the
- * system: what can be done with the marked rows and which rows each action takes.
- */
-export function describePaymentSelection({
-  marked,
-  assignable,
-  reassignable,
-  payable,
-  takeovers,
-  toSelf,
-  canPay,
-}: PaymentSelectionCounts): string {
-  const assignVerb = toSelf ? "asignártelas" : "asignarlas";
-  if (marked === 0) {
-    return canPay
-      ? `Marca la casilla de las solicitudes con las que quieres trabajar. Después elige qué hacer con ellas: ${assignVerb} o registrar su pago.`
-      : `Marca la casilla de las solicitudes con las que quieres trabajar. Después podrás ${assignVerb}.`;
-  }
-  const assignTo = toSelf ? "asignar a ti" : "asignar";
-  const single = marked === 1;
-  let sentence: string;
-  if (assignable > 0 && payable > 0) {
-    if (single) {
-      sentence = `La solicitud marcada se puede ${assignTo} y está lista para registrar su pago.`;
-    } else if (assignable === marked && payable === marked) {
-      sentence = `Las ${marked} solicitudes marcadas se pueden ${assignTo} y están listas para registrar su pago.`;
-    } else {
-      const assignPart = assignable === 1 ? `1 se puede ${assignTo}` : `${assignable} se pueden ${assignTo}`;
-      const payPart = payable === 1 ? "1 está lista para registrar su pago" : `${payable} están listas para registrar su pago`;
-      sentence = `De las ${marked} solicitudes marcadas: ${assignPart} y ${payPart}. Cada botón actúa solo sobre las solicitudes que le corresponden.`;
-    }
-  } else if (payable > 0) {
-    sentence = single
-      ? "La solicitud marcada está lista para registrar su pago."
-      : payable === marked
-        ? `Las ${marked} solicitudes marcadas están listas para registrar su pago.`
-        : `De las ${marked} solicitudes marcadas, ${payable === 1 ? "1 está lista" : `${payable} están listas`} para registrar su pago. Las demás no tienen acciones aquí.`;
-  } else if (assignable > 0) {
-    sentence = single
-      ? `La solicitud marcada se puede ${assignTo}.`
-      : assignable === marked
-        ? `Las ${marked} solicitudes marcadas se pueden ${assignTo}.`
-        : `De las ${marked} solicitudes marcadas, ${assignable === 1 ? "1 se puede" : `${assignable} se pueden`} ${assignTo}. Las demás no tienen acciones aquí.`;
-  } else if (reassignable > 0) {
-    sentence = single
-      ? "Puedes cambiar el responsable de la solicitud marcada con «Asignar / reasignar»."
-      : "Puedes cambiar el responsable de las solicitudes marcadas con «Asignar / reasignar».";
-  } else {
-    sentence = "Las solicitudes marcadas ya no tienen acciones disponibles. Quita la selección y vuelve a marcarlas.";
-  }
-  if (toSelf && takeovers > 0) {
-    sentence +=
-      takeovers === 1
-        ? single
-          ? " Ya tiene otro responsable: al asignártela, pasará a tu cargo."
-          : " Una de ellas ya tiene otro responsable: al asignártela, pasará a tu cargo."
-        : ` ${takeovers} de ellas ya tienen otro responsable: al asignártelas, pasarán a tu cargo.`;
-  }
-  return sentence;
 }
 
 /** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
@@ -1070,7 +994,7 @@ export function PaymentQueuePage() {
         GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
       )
     : [];
-  const selectionExplanation = describePaymentSelection({
+  const selectionExplanation = describeSelection({
     marked: selectedRowCount,
     assignable: canSelfAssignPayments
       ? selfAssignableItems.length
@@ -1184,24 +1108,17 @@ export function PaymentQueuePage() {
       <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
         <CardContent className="px-0">
           {canSelectRows ? (
-            <>
-              <div
-                role="region"
-                aria-label="Selección"
-                className={cn(
-                  "space-y-1.5 border-b px-4 py-2.5",
-                  selectedRowCount > 0 ? "bg-primary/5" : "bg-muted/40",
-                )}
-              >
-                <div className="flex min-h-9 flex-wrap items-center gap-3">
-                  {selectedRowCount > 0 ? (
-                    <strong className="text-sm">
-                      {selectedRowCount === 1
-                        ? "1 solicitud marcada"
-                        : `${selectedRowCount} solicitudes marcadas`}
-                    </strong>
-                  ) : null}
-                  <span className="flex-1" />
+            <SelectionBar
+              markedCount={selectedRowCount}
+              explanation={selectionExplanation}
+              onClear={() => setSelectedRowIds([])}
+              trailing={
+                <PaymentQueueSortControl
+                  value={urlFilters.sort}
+                  onChange={(sort) => changeFilters({ sort })}
+                />
+              }
+            >
                   {canSelfAssignPayments ? (
                     // Hides itself when no marked row can be self-assigned, and stays
                     // mounted while its confirmation or result is open.
@@ -1242,38 +1159,7 @@ export function PaymentQueuePage() {
                       Registrar el pago de {countRequests(selectedPaymentIds.length)}
                     </Button>
                   ) : null}
-                  {selectedRowCount > 0 ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setSelectedRowIds([])}
-                    >
-                      Quitar selección
-                    </Button>
-                  ) : null}
-                  {selectedRowCount > 0 ? (
-                    <span className="h-6 w-px bg-border" aria-hidden="true" />
-                  ) : null}
-                  <PaymentQueueSortControl
-                    value={urlFilters.sort}
-                    onChange={(sort) => changeFilters({ sort })}
-                  />
-                </div>
-                {/* Only the sentence is live: it already says the count and what each action takes. */}
-                <p aria-live="polite" className="max-w-4xl text-sm text-foreground/80">
-                  {selectionExplanation}
-                </p>
-              </div>
-              {selectedRowCount >= MAX_SELECTED_ROWS ? (
-                <p
-                  role="status"
-                  className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
-                >
-                  <strong>Llegaste al máximo de {MAX_SELECTED_ROWS} solicitudes marcadas.</strong>{" "}
-                  Para marcar otra, primero desmarca alguna.
-                </p>
-              ) : null}
-            </>
+            </SelectionBar>
           ) : (
             <div className="flex flex-wrap items-center justify-end gap-3 border-b bg-muted/40 px-4 py-2">
               <PaymentQueueSortControl

@@ -16,6 +16,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { InboxTabs } from "@/components/inbox/inbox-tabs";
 import { SummaryStrip } from "@/components/inbox/summary-strip";
+import { SelectionBar } from "@/components/inbox/selection-bar";
+import {
+  MAX_SELECTED_ROWS,
+  countRows,
+  describeSelection,
+} from "@/components/inbox/selection-copy";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import {
   Card,
@@ -84,6 +90,7 @@ import {
 import { REQUEST_STATUS_SURFACE } from "@/lib/request-status-vocabulary";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
+  GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_POOL,
   GIOF_WORK_SCOPE,
   type GiofWorkScope,
@@ -491,6 +498,14 @@ export function RequestsPage() {
     bulkAssignmentMode !== undefined &&
     !hasUnsupportedReviewUrl &&
     roleCode === ROLE_CODE.GIOF_GESTOR;
+  // Same rows the self-assignment button takes, so its label and the sentence match it.
+  const selfAssignableItems = canSelfAssignReview
+    ? getGiofCurrentPageSelection(
+        selectedAssignmentItems,
+        selectedAssignmentItems.map((item) => item.requestId),
+        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
+      )
+    : [];
   const assignmentResultIdentity = assignmentItems
     .map((item) => `${item.requestId}:${item.work.assignmentVersion}`)
     .join("|");
@@ -585,7 +600,7 @@ export function RequestsPage() {
       return;
     setSelectedAssignmentIds((current) =>
       checked
-        ? [...new Set([...current, requestId])].slice(0, 50)
+        ? [...new Set([...current, requestId])].slice(0, MAX_SELECTED_ROWS)
         : current.filter((id) => id !== requestId),
     );
   }
@@ -1255,27 +1270,50 @@ export function RequestsPage() {
           )}
         </CardHeader>
         <CardContent>
-          {canSelfAssignReview ? (
-            // Hides itself when no selected row can be self-assigned, and stays
-            // mounted while its confirmation or result is open.
-            <GiofBulkAssignmentBar
-              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-              pool={GIOF_WORK_POOL.REQUEST}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              refetchPoolQueue={() => refetch()}
-              showClear={false}
-            />
-          ) : null}
-          {bulkAssignmentMode &&
-          selectedAssignmentItems.length > 0 &&
-          !hasUnsupportedReviewUrl ? (
-            <GiofBulkAssignmentBar
-              pool={GIOF_WORK_POOL.REQUEST}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              onSuccess={() => refetch()}
-            />
+          {bulkAssignmentMode && !hasUnsupportedReviewUrl ? (
+            <div className="-mx-6 mb-4">
+              <SelectionBar
+                markedCount={selectedAssignmentItems.length}
+                explanation={describeSelection({
+                  marked: selectedAssignmentItems.length,
+                  assignable: canSelfAssignReview
+                    ? selfAssignableItems.length
+                    : selectedAssignmentItems.length,
+                  reassignable: selectedAssignmentItems.length,
+                  payable: 0,
+                  takeovers: selfAssignableItems.filter(
+                    (item) => item.work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.OTHER,
+                  ).length,
+                  toSelf: canSelfAssignReview,
+                  canPay: false,
+                })}
+                onClear={() => setSelectedAssignmentIds([])}
+              >
+                {canSelfAssignReview ? (
+                  // Hides itself when no marked row can be self-assigned, and stays
+                  // mounted while its confirmation or result is open.
+                  <GiofBulkAssignmentBar
+                    mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+                    pool={GIOF_WORK_POOL.REQUEST}
+                    items={selectedAssignmentItems}
+                    onClear={() => setSelectedAssignmentIds([])}
+                    refetchPoolQueue={() => refetch()}
+                    showClear={false}
+                    inline
+                    triggerLabel={`Asignarme ${countRows(selfAssignableItems.length)}`}
+                  />
+                ) : null}
+                {selectedAssignmentItems.length > 0 ? (
+                  <GiofBulkAssignmentBar
+                    pool={GIOF_WORK_POOL.REQUEST}
+                    items={selectedAssignmentItems}
+                    onClear={() => setSelectedAssignmentIds([])}
+                    onSuccess={() => refetch()}
+                    inline
+                  />
+                ) : null}
+              </SelectionBar>
+            </div>
           ) : null}
           {isRefreshing && !error && (
             <p
@@ -1328,7 +1366,7 @@ export function RequestsPage() {
                             ),
                         )
                         .map((request) => request.id)
-                        .slice(0, 50)
+                        .slice(0, MAX_SELECTED_ROWS)
                     : [],
                 )
               }

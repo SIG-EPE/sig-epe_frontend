@@ -328,7 +328,10 @@ describe("RenditionsInboxPage", () => {
     render(<RenditionsInboxPage />);
 
     await user.click(screen.getByRole("checkbox", { name: /^Seleccionar .* para asignar$/ }));
-    await user.click(screen.getByRole("button", { name: "Asignarme seleccionados" }));
+    const bar = screen.getByRole("region", { name: "Selección" });
+    expect(within(bar).getByText("1 rendición marcada")).toBeInTheDocument();
+    expect(bar).toHaveTextContent("La rendición marcada se puede asignar a ti.");
+    await user.click(screen.getByRole("button", { name: "Asignarme 1 rendición" }));
 
     const dialog = screen.getByRole("dialog", { name: "Asignarme trabajo seleccionado" });
     expect(within(dialog).getByText("SOL-RENDICION")).toBeInTheDocument();
@@ -344,7 +347,7 @@ describe("RenditionsInboxPage", () => {
       screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para asignar" }),
     );
     await user.click(
-      screen.getByRole("button", { name: "Asignarme seleccionados" }),
+      screen.getByRole("button", { name: "Asignarme 1 rendición" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirmar asignación" }),
@@ -374,7 +377,7 @@ describe("RenditionsInboxPage", () => {
       screen.getByRole("button", { name: "Asignar / reasignar" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+      screen.queryByRole("button", { name: /^Asignarme \d/ }),
     ).not.toBeInTheDocument();
     expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
