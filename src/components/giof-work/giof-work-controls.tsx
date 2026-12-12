@@ -646,6 +646,13 @@ interface GiofSelfBulkAssignmentBarProps
   refetchClaimable?: (options?: { force?: boolean }) => Promise<void>;
   /** Hide "Limpiar" when another bar for the same selection already offers it. */
   showClear?: boolean;
+  /**
+   * Render only the trigger button, without the summary panel, for a host bar
+   * that already explains the selection in its own words.
+   */
+  inline?: boolean;
+  /** Trigger text; defaults to "Asignarme seleccionados". */
+  triggerLabel?: string;
 }
 
 type GiofBulkAssignmentBarProps =
@@ -700,6 +707,8 @@ function GiofSelfBulkAssignmentBar({
   refetchPoolQueue,
   refetchClaimable,
   showClear = true,
+  inline = false,
+  triggerLabel = "Asignarme seleccionados",
 }: GiofSelfBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
   const summaryRef = useRef<HTMLParagraphElement>(null);
@@ -751,22 +760,27 @@ function GiofSelfBulkAssignmentBar({
   const selectionSummary = getGiofSelfAssignmentSelectionSummary(eligibleItems);
   return (
     <div
-      className="mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+      className={
+        inline
+          ? "contents"
+          : "mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+      }
       data-testid="giof-bulk-assignment-bar"
     >
-      <p className="text-sm">{selectionSummary}</p>
-      <div className="flex gap-2">
-        {showClear && (
+      {inline ? null : <p className="text-sm">{selectionSummary}</p>}
+      <div className={inline ? "contents" : "flex gap-2"}>
+        {showClear && !inline && (
           <Button type="button" variant="outline" onClick={onClear}>
             Limpiar
           </Button>
         )}
         <Button
           type="button"
+          size={inline ? "sm" : "default"}
           onClick={() => setOpen(true)}
           disabled={assignment.isSubmitting || eligibleItems.length === 0}
         >
-          Asignarme seleccionados
+          {triggerLabel}
         </Button>
       </div>
       <Dialog

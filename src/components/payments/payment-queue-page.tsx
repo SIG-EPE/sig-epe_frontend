@@ -57,6 +57,7 @@ import {
 } from "@/lib/role-capabilities";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
+  GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_POOL,
   GIOF_WORK_SCOPE,
   type GiofWorkScope,
@@ -182,13 +183,95 @@ const PAYMENT_VIEW_TABS: InboxTab<PaymentQueueTab>[] = [
 
 const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
 
-/** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
 /** unresolved_count counts payments still waiting on an exchange rate, not rates. */
 function formatPendingRateCount(count: number | null | undefined): string {
   if (count === undefined || count === null) return "Hay pagos sin tipo de cambio";
   return count === 1 ? "1 pago sin tipo de cambio" : `${count} pagos sin tipo de cambio`;
 }
 
+/** Most rows one bulk action takes; the backend bulk endpoints accept up to 50. */
+const MAX_SELECTED_ROWS = 50;
+
+function countRequests(count: number): string {
+  return count === 1 ? "1 solicitud" : `${count} solicitudes`;
+}
+
+interface PaymentSelectionCounts {
+  marked: number;
+  /** Marked rows the visible «Asignarme» button takes. */
+  assignable: number;
+  /** Marked rows «Asignar / reasignar» can move to someone else. */
+  reassignable: number;
+  payable: number;
+  /** Self-assignable rows that already belong to someone else. */
+  takeovers: number;
+  toSelf: boolean;
+  canPay: boolean;
+}
+
+/**
+ * One plain sentence about the selection, so the bar reads without knowing the
+ * system: what can be done with the marked rows and which rows each action takes.
+ */
+export function describePaymentSelection({
+  marked,
+  assignable,
+  reassignable,
+  payable,
+  takeovers,
+  toSelf,
+  canPay,
+}: PaymentSelectionCounts): string {
+  const assignVerb = toSelf ? "asignártelas" : "asignarlas";
+  if (marked === 0) {
+    return canPay
+      ? `Marca la casilla de las solicitudes con las que quieres trabajar. Después elige qué hacer con ellas: ${assignVerb} o registrar su pago.`
+      : `Marca la casilla de las solicitudes con las que quieres trabajar. Después podrás ${assignVerb}.`;
+  }
+  const assignTo = toSelf ? "asignar a ti" : "asignar";
+  const single = marked === 1;
+  let sentence: string;
+  if (assignable > 0 && payable > 0) {
+    if (single) {
+      sentence = `La solicitud marcada se puede ${assignTo} y está lista para registrar su pago.`;
+    } else if (assignable === marked && payable === marked) {
+      sentence = `Las ${marked} solicitudes marcadas se pueden ${assignTo} y están listas para registrar su pago.`;
+    } else {
+      const assignPart = assignable === 1 ? `1 se puede ${assignTo}` : `${assignable} se pueden ${assignTo}`;
+      const payPart = payable === 1 ? "1 está lista para registrar su pago" : `${payable} están listas para registrar su pago`;
+      sentence = `De las ${marked} solicitudes marcadas: ${assignPart} y ${payPart}. Cada botón actúa solo sobre las solicitudes que le corresponden.`;
+    }
+  } else if (payable > 0) {
+    sentence = single
+      ? "La solicitud marcada está lista para registrar su pago."
+      : payable === marked
+        ? `Las ${marked} solicitudes marcadas están listas para registrar su pago.`
+        : `De las ${marked} solicitudes marcadas, ${payable === 1 ? "1 está lista" : `${payable} están listas`} para registrar su pago. Las demás no tienen acciones aquí.`;
+  } else if (assignable > 0) {
+    sentence = single
+      ? `La solicitud marcada se puede ${assignTo}.`
+      : assignable === marked
+        ? `Las ${marked} solicitudes marcadas se pueden ${assignTo}.`
+        : `De las ${marked} solicitudes marcadas, ${assignable === 1 ? "1 se puede" : `${assignable} se pueden`} ${assignTo}. Las demás no tienen acciones aquí.`;
+  } else if (reassignable > 0) {
+    sentence = single
+      ? "Puedes cambiar el responsable de la solicitud marcada con «Asignar / reasignar»."
+      : "Puedes cambiar el responsable de las solicitudes marcadas con «Asignar / reasignar».";
+  } else {
+    sentence = "Las solicitudes marcadas ya no tienen acciones disponibles. Quita la selección y vuelve a marcarlas.";
+  }
+  if (toSelf && takeovers > 0) {
+    sentence +=
+      takeovers === 1
+        ? single
+          ? " Ya tiene otro responsable: al asignártela, pasará a tu cargo."
+          : " Una de ellas ya tiene otro responsable: al asignártela, pasará a tu cargo."
+        : ` ${takeovers} de ellas ya tienen otro responsable: al asignártelas, pasarán a tu cargo.`;
+  }
+  return sentence;
+}
+
+/** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
 function buildPaymentSummaryItems(
   tab: PaymentQueueTab,
   summary: PaymentQueueSummary | null | undefined,
@@ -266,10 +349,8 @@ export function PaymentQueuePage() {
   );
   const [completionOperationalContext, setCompletionOperationalContext] =
     useState<PaymentCompletionOperationalContext | null>(null);
-  const [selectedAssignmentIds, setSelectedAssignmentIds] = useState<string[]>(
-    [],
-  );
-  const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
+  // One selection for every bulk action: the actions read which marked rows they apply to.
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [bulkRequests, setBulkRequests] = useState<PaymentRequest[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -500,6 +581,47 @@ export function PaymentQueuePage() {
           ]
         : [];
     });
+  const canPayRows = canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED;
+  const assignableRowIds = bulkAssignmentMode
+    ? assignmentItems
+        .filter((item) => isGiofBulkSelectable(item.work, bulkAssignmentMode))
+        .map((item) => item.requestId)
+    : [];
+  const payableRowIds = canPayRows
+    ? displayedRequests
+        .filter((request) => isBulkPaymentSelectable(request, user?.id))
+        .map((request) => request.id)
+    : [];
+  const selectedAssignmentIds = selectedRowIds.filter((id) =>
+    assignableRowIds.includes(id),
+  );
+  const selectedPaymentIds = selectedRowIds.filter((id) =>
+    payableRowIds.includes(id),
+  );
+  const selfAssignableItems = canSelfAssignPayments
+    ? getGiofCurrentPageSelection(
+        assignmentItems,
+        selectedRowIds,
+        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
+      )
+    : [];
+
+  function markRows(ids: string[]): void {
+    setSelectedRowIds((current) =>
+      [...new Set([...current, ...ids])].slice(0, MAX_SELECTED_ROWS),
+    );
+  }
+
+  function unmarkRows(ids: string[]): void {
+    const drop = new Set(ids);
+    setSelectedRowIds((current) => current.filter((id) => !drop.has(id)));
+  }
+
+  function toggleRow(requestId: string, checked: boolean): void {
+    if (checked) markRows([requestId]);
+    else unmarkRows([requestId]);
+  }
+
   const selectedAssignmentItems = bulkAssignmentMode
     ? getGiofCurrentPageSelection(
         assignmentItems,
@@ -520,8 +642,7 @@ export function PaymentQueuePage() {
   });
 
   useEffect(() => {
-    setSelectedAssignmentIds([]);
-    setSelectedPaymentIds([]);
+    setSelectedRowIds([]);
   }, [bulkAssignmentMode, resultIdentity, viewIdentity]);
 
   useEffect(() => {
@@ -646,9 +767,7 @@ export function PaymentQueuePage() {
     result: ReviewActionReceipt,
   ): Promise<void> {
     const requestId = result.id;
-    setSelectedPaymentIds((current) =>
-      requestId ? current.filter((id) => id !== requestId) : current,
-    );
+    if (requestId) unmarkRows([requestId]);
     setBulkRequests((current) =>
       requestId ? current.filter((row) => row.id !== requestId) : current,
     );
@@ -934,20 +1053,26 @@ export function PaymentQueuePage() {
       !isGiofBulkSelectable(item.work, bulkAssignmentMode)
     )
       return;
-    setSelectedAssignmentIds((current) =>
-      checked
-        ? [...new Set([...current, requestId])].slice(0, 50)
-        : current.filter((id) => id !== requestId),
-    );
+    toggleRow(requestId, checked);
   }
 
   const canSelectRows =
     Boolean(bulkAssignmentMode) ||
     (canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED);
-  const selectedRowCount = new Set([
-    ...selectedAssignmentIds,
-    ...selectedPaymentIds,
-  ]).size;
+  const selectedRowCount = selectedRowIds.length;
+  const selectionExplanation = describePaymentSelection({
+    marked: selectedRowCount,
+    assignable: canSelfAssignPayments
+      ? selfAssignableItems.length
+      : selectedAssignmentItems.length,
+    reassignable: selectedAssignmentItems.length,
+    payable: selectedPaymentIds.length,
+    takeovers: selfAssignableItems.filter(
+      (item) => item.work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.OTHER,
+    ).length,
+    toSelf: canSelfAssignPayments,
+    canPay: canPayRows,
+  });
 
   return (
     <div data-inbox className="space-y-5">
@@ -1047,47 +1172,38 @@ export function PaymentQueuePage() {
       )}
 
       <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
-        <div className="flex flex-wrap items-center justify-end gap-3 border-b bg-muted/40 px-4 py-2">
-          <PaymentQueueSortControl
-            value={urlFilters.sort}
-            onChange={(sort) => changeFilters({ sort })}
-          />
-        </div>
         <CardContent className="px-0">
           {canSelectRows ? (
-            <div
-              role="region"
-              aria-label="Selección"
-              aria-live="polite"
-              className={cn(
-                "flex min-h-13 flex-wrap items-center gap-3 border-b px-4 py-2",
-                selectedRowCount > 0 ? "bg-primary/5" : "bg-muted/40",
-              )}
-            >
-              {selectedRowCount > 0 ? (
-                <strong className="text-sm">
-                  {selectedRowCount} de {displayedRequests.length}{" "}
-                  {selectedRowCount === 1 ? "seleccionada" : "seleccionadas"}
-                </strong>
-              ) : (
-                <span className="text-sm text-muted-foreground">
-                  {tab === PAYMENT_QUEUE_TAB.APPROVED && canManagePayments
-                    ? "Selecciona filas para asignarte o registrar pagos."
-                    : "Selecciona filas para asignarte su seguimiento."}
-                </span>
-              )}
-              <span className="flex-1" />
-              <>
+            <>
+              <div
+                role="region"
+                aria-label="Selección"
+                className={cn(
+                  "space-y-1.5 border-b px-4 py-2.5",
+                  selectedRowCount > 0 ? "bg-primary/5" : "bg-muted/40",
+                )}
+              >
+                <div className="flex min-h-9 flex-wrap items-center gap-3">
+                  {selectedRowCount > 0 ? (
+                    <strong className="text-sm">
+                      {selectedRowCount === 1
+                        ? "1 solicitud marcada"
+                        : `${selectedRowCount} solicitudes marcadas`}
+                    </strong>
+                  ) : null}
+                  <span className="flex-1" />
                   {canSelfAssignPayments ? (
-                    // Hides itself when no selected row can be self-assigned, and stays
+                    // Hides itself when no marked row can be self-assigned, and stays
                     // mounted while its confirmation or result is open.
                     <GiofBulkAssignmentBar
                       mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
                       pool={GIOF_WORK_POOL.PAYMENT}
                       items={selectedAssignmentItems}
-                      onClear={() => setSelectedAssignmentIds([])}
+                      onClear={() => unmarkRows(selectedAssignmentIds)}
                       refetchPoolQueue={(options) => activeQueue.refetch(options)}
                       showClear={false}
+                      inline
+                      triggerLabel={`Asignarme ${countRequests(selfAssignableItems.length)}`}
                     />
                   ) : null}
                   {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
@@ -1095,43 +1211,64 @@ export function PaymentQueuePage() {
                     <GiofBulkAssignmentBar
                       pool={GIOF_WORK_POOL.PAYMENT}
                       items={selectedAssignmentItems}
-                      onClear={() => setSelectedAssignmentIds([])}
+                      onClear={() => unmarkRows(selectedAssignmentIds)}
                       onSuccess={() => activeQueue.refetch()}
                     />
                   ) : null}
-                  {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
+                  {canPayRows && selectedPaymentIds.length > 0 ? (
                     <Button
                       size="sm"
-                      disabled={!selectedPaymentIds.length || bulkOpen}
+                      disabled={bulkOpen}
                       onClick={() => {
                         setBulkRequests(
-                          displayedRequests.filter(
-                            (row) =>
-                              selectedPaymentIds.includes(row.id) &&
-                              isBulkPaymentSelectable(row, user?.id),
+                          displayedRequests.filter((row) =>
+                            selectedPaymentIds.includes(row.id),
                           ),
                         );
                         setBulkOpen(true);
                       }}
                     >
-                      Registrar pagos ({selectedPaymentIds.length})
+                      Registrar el pago de {countRequests(selectedPaymentIds.length)}
                     </Button>
                   ) : null}
                   {selectedRowCount > 0 ? (
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        setSelectedAssignmentIds([]);
-                        setSelectedPaymentIds([]);
-                      }}
+                      onClick={() => setSelectedRowIds([])}
                     >
                       Quitar selección
                     </Button>
                   ) : null}
-              </>
+                  <span className="h-6 w-px bg-border" aria-hidden="true" />
+                  <PaymentQueueSortControl
+                    value={urlFilters.sort}
+                    onChange={(sort) => changeFilters({ sort })}
+                  />
+                </div>
+                {/* Only the sentence is live: it already says the count and what each action takes. */}
+                <p aria-live="polite" className="max-w-4xl text-sm text-foreground/80">
+                  {selectionExplanation}
+                </p>
+              </div>
+              {selectedRowCount >= MAX_SELECTED_ROWS ? (
+                <p
+                  role="status"
+                  className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+                >
+                  <strong>Llegaste al máximo de {MAX_SELECTED_ROWS} solicitudes marcadas.</strong>{" "}
+                  Para marcar otra, primero desmarca alguna.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center justify-end gap-3 border-b bg-muted/40 px-4 py-2">
+              <PaymentQueueSortControl
+                value={urlFilters.sort}
+                onChange={(sort) => changeFilters({ sort })}
+              />
             </div>
-          ) : null}
+          )}
           {displayedIsRefreshing && !displayedError && (
             <p
               className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
@@ -1157,31 +1294,16 @@ export function PaymentQueuePage() {
             <PaymentQueueTable
               requests={displayedRequests}
               selectedRequestIds={selectedPaymentIds}
-              onToggleRequest={
-                canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED
-                  ? (id, checked) =>
-                      setSelectedPaymentIds((current) =>
-                        checked
-                          ? [...new Set([...current, id])].slice(0, 50)
-                          : current.filter((value) => value !== id),
-                      )
-                  : undefined
-              }
+              onToggleRequest={canPayRows ? toggleRow : undefined}
               onToggleAll={
-                canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED
+                canPayRows
                   ? (checked) =>
-                      setSelectedPaymentIds(
-                        checked
-                          ? displayedRequests
-                              .filter((row) =>
-                                isBulkPaymentSelectable(row, user?.id),
-                              )
-                              .slice(0, 50)
-                              .map((row) => row.id)
-                          : [],
-                      )
+                      checked
+                        ? markRows(payableRowIds)
+                        : unmarkRows(payableRowIds)
                   : undefined
               }
+              maxSelectedRequests={MAX_SELECTED_ROWS}
               isLoading={displayedIsLoading}
               onRegisterPayment={openRegisterPayment}
               onRejectPayment={
@@ -1214,22 +1336,9 @@ export function PaymentQueuePage() {
                 bulkAssignmentMode ? toggleAssignment : undefined
               }
               onToggleAllAssignments={(checked) =>
-                setSelectedAssignmentIds(
-                  checked
-                    ? displayedRequests
-                        .filter(
-                          (request) =>
-                            request.giof_work &&
-                            bulkAssignmentMode &&
-                            isGiofBulkSelectable(
-                              request.giof_work,
-                              bulkAssignmentMode,
-                            ),
-                        )
-                        .map((request) => request.id)
-                        .slice(0, 50)
-                    : [],
-                )
+                checked
+                  ? markRows(assignableRowIds)
+                  : unmarkRows(assignableRowIds)
               }
             />
           )}
@@ -1302,11 +1411,11 @@ export function PaymentQueuePage() {
             void Promise.all(
               bulkRequests.map((row) => leaseSet.release(row.id)),
             );
-            setSelectedPaymentIds([]);
+            unmarkRows(bulkRequests.map((row) => row.id));
           }
         }}
         onSuccess={async () => {
-          setSelectedPaymentIds([]);
+          unmarkRows(bulkRequests.map((row) => row.id));
           await activeQueue.refetch({ force: true }).catch(() => undefined);
         }}
       />

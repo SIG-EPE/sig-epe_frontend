@@ -251,6 +251,9 @@ export function PaymentQueueTable({
     (selectableRequests.length === 0 || allSelectableSelected) &&
     assignableRequests.length + selectableRequests.length > 0;
   const selectAllState = everySelected ? true : anySelected ? "indeterminate" : false;
+  // Both lists come from one selection on the page, so the cap counts marked rows once.
+  const markedCount = new Set([...selectedRequestIds, ...selectedAssignmentIds]).size;
+  const selectionFull = markedCount >= maxSelectedRequests;
 
   return (
     <div>
@@ -364,16 +367,14 @@ export function PaymentQueueTable({
                 isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode),
             );
             const rowPayable = Boolean(onToggleRequest) && !paymentUnavailableReason;
-            const paymentCapReached =
-              !selectedRequestIds.includes(request.id) &&
-              selectedRequestIds.length >= maxSelectedRequests;
-            const rowSelectable = rowAssignable || (rowPayable && !paymentCapReached);
             const rowChecked =
               (rowAssignable && selectedAssignmentIds.includes(request.id)) ||
               (rowPayable && selectedRequestIds.includes(request.id));
-            const rowDisabledReason =
-              rowPayable && paymentCapReached
-                ? `Puedes seleccionar como máximo ${maxSelectedRequests} solicitudes.`
+            const capBlocked =
+              (rowAssignable || rowPayable) && !rowChecked && selectionFull;
+            const rowSelectable = (rowAssignable || rowPayable) && !capBlocked;
+            const rowDisabledReason = capBlocked
+                ? `Llegaste al máximo de ${maxSelectedRequests} solicitudes marcadas.`
                 : onToggleRequest && paymentUnavailableReason
                   ? paymentUnavailableReason
                   : assignmentDisabledReason;
@@ -413,7 +414,7 @@ export function PaymentQueueTable({
                           title={rowSelectable ? undefined : rowDisabledReason}
                           onCheckedChange={(checked) => {
                             if (rowAssignable) onToggleAssignment?.(request.id, checked);
-                            if (rowPayable && (!checked || !paymentCapReached)) {
+                            if (rowPayable) {
                               onToggleRequest?.(request.id, checked);
                             }
                           }}
