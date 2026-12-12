@@ -29,6 +29,7 @@ import {
 } from "@/lib/queue-filters/renditions";
 import {
   RENDITION_SUMMARY_CARDS,
+  type RenditionSummaryCard,
   getApiErrorMessage,
   getRenditionSummaryCount,
 } from "@/lib/requests";
@@ -73,8 +74,9 @@ function getRenditionsExportErrorMessage(error: unknown): string {
 const ALL_RENDITIONS = "ALL" as const;
 type RenditionView = NonNullable<RenditionsQueueUrlFilters["status"]> | typeof ALL_RENDITIONS;
 
-const SHORT_STATUS_LABEL: Partial<Record<string, string>> = { pending: "Pendientes" };
-const STATUS_TONE: Partial<Record<string, InboxTabTone>> = { overdue: "bad", observed: "warn" };
+type RenditionCardKey = RenditionSummaryCard["key"];
+const SHORT_STATUS_LABEL: Partial<Record<RenditionCardKey, string>> = { pending: "Pendientes" };
+const STATUS_TONE: Partial<Record<RenditionCardKey, InboxTabTone>> = { overdue: "bad", observed: "warn" };
 
 /** Status views, in work order; «Próximas a vencer» is a deadline, so it stays a filter and a figure. */
 const RENDITION_VIEW_TABS: InboxTab<RenditionView>[] = [
