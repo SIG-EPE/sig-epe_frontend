@@ -69,6 +69,35 @@ function makeState(overrides: Partial<RequestDocumentUploadQueueState> = {}): Re
 }
 
 describe("SettlementUploadProgressPanel", () => {
+  it("se cierra solo cuando la tanda terminó sin errores, para no tapar las acciones de la página", () => {
+    vi.useFakeTimers();
+    try {
+      const state = makeState({ batchState: REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.IDLE });
+      const done = makeController({ ...state, items: [state.items[0]] });
+      render(<SettlementUploadProgressPanel queue={done} />);
+
+      expect(screen.getByText("1/1 archivos guardados")).toBeInTheDocument();
+      vi.advanceTimersByTime(5000);
+      expect(done.reset).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("no se cierra solo si quedó un archivo con error", () => {
+    vi.useFakeTimers();
+    try {
+      const state = makeState({ batchState: REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.IDLE });
+      const failed = makeController({ ...state, items: [state.items[0], state.items[1]] });
+      render(<SettlementUploadProgressPanel queue={failed} />);
+
+      vi.advanceTimersByTime(10000);
+      expect(failed.reset).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("explica el procesamiento sin términos técnicos ni acciones de reintento", () => {
     const state = makeState();
     const controller = makeController({

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { AlertTriangle, ChevronUp, Minus, Pause, Play, RotateCcw, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +8,8 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import type { RequestDocumentUploadQueueController } from "@/hooks/use-request-document-upload-queue";
 import { REQUEST_DOCUMENT_UPLOAD_BATCH_STATE } from "@/lib/request-document-upload-queue";
 import { SettlementUploadFileRow } from "./settlement-upload-file-row";
+
+const UPLOAD_PANEL_AUTO_CLOSE_MS = 4000;
 
 interface SettlementUploadProgressPanelProps {
   queue: RequestDocumentUploadQueueController;
@@ -19,6 +22,17 @@ function getErrorLauncherLabel(errors: number): string {
 
 export function SettlementUploadProgressPanel({ queue }: SettlementUploadProgressPanelProps) {
   const { state, summary } = queue;
+  const canClose = !queue.isRunning && summary.errors === 0 && summary.persistentWarnings === 0 && summary.queued === 0;
+  const finishedCleanly = canClose && summary.total > 0 && summary.saved === summary.total;
+  const resetRef = useRef(queue.reset);
+  resetRef.current = queue.reset;
+  // A batch that saved every file closes on its own so the floating panel stops covering the page actions;
+  // a batch with errors or warnings stays open until the user deals with it.
+  useEffect(() => {
+    if (!finishedCleanly) return;
+    const timer = window.setTimeout(() => resetRef.current(), UPLOAD_PANEL_AUTO_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [finishedCleanly]);
   if (summary.total === 0) return null;
 
   if (state.minimized) {
@@ -38,7 +52,6 @@ export function SettlementUploadProgressPanel({ queue }: SettlementUploadProgres
     );
   }
 
-  const canClose = !queue.isRunning && summary.errors === 0 && summary.persistentWarnings === 0 && summary.queued === 0;
   const isPaused = state.batchState === REQUEST_DOCUMENT_UPLOAD_BATCH_STATE.PAUSED;
 
   return (
