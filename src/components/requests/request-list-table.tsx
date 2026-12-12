@@ -416,13 +416,16 @@ export function RequestListTable({
                 </TableCell>
                 <TableCell className="max-w-48">
                   <div className="flex flex-col">
-                    <span className="truncate font-medium">
+                    <span className="truncate font-medium" title={registeredParty}>
                       {registeredParty}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {registeredPartyDocument}
                     </span>
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      title={`Registrado por: ${createdBy}`}
+                    >
                       Registrado por: {createdBy}
                     </span>
                   </div>

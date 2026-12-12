@@ -223,6 +223,24 @@ describe("Amount cell", () => {
     expect(screen.queryByText("Principal original de solicitud")).not.toBeInTheDocument();
   });
 
+  it("keeps a cut-off beneficiary readable on hover", () => {
+    renderQueue([
+      makeRequest({
+        registered_party_name: "Beneficiaria Con Un Nombre Muy Largo",
+        created_by_display_name: "Registrante Con Un Nombre Muy Largo",
+      }),
+    ]);
+
+    expect(screen.getByText("Beneficiaria Con Un Nombre Muy Largo")).toHaveAttribute(
+      "title",
+      "Beneficiaria Con Un Nombre Muy Largo",
+    );
+    expect(screen.getByText("Registrado por: Registrante Con Un Nombre Muy Largo")).toHaveAttribute(
+      "title",
+      "Registrado por: Registrante Con Un Nombre Muy Largo",
+    );
+  });
+
   it("keeps the accounting valuation for a USD amount", () => {
     renderQueue([makeRequest({ currency: REQUEST_CURRENCY.USD, requested_amount: 160 })]);
 

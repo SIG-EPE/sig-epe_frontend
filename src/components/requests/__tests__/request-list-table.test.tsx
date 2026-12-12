@@ -428,6 +428,12 @@ describe("RequestListTable", () => {
     expect(screen.getByRole("columnheader", { name: "A nombre de" })).toBeInTheDocument();
     expect(screen.getByText("Registrado por: Steve Registrante")).toBeInTheDocument();
     expect(screen.getByText("María Responsable")).toBeInTheDocument();
+    // The column is narrow, so a cut-off name stays readable on hover.
+    expect(screen.getByText("Registrado por: Steve Registrante")).toHaveAttribute(
+      "title",
+      "Registrado por: Steve Registrante",
+    );
+    expect(screen.getByText("María Responsable")).toHaveAttribute("title", "María Responsable");
     expect(screen.getByText("DNI 12345678")).toBeInTheDocument();
   });
 
