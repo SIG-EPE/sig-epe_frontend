@@ -9,13 +9,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { GiofBulkAssignmentBar } from "@/components/giof-work/giof-work-controls";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import { InboxTabs, type InboxTab, type InboxTabTone } from "@/components/inbox/inbox-tabs";
+import { SummaryStrip } from "@/components/inbox/summary-strip";
 import { useRenditionsInbox } from "@/hooks/use-requests";
 import { ApiRequestError } from "@/lib/api-client";
 import { isRenditionExportReady } from "@/lib/business-queue-export-readiness";
@@ -37,7 +33,6 @@ import {
   isGiofManagerRole,
   isGiofOperationalRole,
 } from "@/lib/role-capabilities";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
@@ -70,6 +65,27 @@ function getRenditionsExportErrorMessage(error: unknown): string {
   }
   return "No se pudo descargar el Excel. Inténtalo nuevamente.";
 }
+
+const ALL_RENDITIONS = "ALL" as const;
+type RenditionView = NonNullable<RenditionsQueueUrlFilters["status"]> | typeof ALL_RENDITIONS;
+
+const SHORT_STATUS_LABEL: Partial<Record<string, string>> = { pending: "Pendientes" };
+const STATUS_TONE: Partial<Record<string, InboxTabTone>> = { overdue: "bad", observed: "warn" };
+
+/** Status views, in work order; «Próximas a vencer» is a deadline, so it stays a filter and a figure. */
+const RENDITION_VIEW_TABS: InboxTab<RenditionView>[] = [
+  ...RENDITION_SUMMARY_CARDS.filter(
+    (card): card is typeof card & { status: NonNullable<RenditionsQueueUrlFilters["status"]> } =>
+      card.status !== undefined,
+  ).map((card) => ({
+    value: card.status,
+    label: SHORT_STATUS_LABEL[card.key] ?? card.label,
+    tone: STATUS_TONE[card.key],
+  })),
+  { value: ALL_RENDITIONS, label: "Todas" },
+];
+
+const DUE_SOON_CARD = RENDITION_SUMMARY_CARDS.find((card) => card.key === "due-soon")!;
 
 export function RenditionsInboxPage() {
   const router = useRouter();
@@ -210,12 +226,6 @@ export function RenditionsInboxPage() {
     changeFilters({ status });
   }
 
-  function setDeadlineBucketFilter(
-    deadlineBucket: RenditionsQueueUrlFilters["deadline_bucket"],
-  ): void {
-    changeFilters({ deadline_bucket: deadlineBucket });
-  }
-
   function toggleAssignment(requestId: string, checked: boolean): void {
     const item = assignmentItems.find(
       (candidate) => candidate.requestId === requestId,
@@ -239,84 +249,62 @@ export function RenditionsInboxPage() {
   const exactCount = inbox.summary?.count ?? inbox.total;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div data-inbox className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Bandeja de Rendiciones</h1>
           <p className="text-muted-foreground">
-            Da seguimiento a anticipos pagados, fechas límite y rendiciones vinculadas.
+            Sigue cada anticipo pagado hasta que se rinda.
           </p>
         </div>
-      </div>
+          {isRenditionExportReady() && canExport && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => void exportExcel()}
+                disabled={hasInvalidUrl || isExporting} aria-busy={isExporting}
+                aria-describedby="renditions-export-state">
+                {isExporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
+                {isExporting ? "Exportando Excel..." : "Exportar Excel"}
+              </Button>
+              {isExporting && <Button type="button" variant="ghost" onClick={() => exportControllerRef.current?.abort()}>Cancelar descarga</Button>}
+              <span id="renditions-export-state" role={isExporting ? "status" : undefined}
+                aria-live="polite" className={isExporting ? "text-sm text-muted-foreground" : "sr-only"}>
+                {isExporting ? "Preparando el Excel. Si cancelas, puede tardar unos segundos en detenerse." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última rendición vinculada que coinciden con los filtros activos."}
+              </span>
+            </div>
+          )}
+      </header>
 
-      <div
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7"
-        data-testid="renditions-summary-cards"
-      >
-        <Card data-testid="renditions-summary-card-results">
-          <CardHeader className="p-4 pb-1">
-            <CardTitle className="text-2xl">{exactCount}</CardTitle>
-            <CardDescription>Resultados filtrados</CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 pb-4 pt-0">
-            <p className="text-xs text-muted-foreground">
-              Aplica todos los filtros activos.
-            </p>
-          </CardContent>
-        </Card>
-        {RENDITION_SUMMARY_CARDS.map((card) => {
-          const isDeadlineFacet = card.bucket === "due_soon";
-          const activeDeadlineBucket = isDeadlineFacet
-            ? RENDITION_DEADLINE_BUCKET.DUE_SOON
-            : undefined;
-          const isActive = activeDeadlineBucket
-            ? effectiveFilters.deadline_bucket === activeDeadlineBucket
-            : card.status !== undefined &&
-              effectiveFilters.status === card.status;
-          const count = activeDeadlineBucket
-            ? (inbox.facets?.deadline_bucket.counts[activeDeadlineBucket] ??
-              getRenditionSummaryCount(card, inbox.counts, inbox.renditions))
-            : card.status
-              ? (inbox.facets?.status.counts[card.status] ??
-                getRenditionSummaryCount(card, inbox.counts, inbox.renditions))
-              : 0;
-          return (
-            <button
-              key={card.key}
-              type="button"
-              onClick={() =>
-                activeDeadlineBucket
-                  ? setDeadlineBucketFilter(
-                      isActive ? undefined : activeDeadlineBucket,
-                    )
-                  : card.status &&
-                    setStatusFilter(isActive ? undefined : card.status)
-              }
-              className={cn(
-                "rounded-lg border bg-card p-4 text-left shadow-sm transition-all hover:shadow-md",
-                isActive
-                  ? "border-primary ring-2 ring-primary"
-                  : "border-border",
-              )}
-              data-testid={`renditions-summary-card-${card.key}`}
-              aria-pressed={isActive}
-            >
-              <p className="text-2xl font-bold text-foreground">{count}</p>
-              <p className="text-sm font-medium text-foreground">
-                {card.label}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {card.description}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {isDeadlineFacet
-                  ? "Este número no usa el filtro de plazo."
-                  : "Este número no usa el filtro de estado."}
-              </p>
-            </button>
-          );
-        })}
-      </div>
+      <InboxTabs
+        label="Vista de rendiciones"
+        tabs={RENDITION_VIEW_TABS.map((view) => ({
+          ...view,
+          count:
+            view.value === ALL_RENDITIONS
+              ? undefined
+              : (inbox.facets?.status.counts[view.value] ??
+                getRenditionSummaryCount(
+                  RENDITION_SUMMARY_CARDS.find((card) => card.status === view.value)!,
+                  inbox.counts,
+                  inbox.renditions,
+                )),
+        }))}
+        value={effectiveFilters.status ?? ALL_RENDITIONS}
+        onChange={(view) => setStatusFilter(view === ALL_RENDITIONS ? undefined : view)}
+      />
+
+      <SummaryStrip
+        items={[
+          { label: "Resultados", value: String(exactCount), hint: "con los filtros aplicados" },
+          {
+            label: "Próximas a vencer",
+            value: String(
+              inbox.facets?.deadline_bucket.counts[RENDITION_DEADLINE_BUCKET.DUE_SOON] ??
+                getRenditionSummaryCount(DUE_SOON_CARD, inbox.counts, inbox.renditions),
+            ),
+            hint: "vencen en 1 a 15 días",
+          },
+        ]}
+      />
 
       {hasInvalidUrl ? (
         <QueueFilterReset
@@ -336,31 +324,8 @@ export function RenditionsInboxPage() {
         />
       )}
 
-      <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-4 sm:flex-row">
-          <div className="min-w-0">
-            <CardTitle>Anticipos por rendir</CardTitle>
-            <CardDescription>
-              Total exacto con todos los filtros: {inbox.total}
-            </CardDescription>
-          </div>
-          {isRenditionExportReady() && canExport && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" onClick={() => void exportExcel()}
-                disabled={hasInvalidUrl || isExporting} aria-busy={isExporting}
-                aria-describedby="renditions-export-state">
-                {isExporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
-                {isExporting ? "Exportando Excel..." : "Exportar Excel"}
-              </Button>
-              {isExporting && <Button type="button" variant="ghost" onClick={() => exportControllerRef.current?.abort()}>Cancelar descarga</Button>}
-              <span id="renditions-export-state" role={isExporting ? "status" : undefined}
-                aria-live="polite" className={isExporting ? "text-sm text-muted-foreground" : "sr-only"}>
-                {isExporting ? "Preparando el Excel. Si cancelas, puede tardar unos segundos en detenerse." : hasInvalidUrl ? "Restablece los filtros inválidos antes de exportar." : "Exporta los anticipos pendientes y la última rendición vinculada que coinciden con los filtros activos."}
-              </span>
-            </div>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <Card className="gap-0 py-0">
+        <CardContent className="space-y-4 py-4">
           {canSelfAssignRenditions ? (
             // Hides itself when no selected row can be self-assigned, and stays
             // mounted while its confirmation or result is open.

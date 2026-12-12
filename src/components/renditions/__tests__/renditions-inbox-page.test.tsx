@@ -513,29 +513,32 @@ describe("RenditionsInboxPage", () => {
     expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
 
-  it("activa solo la tarjeta exacta para pendientes y no duplica próximas", () => {
+  it("shows each view as a tab and marks the active status", () => {
     render(<RenditionsInboxPage />);
 
+    const views = screen.getByRole("tablist", { name: "Vista de rendiciones" });
     expect(
-      screen.getByTestId("renditions-summary-card-pending"),
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(
-      screen.getByTestId("renditions-summary-card-due-soon"),
-    ).toHaveAttribute("aria-pressed", "false");
-    expect(
-      screen.getByText("Vencen en los próximos 15 días."),
-    ).toBeInTheDocument();
-  });
-
-  it("combina status con deadline bucket canónico sin serializar ALL", () => {
-    render(<RenditionsInboxPage />);
-
-    fireEvent.click(screen.getByTestId("renditions-summary-card-due-soon"));
-
-    expect(replaceMock).toHaveBeenCalledWith(
-      "/renditions?status=PENDING&work_scope=all&deadline_bucket=due_soon",
+      within(views)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent?.replace(/\s*\d+$/, "")),
+    ).toEqual(["Pendientes", "Vencidas", "En revisión", "Observadas", "Rendidas", "Todas"]);
+    expect(within(views).getByRole("tab", { name: /^Pendientes/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
+    expect(screen.queryByTestId("renditions-summary-cards")).not.toBeInTheDocument();
   });
+
+  it("filters by status from the tabs and clears it with Todas", () => {
+    render(<RenditionsInboxPage />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /^En revisión/ }));
+    expect(replaceMock).toHaveBeenLastCalledWith("/renditions?status=IN_REVIEW&work_scope=all");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Todas" }));
+    expect(replaceMock).toHaveBeenLastCalledWith("/renditions?work_scope=all");
+  });
+
 
   it("mantiene fallback local del bucket due-soon en 1–15 y separa vence hoy", () => {
     vi.mocked(useRenditionsInbox).mockReturnValue({
@@ -569,7 +572,8 @@ describe("RenditionsInboxPage", () => {
     render(<RenditionsInboxPage />);
 
     expect(
-      screen.getByTestId("renditions-summary-card-due-soon"),
+      within(screen.getByRole("region", { name: "Resumen" })).getByText("Próximas a vencer")
+        .parentElement,
     ).toHaveTextContent("1");
     expect(
       screen.queryByTestId("renditions-deadline-state-filter"),
@@ -601,7 +605,7 @@ describe("RenditionsInboxPage", () => {
     );
   });
 
-  it("muestra summary exacto y comunica qué dimensión excluye cada facet", () => {
+  it("shows the exact result count, the due-soon figure and the status counts on the tabs", () => {
     vi.mocked(useRenditionsInbox).mockReturnValue({
       ...vi.mocked(useRenditionsInbox).mock.results[0]?.value,
       renditions: [],
@@ -620,24 +624,11 @@ describe("RenditionsInboxPage", () => {
 
     render(<RenditionsInboxPage />);
 
-    expect(
-      screen.getByTestId("renditions-summary-card-results"),
-    ).toHaveTextContent("1");
-    expect(
-      screen.getByTestId("renditions-summary-card-pending"),
-    ).toHaveTextContent("8");
-    expect(
-      screen.getByTestId("renditions-summary-card-due-soon"),
-    ).toHaveTextContent("5");
-    expect(
-      screen.getByText("Aplica todos los filtros activos."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getAllByText("Este número no usa el filtro de estado.").length,
-    ).toBeGreaterThan(0);
-    expect(
-      screen.getByText("Este número no usa el filtro de plazo."),
-    ).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Resumen" });
+    expect(within(summary).getByText("Resultados").parentElement).toHaveTextContent("1");
+    expect(within(summary).getByText("Próximas a vencer").parentElement).toHaveTextContent("5");
+    expect(within(summary).getByText("vencen en 1 a 15 días")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Pendientes 8" })).toBeInTheDocument();
   });
 
   it("canonicaliza aliases una vez y conserva reload/back sin loops", () => {
