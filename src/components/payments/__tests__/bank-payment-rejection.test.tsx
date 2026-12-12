@@ -30,7 +30,7 @@ vi.mock("@/components/giof-work/giof-work-controls", async (original) => ({
 vi.mock("../register-payment-modal", () => ({ RegisterPaymentModal: () => null }));
 vi.mock("../complete-payment-details-modal", () => ({ CompletePaymentDetailsModal: () => null }));
 vi.mock("../bulk-mark-paid-modal", () => ({ BulkMarkPaidModal: () => null }));
-vi.mock("../payment-queue-filters", () => ({ PaymentQueueFilters: () => null }));
+vi.mock("../payment-queue-filters", () => ({ PaymentQueueFilters: () => null, PaymentQueueSortControl: () => null }));
 vi.mock("@/lib/query-tags", async (original) => ({
   ...await original<typeof import("@/lib/query-tags")>(), invalidateRequestDomain: mocks.invalidate,
 }));

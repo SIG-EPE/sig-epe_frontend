@@ -512,6 +512,19 @@ describe("payment pending queue action", () => {
     });
   });
 
+  it("sorts from the results bar, not from the filters", async () => {
+    const user = userEvent.setup();
+    render(<PaymentQueuePage />);
+
+    const filters = screen.getByRole("region", { name: "Filtros de la cola de pagos" });
+    expect(within(filters).queryByLabelText("Ordenar por")).not.toBeInTheDocument();
+    const results = screen.getByRole("region", { name: "Resultados de pagos" });
+    await user.selectOptions(within(results).getByLabelText("Ordenar por"), "payable_amount_desc");
+
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/payments?work_scope=all&sort=payable_amount_desc", { scroll: false });
+  });
+
   it("conserva los tabs, consulta Pagos rechazados y traduce Datos pendientes", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<PaymentQueuePage />);

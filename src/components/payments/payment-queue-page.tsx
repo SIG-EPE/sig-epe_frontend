@@ -77,7 +77,7 @@ import {
   type PaymentQueueUrlFilters,
 } from "@/lib/queue-filters/payment";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
-import { PaymentQueueFilters } from "./payment-queue-filters";
+import { PaymentQueueFilters, PaymentQueueSortControl } from "./payment-queue-filters";
 import { api } from "@/lib/api-client";
 import {
   loadBulkMarkPaidRun,
@@ -1032,7 +1032,13 @@ export function PaymentQueuePage() {
         />
       )}
 
-      <Card className="gap-0 py-0">
+      <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-b bg-muted/40 px-4 py-2">
+          <PaymentQueueSortControl
+            value={urlFilters.sort}
+            onChange={(sort) => changeFilters({ sort })}
+          />
+        </div>
         <CardContent className="px-0">
           {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
             <div
