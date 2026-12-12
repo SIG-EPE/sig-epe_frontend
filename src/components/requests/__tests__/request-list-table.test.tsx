@@ -183,6 +183,9 @@ describe("RequestListTable", () => {
     });
     await user.click(eligible);
     expect(onToggleAssignment).toHaveBeenCalledWith("eligible", true);
+    // A click next to the small box selects the row too.
+    eligible.parentElement!.click();
+    expect(onToggleAssignment).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("checkbox", { name: /SOL-OWN.*asignar/i })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /SOL-LEASED.*asignar/i })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /SOL-DRAFT.*no asignable/i })).toBeDisabled();

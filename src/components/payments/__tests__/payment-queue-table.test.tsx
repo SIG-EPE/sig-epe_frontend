@@ -170,6 +170,25 @@ describe("Row selection checkbox", () => {
     expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
   });
 
+  it("selects the row from a click next to the small box, not only on it", () => {
+    const onToggleRequest = vi.fn();
+    render(
+      <PaymentQueueTable
+        requests={[makeRequest()]}
+        isLoading={false}
+        onRegisterPayment={vi.fn()}
+        currentUserId="giof-1"
+        selectedRequestIds={[]}
+        onToggleRequest={onToggleRequest}
+        onToggleAll={vi.fn()}
+      />,
+    );
+
+    screen.getByTestId("payment-row-checkbox").parentElement!.click();
+
+    expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
+  });
+
   it("does not let a disabled Pagar box toggle the selection", () => {
     const onToggleRequest = vi.fn();
     render(

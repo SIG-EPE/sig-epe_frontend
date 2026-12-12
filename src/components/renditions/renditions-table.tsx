@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QueueTableRowsSkeleton } from "@/components/performance/route-skeletons";
 import {
@@ -170,41 +171,49 @@ export function RenditionsTable({
                 {showsAssignmentSelection && (
                   <TableCell>
                     {row.giof_work?.requestId ? (
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={selectedAssignmentIds.includes(
-                          row.giof_work.requestId,
+                      // Same 32px hit area as the payments queue: the box stays small.
+                      <label
+                        className={cn(
+                          "inline-flex size-8 items-center justify-center",
+                          !isGiofBulkSelectable(row.giof_work, effectiveBulkAssignmentMode!) && "cursor-not-allowed",
                         )}
-                        disabled={
-                          !isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                        }
-                        title={
-                          isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? "Seleccionar para asignar"
-                            : "Rendición finalizada: no tiene seguimiento pendiente"
-                        }
-                        onChange={(event) =>
-                          onToggleAssignment?.(
-                            row.giof_work?.requestId as string,
-                            event.target.checked,
-                          )
-                        }
-                        aria-label={
-                          isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? `Seleccionar ${primaryRequestCode} para asignar`
-                            : `${primaryRequestCode}: rendición finalizada`
-                        }
-                      />
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={selectedAssignmentIds.includes(
+                            row.giof_work.requestId,
+                          )}
+                          disabled={
+                            !isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                          }
+                          title={
+                            isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? "Seleccionar para asignar"
+                              : "Rendición finalizada: no tiene seguimiento pendiente"
+                          }
+                          onChange={(event) =>
+                            onToggleAssignment?.(
+                              row.giof_work?.requestId as string,
+                              event.target.checked,
+                            )
+                          }
+                          aria-label={
+                            isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? `Seleccionar ${primaryRequestCode} para asignar`
+                              : `${primaryRequestCode}: rendición finalizada`
+                          }
+                        />
+                      </label>
                     ) : null}
                   </TableCell>
                 )}

@@ -367,39 +367,47 @@ export function RequestListTable({
                 {showsAssignmentSelection && (
                   <TableCell>
                     {request.giof_work ? (
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={selectedAssignmentIds.includes(request.id)}
-                        disabled={
-                          !isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                        }
-                        title={
-                          isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? "Seleccionar para asignar"
-                            : "No asignable en su estado actual"
-                        }
-                        onChange={(event) =>
-                          onToggleAssignment?.(
-                            request.id,
-                            event.target.checked,
-                          )
-                        }
-                        aria-label={
-                          isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
-                            : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
-                        }
-                      />
+                      // Same 32px hit area as the payments queue: the box stays small.
+                      <label
+                        className={cn(
+                          "inline-flex size-8 items-center justify-center",
+                          !isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode!) && "cursor-not-allowed",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={selectedAssignmentIds.includes(request.id)}
+                          disabled={
+                            !isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                          }
+                          title={
+                            isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? "Seleccionar para asignar"
+                              : "No asignable en su estado actual"
+                          }
+                          onChange={(event) =>
+                            onToggleAssignment?.(
+                              request.id,
+                              event.target.checked,
+                            )
+                          }
+                          aria-label={
+                            isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
+                              : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
+                          }
+                        />
+                      </label>
                     ) : null}
                   </TableCell>
                 )}

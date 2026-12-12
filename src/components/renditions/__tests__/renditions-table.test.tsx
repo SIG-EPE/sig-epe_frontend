@@ -138,6 +138,9 @@ describe("RenditionsTable", () => {
     await user.click(screen.getByRole("checkbox", { name: "Seleccionar REXAN-OBSERVED para asignar" }));
     expect(onToggleAssignment).toHaveBeenCalledWith("settlement-observed", true);
     expect(screen.getByRole("checkbox", { name: "REXAN-SETTLED: rendición finalizada" })).toBeDisabled();
+    // A click next to the small box selects the row too.
+    screen.getByRole("checkbox", { name: "Seleccionar REXAN-OBSERVED para asignar" }).parentElement!.click();
+    expect(onToggleAssignment).toHaveBeenCalledTimes(2);
   });
 
   it.each([
