@@ -1,0 +1,126 @@
+"use client";
+
+import { Fragment } from "react";
+import { MoreHorizontal } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+
+/** One thing the user can do with a payment row. */
+export interface PaymentRowAction {
+  key: string;
+  label: string;
+  testId?: string;
+  /** Rejections: shown in red and last in the menu. */
+  destructive?: boolean;
+  onSelect?: () => void;
+  href?: string;
+  /** Opens in a new tab (proof documents). */
+  external?: boolean;
+}
+
+interface PaymentRowActionsProps {
+  /** Row code for the menu's accessible name: «Más acciones de SOL-…». */
+  label: string;
+  primary?: PaymentRowAction;
+  secondary: PaymentRowAction[];
+}
+
+const DESTRUCTIVE_OUTLINE =
+  "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive";
+
+function ActionButton({ action, isPrimary }: { action: PaymentRowAction; isPrimary: boolean }) {
+  const variant = isPrimary ? (action.href ? "outline" : "default") : action.destructive ? "outline" : "ghost";
+  const className = action.destructive ? DESTRUCTIVE_OUTLINE : undefined;
+  if (action.href) {
+    return (
+      <Button size="sm" variant={variant} className={className} asChild>
+        <a
+          href={action.href}
+          data-testid={action.testId}
+          {...(action.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        >
+          {action.label}
+        </a>
+      </Button>
+    );
+  }
+  return (
+    <Button
+      size="sm"
+      variant={variant}
+      className={className}
+      onClick={action.onSelect}
+      data-testid={action.testId}
+    >
+      {action.label}
+    </Button>
+  );
+}
+
+/**
+ * Row actions of the payment queue: the one main action stays visible. Rare actions
+ * go into a «Más acciones» menu only when there are two or more of them; a single
+ * one stays as a visible button, because a one-item menu only adds a click.
+ */
+export function PaymentRowActions({ label, primary, secondary }: PaymentRowActionsProps) {
+  const ordered = [
+    ...secondary.filter((action) => !action.destructive),
+    ...secondary.filter((action) => action.destructive),
+  ];
+  const firstDestructive = ordered.findIndex((action) => action.destructive);
+  return (
+    <>
+      {primary ? <ActionButton action={primary} isPrimary /> : null}
+      {ordered.length === 1 ? <ActionButton action={ordered[0]} isPrimary={false} /> : null}
+      {ordered.length > 1 ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="size-10 p-0"
+              aria-label={`Más acciones de ${label}`}
+              title="Más acciones"
+            >
+              <MoreHorizontal className="size-4" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {ordered.map((action, index) => (
+              <Fragment key={action.key}>
+                {index === firstDestructive && index > 0 ? <DropdownMenuSeparator /> : null}
+                {action.href ? (
+                  <DropdownMenuItem asChild>
+                    <a
+                      href={action.href}
+                      data-testid={action.testId}
+                      {...(action.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                    >
+                      {action.label}
+                    </a>
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    className={cn(action.destructive && "text-destructive focus:text-destructive")}
+                    onSelect={action.onSelect}
+                    data-testid={action.testId}
+                  >
+                    {action.label}
+                  </DropdownMenuItem>
+                )}
+              </Fragment>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </>
+  );
+}

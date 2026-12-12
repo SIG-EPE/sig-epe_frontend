@@ -21,6 +21,10 @@ import { StatusBadge } from "@/components/requests/status-badge";
 import { DriveProjectionState } from "@/components/requests/drive-projection-state";
 import { PaymentAllocationProofCoverage } from "@/components/payments/payment-allocation-proof-coverage";
 import { PaymentCompletenessStatus } from "@/components/payments/payment-completeness-status";
+import {
+  PaymentRowActions,
+  type PaymentRowAction,
+} from "@/components/payments/payment-row-actions";
 import { getDriveRouteModelLabel } from "@/components/payments/payment-form-sections";
 import { QueueTableRowsSkeleton } from "@/components/performance/route-skeletons";
 import { ROUTES } from "@/lib/constants";
@@ -175,6 +179,26 @@ export function isBulkPaymentSelectable(
   currentUserId?: string | null,
 ): boolean {
   return getBulkPaymentUnavailableReason(request, currentUserId) === null;
+}
+
+/**
+ * The first available candidate in priority order becomes the row's main action;
+ * the remaining candidates and the rare actions become secondary.
+ */
+function splitPaymentRowActions(
+  candidates: (PaymentRowAction | undefined)[],
+  rare: (PaymentRowAction | undefined)[],
+): { primary?: PaymentRowAction; secondary: PaymentRowAction[] } {
+  const [primary, ...rest] = candidates.filter(
+    (action): action is PaymentRowAction => action !== undefined,
+  );
+  return {
+    primary,
+    secondary: [
+      ...rest,
+      ...rare.filter((action): action is PaymentRowAction => action !== undefined),
+    ],
+  };
 }
 
 export function PaymentQueueTable({
@@ -558,20 +582,6 @@ export function PaymentQueueTable({
                           compact
                         />
                       ) : null}
-                      {canManagePayments &&
-                      onRejectPayment &&
-                      request.status === REQUEST_STATUS.APPROVED &&
-                      request.giof_work?.pool === GIOF_WORK_POOL.PAYMENT &&
-                      canOperate ? (
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => onRejectPayment(request)}
-                          data-testid="reject-payment-button"
-                        >
-                          Rechazar pago
-                        </Button>
-                      ) : null}
                       {request.status === REQUEST_STATUS.PAID ? (
                         <PaymentCompletenessStatus request={request} />
                       ) : null}
@@ -602,89 +612,99 @@ export function PaymentQueueTable({
                           refetchPoolQueue={refetchPoolQueue}
                         />
                       )}
-                      {onRejectBankPayment && canRejectBankPayment(request, roleCode) ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          // A registered payment is rarely rejected: the action stays available without leading the row.
-                          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => onRejectBankPayment(request)}
-                        >
-                          Rechazar por el banco
-                        </Button>
-                      ) : null}
-                      {!bankRejected && canManagePayments &&
-                      request.status === REQUEST_STATUS.APPROVED &&
-                      hasActivePaymentLease ? (
-                        <Button
-                          size="sm"
-                          onClick={() => onRegisterPayment(request)}
-                          data-testid="register-payment-button"
-                        >
-                          Registrar pago
-                        </Button>
-                      ) : !bankRejected && canManagePayments &&
-                        request.status === REQUEST_STATUS.APPROVED &&
-                        canOperate ? (
-                        <Button
-                          size="sm"
-                          onClick={() => onRegisterPayment(request)}
-                          data-testid="process-payment-button"
-                        >
-                          Procesar
-                        </Button>
-                      ) : !bankRejected && canManagePayments &&
-                        paymentCompleteness.hasPendingDetails &&
-                        getPaymentId(request) &&
-                        canOperate ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => onCompletePaymentDetails?.(request)}
-                          data-testid="complete-payment-details-button"
-                        >
-                          Completar pago
-                        </Button>
-                      ) : request.status === REQUEST_STATUS.PAID ? (
+                      {request.status === REQUEST_STATUS.PAID ? (
                         <span className="text-sm text-muted-foreground">
                           {bankRejected ? "Registro histórico" : "Registrado"}
                         </span>
                       ) : null}
-                      {!bankRejected && request.rexan_activation?.status === "FAILED" &&
-                        onRetryRexanActivation &&
-                        (canOperate || isGiofManager) && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => onRetryRexanActivation(request)}
-                            data-testid="retry-rexan-button"
-                          >
-                            Reintentar rendición
-                          </Button>
+                      <PaymentRowActions
+                        label={request.request_code ?? "Pago"}
+                        {...splitPaymentRowActions(
+                          [
+                            !bankRejected && canManagePayments &&
+                            request.status === REQUEST_STATUS.APPROVED &&
+                            hasActivePaymentLease
+                              ? {
+                                  key: "register",
+                                  label: "Registrar pago",
+                                  testId: "register-payment-button",
+                                  onSelect: () => onRegisterPayment(request),
+                                }
+                              : !bankRejected && canManagePayments &&
+                                  request.status === REQUEST_STATUS.APPROVED &&
+                                  canOperate
+                                ? {
+                                    key: "process",
+                                    label: "Procesar",
+                                    testId: "process-payment-button",
+                                    onSelect: () => onRegisterPayment(request),
+                                  }
+                                : !bankRejected && canManagePayments &&
+                                    paymentCompleteness.hasPendingDetails &&
+                                    getPaymentId(request) &&
+                                    canOperate
+                                  ? {
+                                      key: "complete",
+                                      label: "Completar pago",
+                                      testId: "complete-payment-details-button",
+                                      onSelect: () => onCompletePaymentDetails?.(request),
+                                    }
+                                  : undefined,
+                            !bankRejected && request.rexan_activation?.status === "FAILED" &&
+                            onRetryRexanActivation &&
+                            (canOperate || isGiofManager)
+                              ? {
+                                  key: "retry-rexan",
+                                  label: "Reintentar rendición",
+                                  testId: "retry-rexan-button",
+                                  onSelect: () => onRetryRexanActivation(request),
+                                }
+                              : undefined,
+                            request.status === REQUEST_STATUS.PAID || !canOperate
+                              ? {
+                                  key: "view",
+                                  label:
+                                    request.status === REQUEST_STATUS.PAID
+                                      ? "Ver solicitud"
+                                      : "Ver",
+                                  href: `${ROUTES.REQUESTS}/${request.id}`,
+                                }
+                              : undefined,
+                          ],
+                          [
+                            (request.status === REQUEST_STATUS.PAID || !canOperate) &&
+                            paymentProofUrl
+                              ? {
+                                  key: "proof",
+                                  label: "Ver constancia",
+                                  href: paymentProofUrl,
+                                  external: true,
+                                }
+                              : undefined,
+                            canManagePayments &&
+                            onRejectPayment &&
+                            request.status === REQUEST_STATUS.APPROVED &&
+                            request.giof_work?.pool === GIOF_WORK_POOL.PAYMENT &&
+                            canOperate
+                              ? {
+                                  key: "reject",
+                                  label: "Rechazar pago",
+                                  testId: "reject-payment-button",
+                                  destructive: true,
+                                  onSelect: () => onRejectPayment(request),
+                                }
+                              : undefined,
+                            onRejectBankPayment && canRejectBankPayment(request, roleCode)
+                              ? {
+                                  key: "reject-bank",
+                                  label: "Rechazar por el banco",
+                                  destructive: true,
+                                  onSelect: () => onRejectBankPayment(request),
+                                }
+                              : undefined,
+                          ],
                         )}
-                      {(request.status === REQUEST_STATUS.PAID ||
-                        !canOperate) && (
-                        <>
-                          <Button size="sm" variant="ghost" asChild>
-                            <a href={`${ROUTES.REQUESTS}/${request.id}`}>
-                              {request.status === REQUEST_STATUS.PAID
-                                ? "Ver solicitud"
-                                : "Ver"}
-                            </a>
-                          </Button>
-                          {paymentProofUrl && (
-                            <Button size="sm" variant="ghost" asChild>
-                              <a
-                                href={paymentProofUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                Ver constancia
-                              </a>
-                            </Button>
-                          )}
-                        </>
-                      )}
+                      />
                     </div>
                   </TableCell>
                 </TableRow>
