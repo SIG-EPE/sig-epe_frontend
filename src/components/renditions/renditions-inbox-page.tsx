@@ -91,6 +91,20 @@ const RENDITION_VIEW_TABS: InboxTab<RenditionView>[] = [
   { value: ALL_RENDITIONS, label: "Todas" },
 ];
 
+/**
+ * The status facets ignore the status filter, so the sum over the status tabs is the
+ * unfiltered total. Only tab statuses count: the response may carry other keys.
+ */
+function sumStatusFacets(
+  counts: Partial<Record<RenditionView, number>> | undefined,
+): number | undefined {
+  if (!counts) return undefined;
+  return RENDITION_VIEW_TABS.reduce(
+    (total, view) => (view.value === ALL_RENDITIONS ? total : total + (counts[view.value] ?? 0)),
+    0,
+  );
+}
+
 const DUE_SOON_CARD = RENDITION_SUMMARY_CARDS.find((card) => card.key === "due-soon")!;
 
 export function RenditionsInboxPage() {
@@ -286,7 +300,7 @@ export function RenditionsInboxPage() {
           ...view,
           count:
             view.value === ALL_RENDITIONS
-              ? undefined
+              ? sumStatusFacets(inbox.facets?.status.counts)
               : (inbox.facets?.status.counts[view.value] ??
                 getRenditionSummaryCount(
                   RENDITION_SUMMARY_CARDS.find((card) => card.status === view.value)!,

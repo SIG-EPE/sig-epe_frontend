@@ -538,8 +538,16 @@ describe("RenditionsInboxPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^En revisión/ }));
     expect(replaceMock).toHaveBeenLastCalledWith("/renditions?status=IN_REVIEW&work_scope=all");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Todas" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Todas/ }));
     expect(replaceMock).toHaveBeenLastCalledWith("/renditions?work_scope=all");
+  });
+
+  it("counts every rendition under Todas, as the other inboxes do", () => {
+    render(<RenditionsInboxPage />);
+
+    // The status facets ignore the status filter, so their sum is the unfiltered total:
+    // 8 pending + 1 overdue. The extra due_soon key is a deadline, not a status.
+    expect(screen.getByRole("tab", { name: "Todas 9" })).toBeInTheDocument();
   });
 
 
