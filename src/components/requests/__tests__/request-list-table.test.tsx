@@ -431,6 +431,24 @@ describe("RequestListTable", () => {
     expect(screen.getByText("DNI 12345678")).toBeInTheDocument();
   });
 
+  it("muestra código y tipo juntos en la columna Solicitud", () => {
+    render(
+      <RequestListTable
+        requests={[makeRequest()]}
+        isLoading={false}
+        roleCode={ROLE_CODE.GIOF_GESTOR}
+      />,
+    );
+
+    // Code and type share one column so the inbox fits a laptop screen.
+    expect(screen.getByRole("columnheader", { name: "Solicitud" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Código" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Tipo" })).not.toBeInTheDocument();
+    const codeCell = screen.getByText("SOL-1").closest("td");
+    expect(codeCell).not.toBeNull();
+    expect(within(codeCell as HTMLElement).getByText("Anticipo")).toBeInTheDocument();
+  });
+
   it("no usa el registrante como fallback de A nombre de", () => {
     render(
       <RequestListTable

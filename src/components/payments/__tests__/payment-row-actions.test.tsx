@@ -49,7 +49,9 @@ describe("PaymentRowActions", () => {
   });
 
   it("shows nothing extra when the row has no rare actions", () => {
-    render(<PaymentRowActions label="SOL-3" secondary={[]} />);
+    const { container } = render(<PaymentRowActions label="SOL-3" secondary={[]} />);
     expect(screen.queryAllByRole("button")).toHaveLength(0);
+    // No empty wrapper either, so the actions cell keeps only the row status text.
+    expect(container).toBeEmptyDOMElement();
   });
 });
