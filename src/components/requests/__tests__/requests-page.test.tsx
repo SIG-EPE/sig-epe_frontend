@@ -338,6 +338,89 @@ describe("RequestsPage", () => {
     expect(screen.queryByText("Trabajos que puedes tomar")).not.toBeInTheDocument();
   });
 
+  describe("requester action tabs", () => {
+    function mockRequesterRequests() {
+      const mine = [
+        makeRequest({ id: "obs", request_code: "SOL-OBS", status: REQUEST_STATUS.OBSERVED }),
+        makeRequest({ id: "sub", status: REQUEST_STATUS.SUBMITTED }),
+        makeRequest({ id: "apr", status: REQUEST_STATUS.APPROVED }),
+        makeRequest({ id: "dr1", status: REQUEST_STATUS.DRAFT }),
+        makeRequest({ id: "dr2", status: REQUEST_STATUS.DRAFT }),
+        makeRequest({ id: "paid", status: REQUEST_STATUS.PAID }),
+      ];
+      useRequestsMock.mockImplementation(() => ({
+        requests: mine,
+        total: mine.length,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      }));
+    }
+
+    it("groups my requests by what I have to do, with a count per tab", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const tabs = screen.getByRole("tablist", { name: "Qué tienes que hacer" });
+      expect(within(tabs).getByRole("tab", { name: "Todas 6" })).toHaveAttribute("aria-selected", "true");
+      expect(within(tabs).getByRole("tab", { name: "Por corregir 1" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "En curso 2" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Borradores 2" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Cerradas 1" })).toBeInTheDocument();
+    });
+
+    it("filters the list by the statuses of the chosen tab and keeps it in the URL", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+      await user.click(screen.getByRole("tab", { name: "En curso 2" }));
+
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=in_progress&page=1");
+    });
+
+    it("asks the list for the statuses of the tab in the URL", () => {
+      currentQuery = "view=in_progress";
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      expect(useRequestsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          page: 1,
+          limit: 20,
+          statuses: [
+            REQUEST_STATUS.SUBMITTED,
+            REQUEST_STATUS.IN_VALIDATION,
+            REQUEST_STATUS.APPROVED,
+          ],
+        }),
+        expect.anything(),
+      );
+      expect(screen.getByRole("tab", { name: "En curso 2" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText(/No se pudieron aplicar los filtros/)).not.toBeInTheDocument();
+      expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
+    });
+
+    it("tells me when a request waits for my correction and opens it", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const notice = screen.getByRole("region", { name: "Solicitudes por corregir" });
+      expect(notice).toHaveTextContent("Tienes 1 solicitud por corregir.");
+      expect(notice).toHaveTextContent("GIOF dejó comentarios en SOL-OBS.");
+      await user.click(within(notice).getByRole("button", { name: "Corregir ahora" }));
+      expect(pushMock).toHaveBeenCalledWith("/requests/obs");
+    });
+  });
+
   it("shows review status tabs with counts that ignore the selected status, and switches the status filter", async () => {
     const user = userEvent.setup();
     currentQuery = "scope=review";

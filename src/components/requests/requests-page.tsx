@@ -123,6 +123,38 @@ const REVIEW_STATUS_TABS: ReadonlyArray<{
   { value: ALL_STATUSES_FILTER, label: "Todas" },
 ];
 
+type MineView = "all" | "to_fix" | "in_progress" | "drafts" | "closed";
+// Tabs of «Mis Solicitudes» group statuses by what the requester has to do next.
+const MINE_VIEWS: ReadonlyArray<{
+  value: MineView;
+  label: string;
+  statuses?: RequestStatus[];
+  tone?: InboxTab<MineView>["tone"];
+}> = [
+  { value: "all", label: "Todas" },
+  { value: "to_fix", label: "Por corregir", statuses: [REQUEST_STATUS.OBSERVED], tone: "warn" },
+  {
+    value: "in_progress",
+    label: "En curso",
+    statuses: [REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.IN_VALIDATION, REQUEST_STATUS.APPROVED],
+  },
+  { value: "drafts", label: "Borradores", statuses: [REQUEST_STATUS.DRAFT] },
+  {
+    value: "closed",
+    label: "Cerradas",
+    statuses: [
+      REQUEST_STATUS.PAID,
+      REQUEST_STATUS.REJECTED,
+      REQUEST_STATUS.CLOSED,
+      REQUEST_STATUS.VOIDED,
+    ],
+  },
+];
+
+function parseMineView(raw: string | null) {
+  return MINE_VIEWS.find((view) => view.value === raw) ?? MINE_VIEWS[0];
+}
+
 /** Status tabs of the review inbox; counts come from status_facets, which ignore the status filter. */
 function buildReviewStatusTabs(
   facets: Partial<Record<string, number>> | undefined,
@@ -366,6 +398,8 @@ export function RequestsPage() {
         : REQUEST_SCOPE.MINE;
   const isReviewInbox = requestScope === "review";
   const isHistory = requestScope === "history";
+  const isMine = requestScope === REQUEST_SCOPE.MINE;
+  const mineView = isMine ? parseMineView(searchParams.get("view")) : MINE_VIEWS[0];
   const isGiofReviewInbox = isReviewInbox && isGiofOperational;
   const rawWorkScope = searchParams.get("work_scope");
   const workScope: GiofWorkScope =
@@ -389,9 +423,11 @@ export function RequestsPage() {
   reviewUrlParams.delete("scope");
   if (isExplicitAllStatuses) reviewUrlParams.delete("status");
   const parsedReviewUrl = parseRequestReviewUrl(reviewUrlParams);
+  // Only the review inbox reads its URL with this parser; other views have their own keys.
   const hasUnsupportedReviewUrl =
-    parsedReviewUrl.invalidKeys.length > 0 ||
-    parsedReviewUrl.unknownKeys.length > 0;
+    isReviewInbox &&
+    (parsedReviewUrl.invalidKeys.length > 0 ||
+      parsedReviewUrl.unknownKeys.length > 0);
   const reviewFilters: ReviewFilters = {
     ...parsedReviewUrl.filters,
     work_scope: parsedReviewUrl.filters.work_scope ?? GIOF_WORK_SCOPE.ALL,
@@ -429,8 +465,10 @@ export function RequestsPage() {
       page,
       limit,
       search: serverSearch,
-      status: isUnsupportedQueue ? undefined : status,
-      statuses: isUnsupportedQueue ? undefined : defaultReviewStatuses,
+      status: isUnsupportedQueue || mineView.statuses ? undefined : status,
+      statuses: isUnsupportedQueue
+        ? undefined
+        : (mineView.statuses ?? defaultReviewStatuses),
       scope: requestScope,
       work_scope: isReviewInbox && isGiofOperational ? workScope : undefined,
       assignee_id:
@@ -594,10 +632,15 @@ export function RequestsPage() {
     replaceQuery({ search: value.trim() || undefined, page: 1 });
   }
 
+  function setMineView(view: MineView) {
+    setStatus(undefined);
+    replaceQuery({ view: view === "all" ? undefined : view, status: undefined, page: 1 });
+  }
+
   function setScopeFilter(scope: RequestScope) {
     setActiveQueue(undefined);
     setStatus(undefined);
-    replaceQuery({ scope, status: undefined, queue: undefined, page: 1 });
+    replaceQuery({ scope, status: undefined, queue: undefined, view: undefined, page: 1 });
   }
 
   function updateReviewFilters(patch: Partial<ReviewFilters>) {
@@ -749,6 +792,18 @@ export function RequestsPage() {
     driveSyncStatus,
   ].filter(Boolean).length;
 
+  const requestsToFix = isMine
+    ? summaryRequests.filter((request) => request.status === REQUEST_STATUS.OBSERVED)
+    : [];
+  const mineTabs: InboxTab<MineView>[] = MINE_VIEWS.map((view) => ({
+    value: view.value,
+    label: view.label,
+    tone: view.tone,
+    count: view.statuses
+      ? summaryRequests.filter((request) => view.statuses?.includes(request.status)).length
+      : summaryRequests.length,
+  }));
+
   function getStatusCount(cardStatus: RequestStatus) {
     return summaryRequests.filter((request) => request.status === cardStatus)
       .length;
@@ -850,6 +905,43 @@ export function RequestsPage() {
           value={requestScope}
           onChange={setScopeFilter}
         />
+      )}
+
+      {isMine && (
+        <InboxTabs
+          label="Qué tienes que hacer"
+          tabs={mineTabs}
+          value={mineView.value}
+          onChange={setMineView}
+        />
+      )}
+
+      {requestsToFix.length > 0 && (
+        <section
+          aria-label="Solicitudes por corregir"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950"
+        >
+          <p className="text-sm">
+            <strong>
+              {requestsToFix.length === 1
+                ? "Tienes 1 solicitud por corregir."
+                : `Tienes ${requestsToFix.length} solicitudes por corregir.`}
+            </strong>{" "}
+            {requestsToFix.length === 1
+              ? `GIOF dejó comentarios en ${requestsToFix[0].request_code ?? "tu solicitud"}.`
+              : "GIOF dejó comentarios en cada una."}
+          </p>
+          <Button
+            size="sm"
+            onClick={() =>
+              requestsToFix.length === 1
+                ? router.push(`${ROUTES.REQUESTS}/${requestsToFix[0].id}`)
+                : setMineView("to_fix")
+            }
+          >
+            {requestsToFix.length === 1 ? "Corregir ahora" : "Ver las solicitudes por corregir"}
+          </Button>
+        </section>
       )}
 
       {isHistory && (
