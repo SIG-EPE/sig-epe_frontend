@@ -134,7 +134,8 @@ export function RenditionsInboxPage() {
     )
     .map((row) => ({
       requestId: row.giof_work.requestId!,
-      label: row.request_code ?? "Rendición",
+      // Same code the table shows for the row: the rendition, not its advance.
+      label: row.settlement_request_code ?? row.request_code ?? "Rendición",
       work: row.giof_work,
     }));
   const selectedAssignmentItems = bulkAssignmentMode

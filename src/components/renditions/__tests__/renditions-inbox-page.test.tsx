@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -289,10 +289,11 @@ describe("RenditionsInboxPage", () => {
     );
   });
 
-  function mockUnassignedRenditionRow() {
+  function mockUnassignedRenditionRow(overrides: Partial<RenditionInboxRow> = {}) {
     vi.mocked(useRenditionsInbox).mockReturnValue({
       renditions: [
         makeRendition({
+          ...overrides,
           settlement_request_id: "settlement-1",
           giof_work: {
             requestId: "settlement-1",
@@ -320,6 +321,19 @@ describe("RenditionsInboxPage", () => {
       refetch: vi.fn().mockResolvedValue(undefined),
     });
   }
+
+  it("names the selected work by the rendition code, not the advance code, when a Gestor assigns it", async () => {
+    mockUnassignedRenditionRow({ request_code: "SOL-ANTICIPO", settlement_request_code: "SOL-RENDICION" });
+    const user = userEvent.setup();
+    render(<RenditionsInboxPage />);
+
+    await user.click(screen.getByRole("checkbox", { name: /^Seleccionar .* para asignar$/ }));
+    await user.click(screen.getByRole("button", { name: "Asignarme seleccionados" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Asignarme trabajo seleccionado" });
+    expect(within(dialog).getByText("SOL-RENDICION")).toBeInTheDocument();
+    expect(within(dialog).queryByText("SOL-ANTICIPO")).not.toBeInTheDocument();
+  });
 
   it("lets a Gestor assign the selected renditions to themselves", async () => {
     mockUnassignedRenditionRow();
