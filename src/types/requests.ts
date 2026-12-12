@@ -1731,6 +1731,8 @@ export interface RequestsListResponse {
   total: number;
   page: number;
   limit: number;
+  /** Matching requests per status without the status filter; only with with_status_counts. */
+  status_counts?: Partial<Record<RequestStatus, number>>;
 }
 
 export interface RequestReviewFilters {
@@ -1781,6 +1783,8 @@ export interface RequestsListFilters {
   scope?: "mine" | "review" | "history";
   work_scope?: GiofWorkScope;
   assignee_id?: string;
+  /** Asks the backend for status_counts too. */
+  with_status_counts?: boolean;
 }
 
 export interface PaymentQueueFilters {

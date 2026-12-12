@@ -343,18 +343,33 @@ describe("RequestsPage", () => {
       const mine = [
         makeRequest({ id: "obs", request_code: "SOL-OBS", status: REQUEST_STATUS.OBSERVED }),
         makeRequest({ id: "sub", status: REQUEST_STATUS.SUBMITTED }),
-        makeRequest({ id: "apr", status: REQUEST_STATUS.APPROVED }),
         makeRequest({ id: "dr1", status: REQUEST_STATUS.DRAFT }),
-        makeRequest({ id: "dr2", status: REQUEST_STATUS.DRAFT }),
-        makeRequest({ id: "paid", status: REQUEST_STATUS.PAID }),
       ];
-      useRequestsMock.mockImplementation(() => ({
-        requests: mine,
-        total: mine.length,
-        isLoading: false,
-        error: null,
-        refetch: vi.fn(),
-      }));
+      useRequestsMock.mockImplementation((filters: RequestsListFilters) =>
+        filters.statuses?.join() === REQUEST_STATUS.OBSERVED && filters.limit === 1
+          ? {
+              requests: [mine[0]],
+              total: 1,
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            }
+          : {
+              requests: mine,
+              total: mine.length,
+              // The backend counts every matching request, not only the loaded page.
+              statusCounts: {
+                [REQUEST_STATUS.OBSERVED]: 1,
+                [REQUEST_STATUS.SUBMITTED]: 1,
+                [REQUEST_STATUS.APPROVED]: 1,
+                [REQUEST_STATUS.DRAFT]: 7,
+                [REQUEST_STATUS.PAID]: 1,
+              },
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            },
+      );
     }
 
     it("groups my requests by what I have to do, with a count per tab", () => {
@@ -364,11 +379,15 @@ describe("RequestsPage", () => {
       render(<RequestsPage />);
 
       const tabs = screen.getByRole("tablist", { name: "Qué tienes que hacer" });
-      expect(within(tabs).getByRole("tab", { name: "Todas 6" })).toHaveAttribute("aria-selected", "true");
+      expect(within(tabs).getByRole("tab", { name: "Todas 11" })).toHaveAttribute("aria-selected", "true");
       expect(within(tabs).getByRole("tab", { name: "Por corregir 1" })).toBeInTheDocument();
       expect(within(tabs).getByRole("tab", { name: "En curso 2" })).toBeInTheDocument();
-      expect(within(tabs).getByRole("tab", { name: "Borradores 2" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Borradores 7" })).toBeInTheDocument();
       expect(within(tabs).getByRole("tab", { name: "Cerradas 1" })).toBeInTheDocument();
+      expect(useRequestsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "mine", with_status_counts: true }),
+        expect.anything(),
+      );
     });
 
     it("filters the list by the statuses of the chosen tab and keeps it in the URL", async () => {

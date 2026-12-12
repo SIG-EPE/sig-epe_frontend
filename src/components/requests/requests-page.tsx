@@ -461,6 +461,8 @@ export function RequestsPage() {
       page,
       limit,
       search: serverSearch,
+      // Tab and summary counts come from the backend, over every matching request.
+      with_status_counts: !isReviewInbox,
       status: isUnsupportedQueue || mineView.statuses ? undefined : status,
       statuses: isUnsupportedQueue
         ? undefined
@@ -490,20 +492,13 @@ export function RequestsPage() {
       enabled: !isReviewInbox,
     },
   );
-  const { requests: summaryRequests } = useRequests(
-    {
-      page: 1,
-      limit: 100,
-      search: serverSearch,
-      scope: requestScope,
-      work_scope: isReviewInbox && isGiofOperational ? workScope : undefined,
-      assignee_id:
-        isReviewInbox && canManageAssignments ? workAssigneeId : undefined,
-    },
+  // Only for the notice: how many requests wait for my correction, and the first one.
+  const toFixResource = useRequests(
+    { page: 1, limit: 1, scope: requestScope, statuses: [REQUEST_STATUS.OBSERVED] },
     {
       keepPreviousData: false,
       cacheMode: CACHED_RESOURCE_CACHE_MODE.NO_STORE,
-      enabled: !isReviewInbox,
+      enabled: isMine,
     },
   );
   const reviewResource = useRequestReview(reviewFilters, {
@@ -780,21 +775,22 @@ export function RequestsPage() {
     driveSyncStatus,
   ].filter(Boolean).length;
 
-  const requestsToFix = isMine
-    ? summaryRequests.filter((request) => request.status === REQUEST_STATUS.OBSERVED)
-    : [];
+  const toFixCount = isMine ? toFixResource.total : 0;
+  const firstToFix = toFixResource.requests[0];
+  const statusCounts = isReviewInbox ? undefined : legacyResource.statusCounts;
   const mineTabs: InboxTab<MineView>[] = MINE_VIEWS.map((view) => ({
     value: view.value,
     label: view.label,
     tone: view.tone,
-    count: view.statuses
-      ? summaryRequests.filter((request) => view.statuses?.includes(request.status)).length
-      : summaryRequests.length,
+    count: !statusCounts
+      ? undefined
+      : Object.entries(statusCounts)
+          .filter(([status]) => !view.statuses || view.statuses.includes(status as RequestStatus))
+          .reduce((sum, [, count]) => sum + (count ?? 0), 0),
   }));
 
   function getStatusCount(cardStatus: RequestStatus) {
-    return summaryRequests.filter((request) => request.status === cardStatus)
-      .length;
+    return statusCounts?.[cardStatus] ?? 0;
   }
 
   return (
@@ -904,30 +900,30 @@ export function RequestsPage() {
         />
       )}
 
-      {requestsToFix.length > 0 && (
+      {toFixCount > 0 && (
         <section
           aria-label="Solicitudes por corregir"
           className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950"
         >
           <p className="text-sm">
             <strong>
-              {requestsToFix.length === 1
+              {toFixCount === 1
                 ? "Tienes 1 solicitud por corregir."
-                : `Tienes ${requestsToFix.length} solicitudes por corregir.`}
+                : `Tienes ${toFixCount} solicitudes por corregir.`}
             </strong>{" "}
-            {requestsToFix.length === 1
-              ? `GIOF dejó comentarios en ${requestsToFix[0].request_code ?? "tu solicitud"}.`
+            {toFixCount === 1
+              ? `GIOF dejó comentarios en ${firstToFix?.request_code ?? "tu solicitud"}.`
               : "GIOF dejó comentarios en cada una."}
           </p>
           <Button
             size="sm"
             onClick={() =>
-              requestsToFix.length === 1
-                ? router.push(`${ROUTES.REQUESTS}/${requestsToFix[0].id}`)
+              toFixCount === 1 && firstToFix
+                ? router.push(`${ROUTES.REQUESTS}/${firstToFix.id}`)
                 : setMineView("to_fix")
             }
           >
-            {requestsToFix.length === 1 ? "Corregir ahora" : "Ver las solicitudes por corregir"}
+            {toFixCount === 1 ? "Corregir ahora" : "Ver las solicitudes por corregir"}
           </Button>
         </section>
       )}

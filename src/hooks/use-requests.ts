@@ -175,6 +175,7 @@ export function getRequestsPath(filters?: RequestsListFilters): string {
   appendIfPresent(params, "scope", filters?.scope);
   appendIfPresent(params, "work_scope", filters?.work_scope);
   appendIfPresent(params, "assignee_id", filters?.assignee_id);
+  if (filters?.with_status_counts) params.set("with_status_counts", "true");
   const query = params.toString();
   return `/requests${query ? `?${query}` : ""}`;
 }
@@ -363,6 +364,7 @@ export function useRequests(
     total: data?.total ?? 0,
     page: data?.page ?? pageFilter ?? 1,
     limit: data?.limit ?? limitFilter ?? 20,
+    statusCounts: data?.status_counts,
     isLoading: resource.isLoading,
     isInitialLoading: resource.isInitialLoading,
     isRefreshing: resource.isRefreshing,
