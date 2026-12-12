@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { InboxTabs } from "@/components/inbox/inbox-tabs";
@@ -32,15 +33,28 @@ describe("InboxTabs", () => {
     expect(onChange).toHaveBeenCalledWith("pending_data");
   });
 
-  it("moves between views with the arrow keys", async () => {
+  it("moves between views with the arrow keys and wraps at the ends", async () => {
     const onChange = vi.fn();
     render(<InboxTabs label="Vista de pagos" tabs={tabs} value="approved" onChange={onChange} />);
 
     screen.getByRole("tab", { name: "Pendientes 5" }).focus();
-    await userEvent.keyboard("{ArrowRight}");
     await userEvent.keyboard("{ArrowLeft}");
 
-    expect(onChange).toHaveBeenNthCalledWith(1, "paid");
-    expect(onChange).toHaveBeenNthCalledWith(2, "rejected");
+    expect(onChange).toHaveBeenCalledWith("rejected");
+  });
+
+  it("keeps focus on the selected view so the arrow keys keep moving", async () => {
+    function Controlled() {
+      const [value, setValue] = useState("approved");
+      return <InboxTabs label="Vista de pagos" tabs={tabs} value={value} onChange={setValue} />;
+    }
+    render(<Controlled />);
+
+    screen.getByRole("tab", { name: "Pendientes 5" }).focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+
+    const current = screen.getByRole("tab", { name: "Datos pendientes 10" });
+    expect(current).toHaveAttribute("aria-selected", "true");
+    expect(current).toHaveFocus();
   });
 });

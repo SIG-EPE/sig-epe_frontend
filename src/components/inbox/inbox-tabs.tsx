@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -28,6 +28,8 @@ const COUNT_TONE: Record<InboxTabTone, string> = {
 
 /** Views of an inbox: an underlined tab bar whose counts say how much work each view holds. */
 export function InboxTabs<T extends string>({ label, tabs, value, onChange }: InboxTabsProps<T>) {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+
   function select(next: T) {
     if (next !== value) onChange(next);
   }
@@ -36,8 +38,10 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
     const step = event.key === "ArrowRight" ? 1 : -1;
-    const next = tabs[(index + step + tabs.length) % tabs.length];
-    select(next.value);
+    const nextIndex = (index + step + tabs.length) % tabs.length;
+    // Roving tabindex: focus follows the selection, or the next arrow starts from a stale tab.
+    buttons.current[nextIndex]?.focus();
+    select(tabs[nextIndex].value);
   }
 
   return (
@@ -47,6 +51,9 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange }: In
         return (
           <button
             key={tab.value}
+            ref={(node) => {
+              buttons.current[index] = node;
+            }}
             type="button"
             role="tab"
             aria-selected={active}

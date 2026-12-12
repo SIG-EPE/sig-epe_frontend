@@ -1167,6 +1167,35 @@ describe("payment pending queue action", () => {
     ).toBeInTheDocument();
   });
 
+  it("says how many payments are missing an exchange rate when the soles total is partial", () => {
+    mocks.usePaymentQueue.mockReturnValue({
+      requests: [],
+      total: 3,
+      page: 1,
+      limit: 20,
+      summary: {
+        count: 3,
+        payable_amount_by_currency: { PEN: "270.00", USD: "10.00" },
+        accounting_amount_pen: "270.00",
+        totals_complete: false,
+        unresolved_count: 1,
+      },
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<PaymentQueuePage />);
+
+    const summary = screen.getByRole("region", { name: "Resumen" });
+    expect(
+      within(summary).getByText(
+        "1 pago sin tipo de cambio: el equivalente en soles es parcial.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("reinicia página al cambiar filtros, limpia chips y recupera una URL inválida", async () => {
     currentQuery = "tab=paid&page=4&search=REXAN";
     const user = userEvent.setup();

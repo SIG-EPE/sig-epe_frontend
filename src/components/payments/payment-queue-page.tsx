@@ -183,6 +183,12 @@ const PAYMENT_VIEW_TABS: InboxTab<PaymentQueueTab>[] = [
 const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
 
 /** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
+/** unresolved_count counts payments still waiting on an exchange rate, not rates. */
+function formatPendingRateCount(count: number | null | undefined): string {
+  if (count === undefined || count === null) return "Hay pagos sin tipo de cambio";
+  return count === 1 ? "1 pago sin tipo de cambio" : `${count} pagos sin tipo de cambio`;
+}
+
 function buildPaymentSummaryItems(
   tab: PaymentQueueTab,
   summary: PaymentQueueSummary | null | undefined,
@@ -1006,7 +1012,7 @@ export function PaymentQueuePage() {
         warning={
           activeQueue.summary?.accounting_amount_pen !== undefined &&
           !activeQueue.summary.totals_complete
-            ? `Faltan ${activeQueue.summary.unresolved_count ?? "—"} tipos de cambio: el equivalente en soles es parcial.`
+            ? `${formatPendingRateCount(activeQueue.summary.unresolved_count)}: el equivalente en soles es parcial.`
             : undefined
         }
       />
