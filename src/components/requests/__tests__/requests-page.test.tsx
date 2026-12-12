@@ -317,7 +317,7 @@ describe("RequestsPage", () => {
     expect(screen.getByRole("menuitem", { name: "Gestionar documentos extra" })).toHaveAttribute("href", expect.stringContaining("context=operational&manageExtra=1"));
   });
 
-  it("does not call the results a tab panel when no tab bar is shown", () => {
+  it("does not call the results a tab panel when an unsupported review URL hides the tabs", () => {
     currentQuery = "scope=review&unknown_filter=1";
     authUser = makeUser("GIOF_MANAGER");
 
