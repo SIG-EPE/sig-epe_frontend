@@ -12,9 +12,10 @@ interface StatusBadgeProps {
   status: RequestStatus;
   context?: RequestStatusLabelContext | null;
   surface?: RequestStatusSurface;
+  className?: string;
 }
 
-export function StatusBadge({ status, context, surface = REQUEST_STATUS_SURFACE.DETAIL }: StatusBadgeProps) {
+export function StatusBadge({ status, context, surface = REQUEST_STATUS_SURFACE.DETAIL, className }: StatusBadgeProps) {
   const effectiveSurface = surface === REQUEST_STATUS_SURFACE.DETAIL
     && context?.request_type === "ADVANCE_SETTLEMENT"
     ? REQUEST_STATUS_SURFACE.RENDITION_LIFECYCLE
@@ -45,6 +46,7 @@ export function StatusBadge({ status, context, surface = REQUEST_STATUS_SURFACE.
         status === REQUEST_STATUS.PAID && "border-purple-300 bg-purple-50 text-purple-700",
         status === REQUEST_STATUS.CLOSED && "border-zinc-400 bg-zinc-100 text-zinc-800",
         status === REQUEST_STATUS.VOIDED && "border-zinc-300 bg-zinc-50 text-zinc-700",
+        className,
       )}
       aria-label={`${domainLabel}: ${label}`}
     >
