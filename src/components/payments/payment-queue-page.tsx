@@ -87,7 +87,7 @@ import {
   BULK_PAYMENT_RESULT_STATUS,
   type MarkPaidItemResult,
 } from "@/types/requests";
-import { getExactPayablePrincipal } from "@/lib/payment-fx";
+import { formatExactMoney, getExactPayablePrincipal } from "@/lib/payment-fx";
 import { invalidateRequestDomain } from "@/lib/query-tags";
 import { readRecoveryDetails } from "@/lib/bounded-recovery-reader";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
@@ -167,6 +167,12 @@ function getPaymentCompletionOperationalContext(
     assignmentVersion: work.assignmentVersion,
     pool: GIOF_WORK_POOL.PAYMENT,
   };
+}
+
+function getSummaryAmountTitle(tab: string): string {
+  if (tab === PAYMENT_QUEUE_TAB.REJECTED) return "Monto no pagado";
+  if (tab === PAYMENT_QUEUE_TAB.APPROVED) return "Monto por pagar";
+  return "Monto pagado";
 }
 
 export function PaymentQueuePage() {
@@ -845,8 +851,9 @@ export function PaymentQueuePage() {
 
   function replacePaymentUrl(params: URLSearchParams): void {
     const query = params.toString();
-    if (query) router.replace(`/payments?${query}`);
-    else router.replace("/payments");
+    // Switching tabs or filters keeps the reader where they are on the page.
+    if (query) router.replace(`/payments?${query}`, { scroll: false });
+    else router.replace("/payments", { scroll: false });
   }
 
   function changeFilters(patch: Partial<PaymentQueueUrlFilters>): void {
@@ -889,12 +896,6 @@ export function PaymentQueuePage() {
           Gestiona solicitudes en proceso de pago y consulta el historial
           pagado.
         </p>
-        {canManagePayments ? (
-          <p className="mt-1 text-sm text-muted-foreground">
-            El pago individual registra por separado la fecha efectiva, la fecha
-            de destino y el momento de clasificación en SIG-EPE.
-          </p>
-        ) : null}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -913,14 +914,9 @@ export function PaymentQueuePage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>
-              {tab === PAYMENT_QUEUE_TAB.REJECTED
-                ? "Monto no pagado"
-                : "Monto pagable filtrado"}
-            </CardTitle>
+            <CardTitle>{getSummaryAmountTitle(tab)}</CardTitle>
             <CardDescription>
-              Saldo de rendición elegible o monto normal, agregado por moneda en
-              servidor
+              Total por moneda de los resultados filtrados
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-4">
@@ -928,10 +924,7 @@ export function PaymentQueuePage() {
               activeQueue.summary?.payable_amount_by_currency ?? {},
             ).map(([currency, amount]) => (
               <p key={currency} className="text-2xl font-bold">
-                <span className="text-sm font-medium text-muted-foreground">
-                  {currency}
-                </span>{" "}
-                {amount}
+                {formatExactMoney(amount, currency)}
               </p>
             ))}
             {Object.keys(activeQueue.summary?.payable_amount_by_currency ?? {})
@@ -941,11 +934,11 @@ export function PaymentQueuePage() {
           </CardContent>
           {activeQueue.summary?.accounting_amount_pen !== undefined ? (
             <CardContent className="text-sm text-muted-foreground">
-              Subtotal contable conocido PEN:{" "}
-              {activeQueue.summary.accounting_amount_pen}.{" "}
+              Equivalente en soles:{" "}
+              {formatExactMoney(activeQueue.summary.accounting_amount_pen, "PEN")}
               {activeQueue.summary.totals_complete
-                ? "Valoración disponible para todos los resultados."
-                : `Valoración incompleta: ${activeQueue.summary.unresolved_count ?? "—"} sin resolver.`}
+                ? "."
+                : ` (faltan ${activeQueue.summary.unresolved_count ?? "—"} con tipo de cambio pendiente).`}
             </CardContent>
           ) : null}
         </Card>

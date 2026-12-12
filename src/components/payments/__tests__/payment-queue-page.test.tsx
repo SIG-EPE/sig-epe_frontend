@@ -538,8 +538,7 @@ describe("payment pending queue action", () => {
 
     await user.click(screen.getByTestId("payment-filter-pending-data"));
     expect(replaceMock).toHaveBeenLastCalledWith(
-      "/payments?tab=pending-data&work_scope=all",
-    );
+      "/payments?tab=pending-data&work_scope=all", { scroll: false });
     rerender(<PaymentQueuePage />);
     expect(mocks.usePaymentQueue).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -551,8 +550,7 @@ describe("payment pending queue action", () => {
 
     await user.click(screen.getByTestId("payment-filter-rejected"));
     expect(replaceMock).toHaveBeenLastCalledWith(
-      "/payments?tab=rejected&work_scope=all",
-    );
+      "/payments?tab=rejected&work_scope=all", { scroll: false });
     rerender(<PaymentQueuePage />);
     expect(mocks.usePaymentQueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: REQUEST_STATUS.REJECTED }),
@@ -1149,7 +1147,8 @@ describe("payment pending queue action", () => {
       }),
       expect.anything(),
     );
-    expect(screen.getByText("270.00")).toBeInTheDocument();
+    expect(screen.getByText("PEN 270.00")).toBeInTheDocument();
+    expect(screen.getByText("Monto pagado")).toBeInTheDocument();
     expect(screen.getByText("2 resultados filtrados")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Quitar filtro Búsqueda: REXAN" }),
@@ -1165,8 +1164,7 @@ describe("payment pending queue action", () => {
       screen.getByRole("button", { name: "Quitar filtro Búsqueda: REXAN" }),
     );
     expect(replaceMock).toHaveBeenLastCalledWith(
-      "/payments?tab=paid&work_scope=all",
-    );
+      "/payments?tab=paid&work_scope=all", { scroll: false });
 
     currentQuery = "tab=paid&status=VOIDED";
     rerender(<PaymentQueuePage />);
@@ -1180,7 +1178,7 @@ describe("payment pending queue action", () => {
     await user.click(
       screen.getByRole("button", { name: "Restablecer filtros" }),
     );
-    expect(replaceMock).toHaveBeenLastCalledWith("/payments?work_scope=all");
+    expect(replaceMock).toHaveBeenLastCalledWith("/payments?work_scope=all", { scroll: false });
   });
 
   it("muestra USD original y PEN almacenado mensual, incluso cierre tardío y lista sin pago", () => {
@@ -2354,7 +2352,7 @@ describe("payment pending queue action", () => {
       );
     }
     expect(screen.getAllByTestId("payment-row-checkbox")).toHaveLength(51);
-    expect(screen.getByText("Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. 50)")).toBeInTheDocument();
+    expect(screen.getByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela.")).toBeInTheDocument();
   });
 
   it.each([

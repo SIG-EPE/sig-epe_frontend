@@ -154,7 +154,7 @@ export function RenditionsFilters({
     ? "Cargando rendiciones"
     : isRefreshing
       ? `Actualizando ${count} rendiciones`
-      : `${count} resultados filtrados`;
+      : `${count} ${count === 1 ? "resultado filtrado" : "resultados filtrados"}`;
 
   return (
     <section

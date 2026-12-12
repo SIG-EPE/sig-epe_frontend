@@ -257,7 +257,7 @@ export function PaymentQueueTable({
     <div>
       {(effectiveBulkAssignmentMode && onToggleAllAssignments) || onToggleRequest ? (
         <p className="mb-2 text-xs text-muted-foreground">
-          Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. {maxSelectedRequests})
+          «Asignar» elige trabajos para repartir. «Pagar» marca hasta {maxSelectedRequests} transferencias ya realizadas; para pagar una solicitud, primero asígnatela.
         </p>
       ) : null}
       <Table containerClassName={TABLE_BOUNDED_SCROLL_CONTAINER}>
@@ -305,9 +305,9 @@ export function PaymentQueueTable({
             <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-25")}>Código</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>Tipo</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>A nombre de</TableHead>
-            <TableHead className={TABLE_STICKY_HEAD}>Área</TableHead>
             <TableHead className={cn(TABLE_STICKY_HEAD, "text-right")}>Monto</TableHead>
             <TableHead className={TABLE_STICKY_HEAD}>Fechas / estado</TableHead>
+            <TableHead className={TABLE_STICKY_HEAD}>Área</TableHead>
             <TableHead className={cn(TABLE_STICKY_HEAD, "min-w-40")}>
               Asignación
             </TableHead>
@@ -482,7 +482,7 @@ export function PaymentQueueTable({
                   <TableCell className="whitespace-nowrap">
                     {REQUEST_TYPE_LABELS[request.request_type]}
                   </TableCell>
-                  <TableCell className="max-w-xs">
+                  <TableCell className="max-w-64">
                     <div className="flex flex-col gap-1">
                       <span className="truncate font-medium">
                         {registeredParty}
@@ -495,10 +495,7 @@ export function PaymentQueueTable({
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="max-w-xs truncate">
-                    {areaSummary}
-                  </TableCell>
-                  <TableCell className="text-right font-medium">
+                  <TableCell className="min-w-36 text-right font-medium">
                     <div className="flex flex-col gap-1">
                       <span>
                         {formatExactMoney(
@@ -506,16 +503,16 @@ export function PaymentQueueTable({
                           request.currency ?? "Moneda sin resolver",
                         )}
                       </span>
-                      <span className="text-xs font-normal text-muted-foreground">
-                        Principal original de solicitud
-                      </span>
-                      <PaymentValuation
-                        request={request}
-                        monthlyReference={request.payment?.monthly_fx_reference}
-                        valuation={
-                          request.payment?.valuation ?? request.valuation
-                        }
-                      />
+                      {/* A PEN amount needs no valuation: it would only repeat itself. */}
+                      {request.currency !== "PEN" ? (
+                        <PaymentValuation
+                          request={request}
+                          monthlyReference={request.payment?.monthly_fx_reference}
+                          valuation={
+                            request.payment?.valuation ?? request.valuation
+                          }
+                        />
+                      ) : null}
                       {isRexanExcessRequest(request) && (
                         <span className="text-xs font-normal text-muted-foreground">
                           Saldo de rendición
@@ -523,7 +520,7 @@ export function PaymentQueueTable({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="min-w-44">
                     <div className="flex flex-col gap-1">
                       {request.status === REQUEST_STATUS.PAID ? (
                         <>
@@ -622,6 +619,9 @@ export function PaymentQueueTable({
                       ) : null}
                     </div>
                   </TableCell>
+                  <TableCell className="max-w-48 truncate" title={areaSummary}>
+                    {areaSummary}
+                  </TableCell>
                   <TableCell>
                     <div className="flex min-w-36 items-start gap-2">
                       <GiofWorkStatus
@@ -647,7 +647,9 @@ export function PaymentQueueTable({
                       {onRejectBankPayment && canRejectBankPayment(request, roleCode) ? (
                         <Button
                           size="sm"
-                          variant="destructive"
+                          variant="outline"
+                          // A registered payment is rarely rejected: the action stays available without leading the row.
+                          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
                           onClick={() => onRejectBankPayment(request)}
                         >
                           Rechazar por el banco

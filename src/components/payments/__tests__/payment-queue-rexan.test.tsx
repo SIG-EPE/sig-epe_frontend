@@ -520,7 +520,7 @@ describe("REXAN payment queue and modal", () => {
     expect(assignmentSelectAll).toHaveClass("size-4");
     expect(assignmentSelectAll.closest("label")).toHaveClass("size-8");
     expect(
-      screen.getByText("Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. 50)"),
+      screen.getByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela."),
     ).toBeInTheDocument();
     for (const control of screen.getAllByRole("checkbox")) {
       expect(control.tagName).toBe("INPUT");
@@ -602,7 +602,7 @@ describe("REXAN payment queue and modal", () => {
     expect(cells[0]).toHaveClass("sticky", "left-0", "w-16", "min-w-16", "text-center");
     expect(cells[1]).toHaveClass("w-16", "min-w-16", "text-center");
     expect(cells[1]).not.toHaveClass("sticky");
-    expect(screen.getAllByText("Asignar selecciona trabajos; Pagar confirma transferencias realizadas (máx. 50)")).toHaveLength(1);
+    expect(screen.getAllByText("«Asignar» elige trabajos para repartir. «Pagar» marca hasta 50 transferencias ya realizadas; para pagar una solicitud, primero asígnatela.")).toHaveLength(1);
     expect(screen.queryByText("Seleccionar pagos (máx. 50)")).not.toBeInTheDocument();
     expect(screen.queryByText("Seleccionar trabajos asignables visibles")).not.toBeInTheDocument();
 

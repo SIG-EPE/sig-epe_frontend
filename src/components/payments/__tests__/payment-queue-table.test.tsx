@@ -206,3 +206,20 @@ describe("Solo lectura badge in the payment queue", () => {
     expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
   });
 });
+
+describe("Amount cell", () => {
+  it("shows a PEN amount alone, without repeating it as an accounting valuation", () => {
+    renderQueue([makeRequest({ currency: REQUEST_CURRENCY.PEN, requested_amount: 2800 })]);
+
+    expect(screen.getByText("PEN 2,800.00")).toBeInTheDocument();
+    expect(screen.queryByText(/Valoración contable/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Principal original de solicitud")).not.toBeInTheDocument();
+  });
+
+  it("keeps the accounting valuation for a USD amount", () => {
+    renderQueue([makeRequest({ currency: REQUEST_CURRENCY.USD, requested_amount: 160 })]);
+
+    expect(screen.getByText("USD 160.00")).toBeInTheDocument();
+    expect(screen.getByText(/Valoración contable/)).toBeInTheDocument();
+  });
+});

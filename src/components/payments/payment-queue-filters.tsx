@@ -250,7 +250,7 @@ export function PaymentQueueFilters({
     ? "Cargando pagos"
     : isRefreshing
       ? `Actualizando ${count} pagos`
-      : `${count} resultados filtrados`;
+      : `${count} ${count === 1 ? "resultado filtrado" : "resultados filtrados"}`;
 
   return (
     <section
