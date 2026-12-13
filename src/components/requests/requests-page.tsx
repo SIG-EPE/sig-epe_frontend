@@ -541,7 +541,15 @@ export function RequestsPage() {
     ? requests
     : sortRequestsForList(requests, sort);
   const displayedTotal = total;
-  const totalPages = Math.max(1, Math.ceil(displayedTotal / limit));
+  // A page change reloads without the previous data (total 0), so the pager keeps
+  // the last total of the same query; any other change starts over.
+  const pagerQueryKey = (() => {
+    const params = new URLSearchParams(searchParamsSignature);
+    params.delete("page");
+    return params.toString();
+  })();
+  const pagerTotal = useLastDefined(isLoading ? undefined : displayedTotal, pagerQueryKey) ?? 0;
+  const totalPages = Math.max(1, Math.ceil(pagerTotal / limit));
   const bulkAssignmentMode = isGiofReviewInbox
     ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
     : undefined;
@@ -821,7 +829,14 @@ export function RequestsPage() {
         : {};
 
   function getStatusCount(cardStatus: RequestStatus) {
-    return statusCounts?.[cardStatus] ?? 0;
+    // Until the counts arrive a dash, not a 0 that reads as a real figure.
+    return statusCounts ? String(statusCounts[cardStatus] ?? 0) : "—";
+  }
+
+  function goToPage(nextPage: number) {
+    // The review inbox writes its canonical query, which keeps the other filters.
+    if (isReviewInbox) updateReviewFilters({ page: nextPage });
+    else replaceQuery({ page: nextPage });
   }
 
   return (
@@ -964,7 +979,7 @@ export function RequestsPage() {
             { label: "Solicitudes", value: String(displayedTotal), hint: "con los filtros aplicados" },
             ...REQUEST_STATUS_SUMMARY_CARDS.filter((card) =>
               HISTORY_SUMMARY_STATUSES.includes(card.value),
-            ).map((card) => ({ label: card.label, value: String(getStatusCount(card.value)) })),
+            ).map((card) => ({ label: card.label, value: getStatusCount(card.value) })),
           ]}
         />
       )}
@@ -1509,7 +1524,7 @@ export function RequestsPage() {
               <p className="text-sm text-muted-foreground">
                 {!isLoading && displayedRequests.length > 0
                   ? `Mostrando ${(page - 1) * limit + 1}–${(page - 1) * limit + displayedRequests.length} de ${displayedTotal} solicitudes.`
-                  : `${displayedTotal} solicitudes.`}
+                  : `Cargando la página ${page} de ${totalPages}…`}
               </p>
               <div className="flex gap-2">
                 <Button
@@ -1517,7 +1532,7 @@ export function RequestsPage() {
                   size="sm"
                   variant="outline"
                   disabled={page <= 1 || isLoading}
-                  onClick={() => replaceQuery({ page: Math.max(1, page - 1) })}
+                  onClick={() => goToPage(Math.max(1, page - 1))}
                 >
                   Anterior
                 </Button>
@@ -1526,7 +1541,7 @@ export function RequestsPage() {
                   size="sm"
                   variant="outline"
                   disabled={page >= totalPages || isLoading}
-                  onClick={() => replaceQuery({ page: Math.min(totalPages, page + 1) })}
+                  onClick={() => goToPage(Math.min(totalPages, page + 1))}
                 >
                   Siguiente
                 </Button>

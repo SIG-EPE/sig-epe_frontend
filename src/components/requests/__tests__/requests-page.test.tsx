@@ -501,6 +501,29 @@ describe("RequestsPage", () => {
       expect(replaceMock).toHaveBeenLastCalledWith("/requests?page=2");
     });
 
+    it("keeps the pager on screen, without moving, while the next page loads", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 20 }, (_, index) =>
+          makeRequest({ id: `k${index}`, status: REQUEST_STATUS.SUBMITTED }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+      const { rerender } = render(<RequestsPage />);
+
+      // The next page reloads without its previous data: no rows and a total of 0.
+      currentQuery = "page=2";
+      useRequestsMock.mockReturnValue({ requests: [], total: 0, isLoading: true, error: null, refetch: vi.fn() });
+      rerender(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Anterior" })).toBeDisabled();
+      expect(within(pager).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+    });
+
     it("goes back a page from the last page, which cannot go further", async () => {
       const user = userEvent.setup();
       currentQuery = "view=closed&page=3";
@@ -1074,6 +1097,16 @@ describe("RequestsPage", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("En gestión de pago")).not.toBeInTheDocument();
     expect(screen.getByTestId("requests-status-filter")).toBeInTheDocument();
+  });
+
+  it("shows a dash in the Historial summary until the status counts arrive", () => {
+    currentQuery = "scope=history";
+
+    render(<RequestsPage />);
+
+    const card = screen.getByText("Enviadas a revisión").parentElement;
+    expect(card).toHaveTextContent("—");
+    expect(card).not.toHaveTextContent(/\b0\b/);
   });
 
   it("muestra quién creó un reembolso sin usar el beneficiario como responsable", () => {

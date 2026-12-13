@@ -109,10 +109,12 @@ export function InboxTabs<T extends string>({ label, tabs, value, onChange, pane
  * the active tab is the whole tab pattern.
  */
 export function inboxTabPanelProps<T extends string>(id: string, tabs: InboxTab<T>[], value: T) {
-  const active = tabs.find((tab) => tab.value === value) ?? tabs[0];
+  const active = tabs.find((tab) => tab.value === value);
+  // A filter no tab stands for (a status picked elsewhere) selects no tab, so the
+  // panel is not named after one.
   return {
     role: "tabpanel" as const,
     id,
-    "aria-labelledby": active ? tabId(id, active.value) : undefined,
+    ...(active ? { "aria-labelledby": tabId(id, active.value) } : {}),
   };
 }

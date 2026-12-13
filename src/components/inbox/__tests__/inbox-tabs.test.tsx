@@ -45,6 +45,10 @@ describe("InboxTabs", () => {
     expect(screen.getByRole("tab", { name: "Historial pagado 36" })).toHaveAttribute("tabindex", "-1");
   });
 
+  it("does not name the panel after a tab when the value matches no tab", () => {
+    expect(inboxTabPanelProps("results", tabs, "draft")).toEqual({ role: "tabpanel", id: "results" });
+  });
+
   it("asks to change the view when another tab is clicked, and not for the active one", async () => {
     const onChange = vi.fn();
     render(<InboxTabs label="Vista de pagos" tabs={tabs} value="approved" onChange={onChange} />);
