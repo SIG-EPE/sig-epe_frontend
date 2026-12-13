@@ -2585,7 +2585,7 @@ describe("payment-only Excel action", () => {
       render(<PaymentQueuePage />);
       const pageHeader = screen.getByRole("heading", { level: 1, name: "Cola de Pagos" }).closest("header");
       expect(pageHeader).toContainElement(screen.getByRole("button", { name: "Exportar Excel" }));
-      expect(pageHeader).toHaveTextContent("Las cuatro vistas, con los filtros aplicados");
+      expect(pageHeader).toHaveTextContent("La vista actual, con los filtros aplicados");
       expect(pageHeader).not.toContainElement(screen.getByRole("tablist", { name: "Vista de pagos" }));
       await user.click(screen.getByRole("button", { name: "Exportar Excel" }));
       expect(downloadPaymentQueueExport).toHaveBeenCalledOnce();
@@ -2623,7 +2623,7 @@ describe("payment-only Excel action", () => {
 
   it("explains the complete workbook scope when the payment export is ready", () => {
     render(<PaymentQueuePage />);
-    expect(screen.getByText("Las cuatro vistas, con los filtros aplicados")).toBeInTheDocument();
+    expect(screen.getByText("La vista actual, con los filtros aplicados")).toBeInTheDocument();
   });
 
   it("exports applied pending-data and manager assignee filters, not draft controls", async () => {
@@ -2731,7 +2731,7 @@ describe("payment Excel demo visibility", () => {
       expect(
         screen.queryByRole("button", { name: "Exportar Excel" }),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("Las cuatro vistas, con los filtros aplicados")).not.toBeInTheDocument();
+      expect(screen.queryByText("La vista actual, con los filtros aplicados")).not.toBeInTheDocument();
       expect(downloadPaymentQueueExport).not.toHaveBeenCalled();
     },
   );

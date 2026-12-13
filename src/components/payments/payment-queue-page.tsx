@@ -1086,7 +1086,7 @@ export function PaymentQueuePage() {
               ) : null}
             </div>
             <span className="text-xs text-muted-foreground">
-              Las cuatro vistas, con los filtros aplicados
+              La vista actual, con los filtros aplicados
             </span>
           </div>
         ) : null}
@@ -1281,7 +1281,7 @@ export function PaymentQueuePage() {
             />
           )}
           {totalPages > 1 ? (
-            <div
+            <nav
               className="mt-4 flex items-center justify-between"
               aria-label="Paginación de pagos"
             >
@@ -1315,7 +1315,7 @@ export function PaymentQueuePage() {
                   Siguiente
                 </Button>
               </div>
-            </div>
+            </nav>
           ) : null}
         </CardContent>
       </Card>
