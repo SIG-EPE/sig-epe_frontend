@@ -14,15 +14,25 @@ import {
   savePaymentQueueExport,
 } from "@/lib/payment-queue-export";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { InboxTabs, inboxTabPanelProps, type InboxTab } from "@/components/inbox/inbox-tabs";
+import { SelectionBar } from "@/components/inbox/selection-bar";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  MAX_SELECTED_ROWS,
+  countRows as countRequests,
+  describeSelection,
+} from "@/components/inbox/selection-copy";
+import {
+  SummaryStrip,
+  type SummaryItem,
+} from "@/components/inbox/summary-strip";
+import type { PaymentQueueSummary, PaymentQueueTabCounts } from "@/types/requests";
 import { usePaymentQueue, useRetryRexanActivation } from "@/hooks/use-requests";
-import { canRejectBankPayment, getApiErrorMessage, getPaymentRexanStatusLabel } from "@/lib/requests";
+import {
+  canRejectBankPayment,
+  getApiErrorMessage,
+  getPaymentRexanStatusLabel,
+} from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import {
   REQUEST_STATUS,
@@ -53,6 +63,7 @@ import {
 } from "@/lib/role-capabilities";
 import {
   GIOF_BULK_ASSIGNMENT_MODE,
+  GIOF_WORK_ASSIGNMENT_STATE,
   GIOF_WORK_POOL,
   GIOF_WORK_SCOPE,
   type GiofWorkScope,
@@ -73,7 +84,7 @@ import {
   type PaymentQueueUrlFilters,
 } from "@/lib/queue-filters/payment";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
-import { PaymentQueueFilters } from "./payment-queue-filters";
+import { PaymentQueueFilters, PaymentQueueSortControl } from "./payment-queue-filters";
 import { api } from "@/lib/api-client";
 import {
   loadBulkMarkPaidRun,
@@ -87,7 +98,7 @@ import {
   BULK_PAYMENT_RESULT_STATUS,
   type MarkPaidItemResult,
 } from "@/types/requests";
-import { getExactPayablePrincipal } from "@/lib/payment-fx";
+import { formatExactMoney, getExactPayablePrincipal } from "@/lib/payment-fx";
 import { invalidateRequestDomain } from "@/lib/query-tags";
 import { readRecoveryDetails } from "@/lib/bounded-recovery-reader";
 import { getQueryCacheAuthNamespace } from "@/lib/query-cache";
@@ -169,6 +180,97 @@ function getPaymentCompletionOperationalContext(
   };
 }
 
+const PAYMENT_VIEW_TABS: (InboxTab<PaymentQueueTab> & {
+  countKey: keyof PaymentQueueTabCounts;
+})[] = [
+  { value: PAYMENT_QUEUE_TAB.APPROVED, label: "Pendientes", countKey: "approved" },
+  { value: PAYMENT_QUEUE_TAB.PAID, label: "Historial pagado", countKey: "paid" },
+  {
+    value: PAYMENT_QUEUE_TAB.PENDING_DATA,
+    label: "Datos pendientes",
+    countKey: "pending_data",
+    tone: "warn",
+  },
+  {
+    value: PAYMENT_QUEUE_TAB.REJECTED,
+    label: "Pagos rechazados",
+    countKey: "rejected",
+    tone: "bad",
+  },
+];
+
+/**
+ * Tabs with the backend counts. The active tab shows the visible total, because its
+ * own filters (such as completeness) are cleared when switching to it. While the
+ * previous tab's response is still shown, its total belongs to that other tab.
+ */
+function buildPaymentViewTabs(
+  active: PaymentQueueTab,
+  summary: PaymentQueueSummary | null | undefined,
+  isPreviousData: boolean,
+): InboxTab<PaymentQueueTab>[] {
+  const counts = summary?.tab_counts;
+  return PAYMENT_VIEW_TABS.map(({ countKey, ...tab }) => ({
+    ...tab,
+    count: !counts
+      ? undefined
+      : tab.value === active && !isPreviousData
+        ? summary.count
+        : counts[countKey],
+  }));
+}
+
+/** The results card is the one panel the view tabs filter. */
+const PAYMENT_RESULTS_PANEL_ID = "payment-queue-results";
+
+const CURRENCY_NAME: Record<string, string> = { PEN: "soles", USD: "dólares" };
+
+/** unresolved_count counts payments still waiting on an exchange rate, not rates. */
+function formatPendingRateCount(count: number | null | undefined): string {
+  if (count === undefined || count === null) return "Hay pagos sin tipo de cambio";
+  return count === 1 ? "1 pago sin tipo de cambio" : `${count} pagos sin tipo de cambio`;
+}
+
+/** Figures of the active view: its count, its amount per currency and the PEN equivalent. */
+function buildPaymentSummaryItems(
+  tab: PaymentQueueTab,
+  summary: PaymentQueueSummary | null | undefined,
+  fallbackCount: number | null,
+): SummaryItem[] {
+  const countLabel =
+    tab === PAYMENT_QUEUE_TAB.APPROVED
+      ? "Por pagar"
+      : tab === PAYMENT_QUEUE_TAB.PENDING_DATA
+        ? "Pagos por completar"
+        : tab === PAYMENT_QUEUE_TAB.REJECTED
+          ? "Pagos rechazados"
+          : "Pagos";
+  const amountPrefix =
+    tab === PAYMENT_QUEUE_TAB.APPROVED
+      ? "En"
+      : tab === PAYMENT_QUEUE_TAB.REJECTED
+        ? "No pagado en"
+        : "Pagado en";
+  const items: SummaryItem[] = [
+    { label: countLabel, value: String(summary?.count ?? fallbackCount ?? "—") },
+  ];
+  const amounts = Object.entries(summary?.payable_amount_by_currency ?? {});
+  for (const [currency, amount] of amounts) {
+    items.push({
+      label: `${amountPrefix} ${CURRENCY_NAME[currency] ?? currency}`,
+      value: formatExactMoney(amount, currency),
+    });
+  }
+  if (amounts.length === 0) items.push({ label: "Monto", value: "—" });
+  if (summary?.accounting_amount_pen !== undefined) {
+    items.push({
+      label: "Equivalente en soles",
+      value: formatExactMoney(summary.accounting_amount_pen, "PEN"),
+    });
+  }
+  return items;
+}
+
 export function PaymentQueuePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -207,10 +309,8 @@ export function PaymentQueuePage() {
   );
   const [completionOperationalContext, setCompletionOperationalContext] =
     useState<PaymentCompletionOperationalContext | null>(null);
-  const [selectedAssignmentIds, setSelectedAssignmentIds] = useState<string[]>(
-    [],
-  );
-  const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
+  // One selection for every bulk action: the actions read which marked rows they apply to.
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [bulkRequests, setBulkRequests] = useState<PaymentRequest[]>([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -290,6 +390,7 @@ export function PaymentQueuePage() {
   const displayedError = activeQueue.error;
   const displayedIsLoading = activeQueue.isLoading;
   const displayedIsRefreshing = activeQueue.isRefreshing;
+  const paymentTabs = buildPaymentViewTabs(tab, activeQueue.summary, activeQueue.isPreviousData === true);
   const displayedTotal = activeQueue.total;
   const displayedLimit = activeQueue.limit || 50;
   const page = activeQueue.page;
@@ -441,6 +542,49 @@ export function PaymentQueuePage() {
           ]
         : [];
     });
+  const canPayRows = canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED;
+  const assignableRowIds = bulkAssignmentMode
+    ? assignmentItems
+        .filter((item) => isGiofBulkSelectable(item.work, bulkAssignmentMode))
+        .map((item) => item.requestId)
+    : [];
+  const payableRowIds = canPayRows
+    ? displayedRequests
+        .filter((request) => isBulkPaymentSelectable(request, user?.id))
+        .map((request) => request.id)
+    : [];
+  const selectedAssignmentIds = selectedRowIds.filter((id) =>
+    assignableRowIds.includes(id),
+  );
+  const selectedPaymentIds = selectedRowIds.filter((id) =>
+    payableRowIds.includes(id),
+  );
+  // A marked id stops counting once no action applies to it (for example after a
+  // refetch), so the count, the cap and the table all read the same rows.
+  const actionableRowIds = new Set([...assignableRowIds, ...payableRowIds]);
+  const markedRowIds = selectedRowIds.filter((id) => actionableRowIds.has(id));
+
+  function markRows(ids: string[]): void {
+    setSelectedRowIds((current) =>
+      [
+        ...new Set([
+          ...current.filter((id) => actionableRowIds.has(id)),
+          ...ids,
+        ]),
+      ].slice(0, MAX_SELECTED_ROWS),
+    );
+  }
+
+  function unmarkRows(ids: string[]): void {
+    const drop = new Set(ids);
+    setSelectedRowIds((current) => current.filter((id) => !drop.has(id)));
+  }
+
+  function toggleRow(requestId: string, checked: boolean): void {
+    if (checked) markRows([requestId]);
+    else unmarkRows([requestId]);
+  }
+
   const selectedAssignmentItems = bulkAssignmentMode
     ? getGiofCurrentPageSelection(
         assignmentItems,
@@ -461,8 +605,7 @@ export function PaymentQueuePage() {
   });
 
   useEffect(() => {
-    setSelectedAssignmentIds([]);
-    setSelectedPaymentIds([]);
+    setSelectedRowIds([]);
   }, [bulkAssignmentMode, resultIdentity, viewIdentity]);
 
   useEffect(() => {
@@ -587,9 +730,7 @@ export function PaymentQueuePage() {
     result: ReviewActionReceipt,
   ): Promise<void> {
     const requestId = result.id;
-    setSelectedPaymentIds((current) =>
-      requestId ? current.filter((id) => id !== requestId) : current,
-    );
+    if (requestId) unmarkRows([requestId]);
     setBulkRequests((current) =>
       requestId ? current.filter((row) => row.id !== requestId) : current,
     );
@@ -845,8 +986,9 @@ export function PaymentQueuePage() {
 
   function replacePaymentUrl(params: URLSearchParams): void {
     const query = params.toString();
-    if (query) router.replace(`/payments?${query}`);
-    else router.replace("/payments");
+    // Switching tabs or filters keeps the reader where they are on the page.
+    if (query) router.replace(`/payments?${query}`, { scroll: false });
+    else router.replace("/payments", { scroll: false });
   }
 
   function changeFilters(patch: Partial<PaymentQueueUrlFilters>): void {
@@ -874,82 +1016,104 @@ export function PaymentQueuePage() {
       !isGiofBulkSelectable(item.work, bulkAssignmentMode)
     )
       return;
-    setSelectedAssignmentIds((current) =>
-      checked
-        ? [...new Set([...current, requestId])].slice(0, 50)
-        : current.filter((id) => id !== requestId),
-    );
+    toggleRow(requestId, checked);
   }
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Cola de Pagos</h1>
-        <p className="text-muted-foreground">
-          Gestiona solicitudes en proceso de pago y consulta el historial
-          pagado.
-        </p>
-        {canManagePayments ? (
-          <p className="mt-1 text-sm text-muted-foreground">
-            El pago individual registra por separado la fecha efectiva, la fecha
-            de destino y el momento de clasificación en SIG-EPE.
-          </p>
-        ) : null}
-      </div>
+  const canSelectRows =
+    Boolean(bulkAssignmentMode) ||
+    (canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED);
+  const selectedRowCount = markedRowIds.length;
+  // Same rows the self-assignment button takes, so its label and the sentence match it.
+  const selfAssignableItems = canSelfAssignPayments
+    ? getGiofCurrentPageSelection(
+        selectedAssignmentItems,
+        selectedAssignmentItems.map((item) => item.requestId),
+        GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF,
+      )
+    : [];
+  const selectionExplanation = describeSelection({
+    marked: selectedRowCount,
+    assignable: canSelfAssignPayments
+      ? selfAssignableItems.length
+      : selectedAssignmentItems.length,
+    reassignable: selectedAssignmentItems.length,
+    payable: selectedPaymentIds.length,
+    takeovers: selfAssignableItems.filter(
+      (item) => item.work.assignmentState === GIOF_WORK_ASSIGNMENT_STATE.OTHER,
+    ).length,
+    toSelf: canSelfAssignPayments,
+    canPay: canPayRows,
+  });
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Resultados</CardTitle>
-            <CardDescription>
-              Resumen exacto de todos los filtros aplicados
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold">
-              {activeQueue.summary?.count ?? displayedTotal}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              {tab === PAYMENT_QUEUE_TAB.REJECTED
-                ? "Monto no pagado"
-                : "Monto pagable filtrado"}
-            </CardTitle>
-            <CardDescription>
-              Saldo de rendición elegible o monto normal, agregado por moneda en
-              servidor
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-4">
-            {Object.entries(
-              activeQueue.summary?.payable_amount_by_currency ?? {},
-            ).map(([currency, amount]) => (
-              <p key={currency} className="text-2xl font-bold">
-                <span className="text-sm font-medium text-muted-foreground">
-                  {currency}
-                </span>{" "}
-                {amount}
-              </p>
-            ))}
-            {Object.keys(activeQueue.summary?.payable_amount_by_currency ?? {})
-              .length === 0 ? (
-              <p className="text-2xl font-bold">—</p>
-            ) : null}
-          </CardContent>
-          {activeQueue.summary?.accounting_amount_pen !== undefined ? (
-            <CardContent className="text-sm text-muted-foreground">
-              Subtotal contable conocido PEN:{" "}
-              {activeQueue.summary.accounting_amount_pen}.{" "}
-              {activeQueue.summary.totals_complete
-                ? "Valoración disponible para todos los resultados."
-                : `Valoración incompleta: ${activeQueue.summary.unresolved_count ?? "—"} sin resolver.`}
-            </CardContent>
-          ) : null}
-        </Card>
-      </div>
+  return (
+    <div data-inbox className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Cola de Pagos</h1>
+          <p className="text-muted-foreground">
+            Transfiere lo aprobado y sigue cada pago hasta cerrarlo.
+          </p>
+        </div>
+        {isPaymentExportReady() && canExportPayment && !hasInvalidUrl ? (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isExportingPayment}
+                aria-busy={isExportingPayment}
+                onClick={() => void exportPaymentExcel()}
+              >
+                {isExportingPayment ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {isExportingPayment ? "Exportando Excel..." : "Exportar Excel"}
+              </Button>
+              {isExportingPayment ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={paymentExportControllerRef.current?.signal.aborted}
+                  onClick={() => paymentExportControllerRef.current?.abort()}
+                >
+                  Cancelar descarga
+                </Button>
+              ) : null}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              La vista actual, con los filtros aplicados
+            </span>
+          </div>
+        ) : null}
+      </header>
+
+      <InboxTabs
+        label="Vista de pagos"
+        tabs={paymentTabs}
+        value={tab}
+        onChange={setTab}
+        panelId={PAYMENT_RESULTS_PANEL_ID}
+      />
+
+      <SummaryStrip
+        items={
+          // Another tab's figures under this tab's labels would mislead: wait for its own.
+          activeQueue.isPreviousData
+            ? buildPaymentSummaryItems(tab, null, null)
+            : buildPaymentSummaryItems(tab, activeQueue.summary, displayedTotal)
+        }
+        warning={
+          activeQueue.summary?.accounting_amount_pen !== undefined &&
+          !activeQueue.summary.totals_complete
+            ? `${formatPendingRateCount(activeQueue.summary.unresolved_count)}: el equivalente en soles es parcial.`
+            : undefined
+        }
+      />
 
       {hasInvalidUrl ? (
         <QueueFilterReset
@@ -980,166 +1144,69 @@ export function PaymentQueuePage() {
         />
       )}
 
-      <Card>
-        <CardHeader className="gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <CardTitle>Solicitudes para pago</CardTitle>
-              <CardDescription>
-                {tab === PAYMENT_QUEUE_TAB.APPROVED
-                  ? "Solicitudes en gestión de transferencia."
-                  : tab === PAYMENT_QUEUE_TAB.PENDING_DATA
-                    ? "Pagos con referencia, constancia o TC final pendiente."
-                    : tab === PAYMENT_QUEUE_TAB.REJECTED
-                      ? "Pagos rechazados después de la aprobación, sin incluir rechazos de revisión."
-                      : "Pagos registrados."}
-              </CardDescription>
-            </div>
-            {isPaymentExportReady() && canExportPayment && !hasInvalidUrl ? (
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isExportingPayment}
-                  aria-busy={isExportingPayment}
-                  onClick={() => void exportPaymentExcel()}
-                >
-                  {isExportingPayment ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isExportingPayment ? "Exportando Excel..." : "Exportar Excel"}
-                </Button>
-                {isExportingPayment ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={paymentExportControllerRef.current?.signal.aborted}
-                    onClick={() => paymentExportControllerRef.current?.abort()}
-                  >
-                    Cancelar descarga
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="min-w-0">
-            <div
-              className="inline-flex flex-wrap rounded-md border p-1"
-              role="group"
-              aria-label="Vista de pagos"
+      <Card className="gap-0 py-0" role="region" aria-label="Resultados de pagos">
+        <CardContent className="px-0" {...inboxTabPanelProps(PAYMENT_RESULTS_PANEL_ID, paymentTabs, tab)}>
+          {canSelectRows ? (
+            <SelectionBar
+              markedCount={selectedRowCount}
+              explanation={selectionExplanation}
+              onClear={() => setSelectedRowIds([])}
+              trailing={
+                <PaymentQueueSortControl
+                  value={urlFilters.sort}
+                  onChange={(sort) => changeFilters({ sort })}
+                />
+              }
             >
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.APPROVED)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.APPROVED &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-approved"
-              >
-                Pendientes
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.PAID)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.PAID &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-paid"
-              >
-                Historial pagado
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.PENDING_DATA)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.PENDING_DATA &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-pending-data"
-              >
-                Datos pendientes
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTab(PAYMENT_QUEUE_TAB.REJECTED)}
-                className={cn(
-                  tab === PAYMENT_QUEUE_TAB.REJECTED &&
-                    "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
-                data-testid="payment-filter-rejected"
-              >
-                Pagos rechazados
-              </Button>
+                  {canSelfAssignPayments ? (
+                    // Hides itself when no marked row can be self-assigned, and stays
+                    // mounted while its confirmation or result is open.
+                    <GiofBulkAssignmentBar
+                      mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
+                      pool={GIOF_WORK_POOL.PAYMENT}
+                      items={selectedAssignmentItems}
+                      onClear={() => unmarkRows(selectedAssignmentIds)}
+                      refetchPoolQueue={(options) => activeQueue.refetch(options)}
+                      showClear={false}
+                      inline
+                      triggerLabel={`Asignarme ${countRequests(selfAssignableItems.length)}`}
+                    />
+                  ) : null}
+                  {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
+                  selectedAssignmentItems.length > 0 ? (
+                    <GiofBulkAssignmentBar
+                      pool={GIOF_WORK_POOL.PAYMENT}
+                      items={selectedAssignmentItems}
+                      onClear={() => unmarkRows(selectedAssignmentIds)}
+                      onSuccess={() => activeQueue.refetch()}
+                      inline
+                    />
+                  ) : null}
+                  {canPayRows && selectedPaymentIds.length > 0 ? (
+                    <Button
+                      size="sm"
+                      disabled={bulkOpen}
+                      onClick={() => {
+                        setBulkRequests(
+                          displayedRequests.filter((row) =>
+                            selectedPaymentIds.includes(row.id),
+                          ),
+                        );
+                        setBulkOpen(true);
+                      }}
+                    >
+                      Registrar el pago de {countRequests(selectedPaymentIds.length)}
+                    </Button>
+                  ) : null}
+            </SelectionBar>
+          ) : (
+            <div className="flex flex-wrap items-center justify-end gap-3 border-b bg-muted/40 px-4 py-2">
+              <PaymentQueueSortControl
+                value={urlFilters.sort}
+                onChange={(sort) => changeFilters({ sort })}
+              />
             </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {isPaymentExportReady() && canExportPayment && !hasInvalidUrl && (
-            <p className="mb-3 text-sm text-muted-foreground">
-              El Excel incluye solicitudes aprobadas pendientes de pago, pagos
-              rechazados sin pago y pagos registrados que coincidan con los
-              filtros aplicados.
-            </p>
           )}
-          {canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED ? (
-            <div
-              className="mb-3 flex items-center gap-3"
-              aria-label="Marcado de pagos independiente de asignación"
-            >
-              <p className="text-sm">
-                {selectedPaymentIds.length}/50 para confirmar transferencia
-                realizada
-              </p>
-              <Button
-                disabled={!selectedPaymentIds.length || bulkOpen}
-                onClick={() => {
-                  setBulkRequests(
-                    displayedRequests.filter(
-                      (row) =>
-                        selectedPaymentIds.includes(row.id) &&
-                        isBulkPaymentSelectable(row, user?.id),
-                    ),
-                  );
-                  setBulkOpen(true);
-                }}
-              >
-                Marcar pagos seleccionados
-              </Button>
-            </div>
-          ) : null}
-          {canSelfAssignPayments ? (
-            // Hides itself when no selected row can be self-assigned, and stays
-            // mounted while its confirmation or result is open.
-            <GiofBulkAssignmentBar
-              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-              pool={GIOF_WORK_POOL.PAYMENT}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              refetchPoolQueue={(options) => activeQueue.refetch(options)}
-              showClear={false}
-            />
-          ) : null}
-          {bulkAssignmentMode === GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET &&
-          selectedAssignmentItems.length > 0 ? (
-            <GiofBulkAssignmentBar
-              pool={GIOF_WORK_POOL.PAYMENT}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              onSuccess={() => activeQueue.refetch()}
-            />
-          ) : null}
           {displayedIsRefreshing && !displayedError && (
             <p
               className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
@@ -1165,31 +1232,16 @@ export function PaymentQueuePage() {
             <PaymentQueueTable
               requests={displayedRequests}
               selectedRequestIds={selectedPaymentIds}
-              onToggleRequest={
-                canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED
-                  ? (id, checked) =>
-                      setSelectedPaymentIds((current) =>
-                        checked
-                          ? [...new Set([...current, id])].slice(0, 50)
-                          : current.filter((value) => value !== id),
-                      )
-                  : undefined
-              }
+              onToggleRequest={canPayRows ? toggleRow : undefined}
               onToggleAll={
-                canManagePayments && tab === PAYMENT_QUEUE_TAB.APPROVED
+                canPayRows
                   ? (checked) =>
-                      setSelectedPaymentIds(
-                        checked
-                          ? displayedRequests
-                              .filter((row) =>
-                                isBulkPaymentSelectable(row, user?.id),
-                              )
-                              .slice(0, 50)
-                              .map((row) => row.id)
-                          : [],
-                      )
+                      checked
+                        ? markRows(payableRowIds)
+                        : unmarkRows(payableRowIds)
                   : undefined
               }
+              maxSelectedRequests={MAX_SELECTED_ROWS}
               isLoading={displayedIsLoading}
               onRegisterPayment={openRegisterPayment}
               onRejectPayment={
@@ -1222,27 +1274,14 @@ export function PaymentQueuePage() {
                 bulkAssignmentMode ? toggleAssignment : undefined
               }
               onToggleAllAssignments={(checked) =>
-                setSelectedAssignmentIds(
-                  checked
-                    ? displayedRequests
-                        .filter(
-                          (request) =>
-                            request.giof_work &&
-                            bulkAssignmentMode &&
-                            isGiofBulkSelectable(
-                              request.giof_work,
-                              bulkAssignmentMode,
-                            ),
-                        )
-                        .map((request) => request.id)
-                        .slice(0, 50)
-                    : [],
-                )
+                checked
+                  ? markRows(assignableRowIds)
+                  : unmarkRows(assignableRowIds)
               }
             />
           )}
           {totalPages > 1 ? (
-            <div
+            <nav
               className="mt-4 flex items-center justify-between"
               aria-label="Paginación de pagos"
             >
@@ -1276,7 +1315,7 @@ export function PaymentQueuePage() {
                   Siguiente
                 </Button>
               </div>
-            </div>
+            </nav>
           ) : null}
         </CardContent>
       </Card>
@@ -1310,11 +1349,11 @@ export function PaymentQueuePage() {
             void Promise.all(
               bulkRequests.map((row) => leaseSet.release(row.id)),
             );
-            setSelectedPaymentIds([]);
+            unmarkRows(bulkRequests.map((row) => row.id));
           }
         }}
         onSuccess={async () => {
-          setSelectedPaymentIds([]);
+          unmarkRows(bulkRequests.map((row) => row.id));
           await activeQueue.refetch({ force: true }).catch(() => undefined);
         }}
       />

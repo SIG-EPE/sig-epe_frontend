@@ -131,6 +131,15 @@ export const REQUEST_REVIEW_SELECTOR_STATUSES = [
   REQUEST_STATUS.PAID,
 ] as const satisfies readonly RequestStatus[];
 
+// Statuses the review inbox already offers as tabs; its status select only
+// lists the reachable ones left over.
+export const REQUEST_REVIEW_TAB_STATUSES = [
+  REQUEST_STATUS.SUBMITTED,
+  REQUEST_STATUS.OBSERVED,
+  REQUEST_STATUS.APPROVED,
+  REQUEST_STATUS.REJECTED,
+] as const satisfies readonly RequestStatus[];
+
 export const REQUEST_PAYMENT_SELECTOR_STATUSES = [
   REQUEST_STATUS.APPROVED,
   REQUEST_STATUS.PAID,

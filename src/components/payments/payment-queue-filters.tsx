@@ -250,11 +250,11 @@ export function PaymentQueueFilters({
     ? "Cargando pagos"
     : isRefreshing
       ? `Actualizando ${count} pagos`
-      : `${count} resultados filtrados`;
+      : `${count} ${count === 1 ? "resultado filtrado" : "resultados filtrados"}`;
 
   return (
     <section
-      className="space-y-4 rounded-xl border bg-muted/20 p-4"
+      className="space-y-3"
       aria-label="Filtros de la cola de pagos"
     >
       {isOperational && (
@@ -274,9 +274,9 @@ export function PaymentQueueFilters({
           helpContext={GIOF_HELP_CONTEXT.PAYMENT}
         />
       )}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_15rem_15rem]">
+      <div className="flex flex-wrap items-center gap-2">
         <form
-          className="flex gap-2"
+          className="flex min-w-72 flex-1 gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             onChange({ search: search.trim() || undefined });
@@ -296,10 +296,10 @@ export function PaymentQueueFilters({
             Buscar
           </Button>
         </form>
-        <label className="space-y-1 text-sm">
+        <label className="text-sm">
           <span className="sr-only">Completitud del pago</span>
           <select
-            className="h-9 w-full rounded-md border bg-background px-3"
+            className="h-9 w-56 border border-input bg-background px-3 font-medium"
             aria-label="Completitud del pago"
             disabled={
               filters.tab === PAYMENT_QUEUE_TAB.PENDING_DATA ||
@@ -330,29 +330,10 @@ export function PaymentQueueFilters({
             ))}
           </select>
         </label>
-        <label className="space-y-1 text-sm">
-          <span className="sr-only">Orden de pagos</span>
-          <select
-            className="h-9 w-full rounded-md border bg-background px-3"
-            aria-label="Orden de pagos"
-            value={filters.sort ?? PAYMENT_QUEUE_SORT.QUEUE_DATE_DESC}
-            onChange={(event) =>
-              onChange({
-                sort: event.target.value as PaymentQueueUrlFilters["sort"],
-              })
-            }
-          >
-            {Object.entries(SORT_LABEL).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
-      <details className="rounded-md border bg-background p-3">
+      <details className="border bg-background p-3">
         <summary className="cursor-pointer text-sm font-medium">
-          Filtros avanzados
+          Más filtros
         </summary>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <label className="space-y-1 text-sm">
@@ -536,5 +517,32 @@ export function PaymentQueueFilters({
         {liveMessage}
       </p>
     </section>
+  );
+}
+
+interface PaymentQueueSortControlProps {
+  value: PaymentQueueUrlFilters["sort"];
+  onChange: (sort: PaymentQueueUrlFilters["sort"]) => void;
+}
+
+/** Sort order of the results, shown in the results bar rather than among the filters. */
+export function PaymentQueueSortControl({ value, onChange }: PaymentQueueSortControlProps) {
+  return (
+    <label className="inline-flex items-center gap-2 text-sm">
+      <span className="text-muted-foreground">Ordenar por</span>
+      <select
+        className="h-8 border-0 bg-transparent font-semibold"
+        value={value ?? PAYMENT_QUEUE_SORT.QUEUE_DATE_DESC}
+        onChange={(event) =>
+          onChange(event.target.value as PaymentQueueUrlFilters["sort"])
+        }
+      >
+        {Object.entries(SORT_LABEL).map(([sort, label]) => (
+          <option key={sort} value={sort}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -68,14 +68,18 @@ function makeRequest(overrides: Partial<PaymentRequest> = {}): PaymentRequest {
   };
 }
 
-function renderQueue(requests: PaymentRequest[] = [makeRequest()]) {
+function renderQueue(
+  requests: PaymentRequest[] = [makeRequest()],
+  { canAssign = true }: { canAssign?: boolean } = {},
+) {
   return render(
     <PaymentQueueTable
       requests={requests}
       isLoading={false}
       onRegisterPayment={vi.fn()}
       currentUserId="giof-1"
-      isGiofManager
+      isGiofManager={canAssign}
+      bulkAssignmentMode={canAssign ? undefined : null}
       selectedRequestIds={[]}
       onToggleRequest={vi.fn()}
       onToggleAll={vi.fn()}
@@ -86,7 +90,7 @@ function renderQueue(requests: PaymentRequest[] = [makeRequest()]) {
   );
 }
 
-describe("Pagar checkbox", () => {
+describe("Row selection checkbox", () => {
   const otherLease = {
     ownerId: "giof-2",
     heartbeatAt: null,
@@ -130,10 +134,13 @@ describe("Pagar checkbox", () => {
       { payment_id: "payment-1" },
       /no está pendiente de pago/,
     ],
-  ])("shows a disabled Pagar box with the reason when %s", (_case, work, request, reason) => {
-    renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })]);
+  ])("shows a disabled box with the payment reason when %s", (_case, work, request, reason) => {
+    // Without assignment rights the box only selects for payment, so it carries the payment reason.
+    renderQueue([makeRequest({ ...request, giof_work: { ...ownWork, ...work } })], {
+      canAssign: false,
+    });
     const checkbox = screen.getByRole("checkbox", {
-      name: "Seleccionar SOL-1 para pago masivo",
+      name: "Seleccionar SOL-1",
     });
     expect(checkbox).toBeDisabled();
     expect(checkbox).not.toBeChecked();
@@ -163,6 +170,25 @@ describe("Pagar checkbox", () => {
     expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
   });
 
+  it("selects the row from a click next to the small box, not only on it", () => {
+    const onToggleRequest = vi.fn();
+    render(
+      <PaymentQueueTable
+        requests={[makeRequest()]}
+        isLoading={false}
+        onRegisterPayment={vi.fn()}
+        currentUserId="giof-1"
+        selectedRequestIds={[]}
+        onToggleRequest={onToggleRequest}
+        onToggleAll={vi.fn()}
+      />,
+    );
+
+    screen.getByTestId("payment-row-checkbox").parentElement!.click();
+
+    expect(onToggleRequest).toHaveBeenCalledWith("req-1", true);
+  });
+
   it("does not let a disabled Pagar box toggle the selection", () => {
     const onToggleRequest = vi.fn();
     render(
@@ -180,7 +206,7 @@ describe("Pagar checkbox", () => {
         onToggleAll={vi.fn()}
       />,
     );
-    screen.getByRole("checkbox", { name: "Seleccionar SOL-1 para pago masivo" }).click();
+    screen.getByRole("checkbox", { name: "Seleccionar SOL-1" }).click();
     expect(onToggleRequest).not.toHaveBeenCalled();
     expect(screen.getByTestId("payment-select-all-checkbox")).toBeDisabled();
   });
@@ -204,5 +230,40 @@ describe("Solo lectura badge in the payment queue", () => {
     renderQueue();
     expect(screen.getByText("Asignada a ti")).toBeInTheDocument();
     expect(screen.queryByText("Solo lectura")).not.toBeInTheDocument();
+  });
+});
+
+describe("Amount cell", () => {
+  it("shows a PEN amount alone, without repeating it as an accounting valuation", () => {
+    renderQueue([makeRequest({ currency: REQUEST_CURRENCY.PEN, requested_amount: 2800 })]);
+
+    expect(screen.getByText("PEN 2,800.00")).toBeInTheDocument();
+    expect(screen.queryByText(/Valoración contable/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Principal original de solicitud")).not.toBeInTheDocument();
+  });
+
+  it("keeps a cut-off beneficiary readable on hover", () => {
+    renderQueue([
+      makeRequest({
+        registered_party_name: "Beneficiaria Con Un Nombre Muy Largo",
+        created_by_display_name: "Registrante Con Un Nombre Muy Largo",
+      }),
+    ]);
+
+    expect(screen.getByText("Beneficiaria Con Un Nombre Muy Largo")).toHaveAttribute(
+      "title",
+      "Beneficiaria Con Un Nombre Muy Largo",
+    );
+    expect(screen.getByText("Registrado por: Registrante Con Un Nombre Muy Largo")).toHaveAttribute(
+      "title",
+      "Registrado por: Registrante Con Un Nombre Muy Largo",
+    );
+  });
+
+  it("keeps the accounting valuation for a USD amount", () => {
+    renderQueue([makeRequest({ currency: REQUEST_CURRENCY.USD, requested_amount: 160 })]);
+
+    expect(screen.getByText("USD 160.00")).toBeInTheDocument();
+    expect(screen.getByText(/Valoración contable/)).toBeInTheDocument();
   });
 });

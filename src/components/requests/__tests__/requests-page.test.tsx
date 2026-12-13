@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -316,6 +317,16 @@ describe("RequestsPage", () => {
     expect(screen.getByRole("menuitem", { name: "Gestionar documentos extra" })).toHaveAttribute("href", expect.stringContaining("context=operational&manageExtra=1"));
   });
 
+  it("does not call the results a tab panel when an unsupported review URL hides the tabs", () => {
+    currentQuery = "scope=review&unknown_filter=1";
+    authUser = makeUser("GIOF_MANAGER");
+
+    render(<RequestsPage />);
+
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+  });
+
   it("restaura la Bandeja de Revisión para GIOF_MANAGER con controles de asignación pero sin acciones de gestor", () => {
     currentQuery = "scope=review";
     authUser = makeUser("GIOF_MANAGER");
@@ -335,6 +346,328 @@ describe("RequestsPage", () => {
     );
     expect(screen.queryByText("Procesar")).not.toBeInTheDocument();
     expect(screen.queryByText("Trabajos que puedes tomar")).not.toBeInTheDocument();
+  });
+
+  describe("requester action tabs", () => {
+    function mockRequesterRequests() {
+      const mine = [
+        makeRequest({ id: "obs", request_code: "SOL-OBS", status: REQUEST_STATUS.OBSERVED }),
+        makeRequest({ id: "sub", status: REQUEST_STATUS.SUBMITTED }),
+        makeRequest({ id: "dr1", status: REQUEST_STATUS.DRAFT }),
+      ];
+      useRequestsMock.mockImplementation((filters: RequestsListFilters) =>
+        filters.statuses?.join() === REQUEST_STATUS.OBSERVED && filters.limit === 1
+          ? {
+              requests: [mine[0]],
+              total: 1,
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            }
+          : {
+              requests: mine,
+              total: mine.length,
+              // The backend counts every matching request, not only the loaded page.
+              statusCounts: {
+                [REQUEST_STATUS.OBSERVED]: 1,
+                [REQUEST_STATUS.SUBMITTED]: 1,
+                [REQUEST_STATUS.APPROVED]: 1,
+                [REQUEST_STATUS.DRAFT]: 7,
+                [REQUEST_STATUS.PAID]: 1,
+              },
+              isLoading: false,
+              error: null,
+              refetch: vi.fn(),
+            },
+      );
+    }
+
+    it("groups my requests by what I have to do, with a count per tab", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const tabs = screen.getByRole("tablist", { name: "Qué tienes que hacer" });
+      expect(within(tabs).getByRole("tab", { name: "Todas 11" })).toHaveAttribute("aria-selected", "true");
+      expect(within(tabs).getByRole("tab", { name: "Por corregir 1" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "En curso 2" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Borradores 7" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Cerradas 1" })).toBeInTheDocument();
+      expect(useRequestsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "mine", with_status_counts: true }),
+        expect.anything(),
+      );
+    });
+
+    it("keeps the last counts on the tabs while the next list loads", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+      const { rerender } = render(<RequestsPage />);
+
+      // A new filter or search clears the list data until the backend answers.
+      useRequestsMock.mockImplementation(() => ({
+        requests: [],
+        total: 0,
+        isLoading: true,
+        error: null,
+        refetch: vi.fn(),
+      }));
+      rerender(<RequestsPage />);
+
+      const tabs = screen.getByRole("tablist", { name: "Qué tienes que hacer" });
+      expect(within(tabs).getByRole("tab", { name: "Todas 11" })).toBeInTheDocument();
+      expect(within(tabs).getByRole("tab", { name: "Borradores 7" })).toBeInTheDocument();
+    });
+
+    it("writes the chosen tab and page 1 to the URL", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+      await user.click(screen.getByRole("tab", { name: "En curso 2" }));
+
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=in_progress&page=1");
+    });
+
+    it("says how many of the matching requests the list shows when there are more", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      const rows = Array.from({ length: 20 }, (_, index) =>
+        makeRequest({ id: `r${index}`, status: REQUEST_STATUS.SUBMITTED }),
+      );
+      useRequestsMock.mockReturnValue({
+        requests: rows,
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      expect(screen.getByText("Mostrando 1–20 de 57 solicitudes.")).toBeInTheDocument();
+    });
+
+    it("counts the shown range from the page in the URL", () => {
+      currentQuery = "page=3";
+      authUser = makeUser("SOLICITANTE_EPE");
+      const rows = Array.from({ length: 17 }, (_, index) =>
+        makeRequest({ id: `p${index}`, status: REQUEST_STATUS.SUBMITTED }),
+      );
+      useRequestsMock.mockReturnValue({
+        requests: rows,
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      expect(screen.getByText("Mostrando 41–57 de 57 solicitudes.")).toBeInTheDocument();
+    });
+
+    it("does not add the shown count when every request fits", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      expect(screen.queryByText(/^Mostrando /)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("navigation", { name: "Paginación de solicitudes" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("moves to the next page from the pager, which cannot go back from page 1", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 20 }, (_, index) =>
+          makeRequest({ id: `n${index}`, status: REQUEST_STATUS.SUBMITTED }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Anterior" })).toBeDisabled();
+      await user.click(within(pager).getByRole("button", { name: "Siguiente" }));
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?page=2");
+    });
+
+    it("keeps the pager on screen, without moving, while the next page loads", () => {
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 20 }, (_, index) =>
+          makeRequest({ id: `k${index}`, status: REQUEST_STATUS.SUBMITTED }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+      const { rerender } = render(<RequestsPage />);
+
+      // The next page reloads without its previous data: no rows and a total of 0.
+      currentQuery = "page=2";
+      useRequestsMock.mockReturnValue({ requests: [], total: 0, isLoading: true, error: null, refetch: vi.fn() });
+      rerender(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Anterior" })).toBeDisabled();
+      expect(within(pager).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+      expect(screen.getByText("57 solicitudes")).toBeInTheDocument();
+      expect(screen.queryByText("0 solicitudes")).not.toBeInTheDocument();
+    });
+
+    it("goes back a page from the last page, which cannot go further", async () => {
+      const user = userEvent.setup();
+      currentQuery = "view=closed&page=3";
+      authUser = makeUser("SOLICITANTE_EPE");
+      useRequestsMock.mockReturnValue({
+        requests: Array.from({ length: 17 }, (_, index) =>
+          makeRequest({ id: `l${index}`, status: REQUEST_STATUS.PAID }),
+        ),
+        total: 57,
+        isLoading: false,
+        error: null,
+        refetch: vi.fn(),
+      });
+
+      render(<RequestsPage />);
+
+      const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+      expect(within(pager).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+      await user.click(within(pager).getByRole("button", { name: "Anterior" }));
+      expect(replaceMock).toHaveBeenLastCalledWith("/requests?view=closed&page=2");
+    });
+
+    it("labels the results panel with the active tab", () => {
+      currentQuery = "view=in_progress";
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const panel = screen.getByRole("tabpanel", { name: "En curso 2" });
+      expect(screen.getByRole("tab", { name: "En curso 2" })).toHaveAttribute("aria-controls", panel.id);
+    });
+
+    it("asks the list for the statuses of the tab in the URL", () => {
+      currentQuery = "view=in_progress";
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      expect(useRequestsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          page: 1,
+          limit: 20,
+          statuses: [
+            REQUEST_STATUS.SUBMITTED,
+            REQUEST_STATUS.IN_VALIDATION,
+            REQUEST_STATUS.APPROVED,
+          ],
+        }),
+        expect.anything(),
+      );
+      expect(screen.getByRole("tab", { name: "En curso 2" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText(/No se pudieron aplicar los filtros/)).not.toBeInTheDocument();
+      expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
+    });
+
+    it("tells me when a request waits for my correction and opens it", async () => {
+      const user = userEvent.setup();
+      authUser = makeUser("SOLICITANTE_EPE");
+      mockRequesterRequests();
+
+      render(<RequestsPage />);
+
+      const notice = screen.getByRole("region", { name: "Solicitudes por corregir" });
+      expect(notice).toHaveTextContent("Tienes 1 solicitud por corregir.");
+      expect(notice).toHaveTextContent("GIOF dejó comentarios en SOL-OBS.");
+      await user.click(within(notice).getByRole("button", { name: "Corregir ahora" }));
+      expect(pushMock).toHaveBeenCalledWith("/requests/obs");
+    });
+  });
+
+  it("shows review status tabs with counts that ignore the selected status, and switches the status filter", async () => {
+    const user = userEvent.setup();
+    currentQuery = "scope=review";
+    useRequestReviewMock.mockReturnValue({
+      requests: [makeRequest()],
+      total: 4,
+      page: 1,
+      limit: 20,
+      summary: {
+        count: 4,
+        requested_amount_by_currency: { PEN: "100.00" },
+        status_counts: { SUBMITTED: 4 },
+        status_facets: { SUBMITTED: 4, OBSERVED: 2, APPROVED: 7 },
+      },
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<RequestsPage />);
+
+    const tabs = screen.getByRole("tablist", { name: "Estado de revisión" });
+    expect(within(tabs).getByRole("tab", { name: /Por revisar/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(tabs).getByRole("tab", { name: /Por revisar/ })).toHaveTextContent("4");
+    expect(within(tabs).getByRole("tab", { name: /Observadas/ })).toHaveTextContent("2");
+    expect(within(tabs).getByRole("tab", { name: /Rechazadas/ })).toHaveTextContent("0");
+    expect(within(tabs).getByRole("tab", { name: /Todas/ })).toHaveTextContent("13");
+
+    await user.click(within(tabs).getByRole("tab", { name: /Observadas/ }));
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&status=OBSERVED",
+    );
+
+    await user.click(within(tabs).getByRole("tab", { name: /Todas/ }));
+    expect(replaceMock).toHaveBeenLastCalledWith(
+      "/requests?scope=review&work_scope=all&status=ALL",
+    );
+  });
+
+  it("pages through the review inbox when more requests match than one page shows", async () => {
+    const user = userEvent.setup();
+    currentQuery = "scope=review&status=ALL";
+    useRequestReviewMock.mockReturnValue({
+      requests: Array.from({ length: 20 }, (_, index) => makeRequest({ id: `v${index}` })),
+      total: 93,
+      page: 1,
+      limit: 20,
+      summary: {
+        count: 93,
+        requested_amount_by_currency: { PEN: "100.00" },
+        status_counts: { SUBMITTED: 93 },
+        status_facets: { SUBMITTED: 93 },
+      },
+      isLoading: false,
+      isRefreshing: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<RequestsPage />);
+
+    expect(screen.getByText("Mostrando 1–20 de 93 solicitudes.")).toBeInTheDocument();
+    const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
+    await user.click(within(pager).getByRole("button", { name: "Siguiente" }));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringMatching(/[?&]page=2(&|$)/));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringContaining("status=ALL"));
   });
 
   it("muestra los cuatro alcances compartidos en Review para Gestor", async () => {
@@ -438,8 +771,11 @@ describe("RequestsPage", () => {
         name: "Seleccionar SOL-1 para asignar",
       }),
     );
+    const bar = screen.getByRole("region", { name: "Selección" });
+    expect(within(bar).getByText("1 solicitud marcada")).toBeInTheDocument();
+    expect(bar).toHaveTextContent("La solicitud marcada se puede asignar a ti.");
     await user.click(
-      screen.getByRole("button", { name: "Asignarme seleccionados" }),
+      screen.getByRole("button", { name: "Asignarme 1 solicitud" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirmar asignación" }),
@@ -472,7 +808,7 @@ describe("RequestsPage", () => {
       screen.getByRole("button", { name: "Asignar / reasignar" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Asignarme seleccionados" }),
+      screen.queryByRole("button", { name: /^Asignarme \d/ }),
     ).not.toBeInTheDocument();
     expect(giofMocks.bulkSelfAssign).not.toHaveBeenCalled();
   });
@@ -570,19 +906,35 @@ describe("RequestsPage", () => {
     expect(screen.getByTestId("requests-page-title")).toHaveTextContent(
       "Mis Solicitudes",
     );
-    expect(
-      screen.queryByRole("button", { name: "Mis solicitudes" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Mis solicitudes" })).not.toBeInTheDocument();
     expect(screen.getByTestId("new-request-button")).toBeInTheDocument();
   });
 
-  it("keeps the scope tabs for GIOF operational roles", () => {
+  it("shows Mis solicitudes and Historial as tabs for GIOF, without the inbox the menu already has", async () => {
+    const user = userEvent.setup();
     render(<RequestsPage />);
 
-    expect(
-      screen.getByRole("button", { name: "Mis solicitudes" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bandeja" })).toBeInTheDocument();
+    const scopes = screen.getByRole("tablist", { name: "Alcance de solicitudes" });
+    expect(within(scopes).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Mis solicitudes",
+      "Historial",
+    ]);
+    expect(within(scopes).getByRole("tab", { name: "Mis solicitudes" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(within(scopes).getByRole("tab", { name: "Historial" }));
+    expect(replaceMock).toHaveBeenLastCalledWith(expect.stringContaining("scope=history"));
+  });
+
+  it("shows no scope tabs in the review inbox and puts its export in the page header", () => {
+    currentQuery = "scope=review";
+    render(<RequestsPage />);
+
+    expect(screen.queryByRole("tablist", { name: "Alcance de solicitudes" })).not.toBeInTheDocument();
+    const header = screen.getByTestId("requests-page-title").closest("header");
+    expect(header).toContainElement(screen.getByRole("button", { name: "Exportar Excel" }));
   });
 
   it("carga Mis Solicitudes por defecto con scope propio", () => {
@@ -749,6 +1101,16 @@ describe("RequestsPage", () => {
     expect(screen.getByTestId("requests-status-filter")).toBeInTheDocument();
   });
 
+  it("shows a dash in the Historial summary until the status counts arrive", () => {
+    currentQuery = "scope=history";
+
+    render(<RequestsPage />);
+
+    const card = screen.getByText("Enviadas a revisión").parentElement;
+    expect(card).toHaveTextContent("—");
+    expect(card).not.toHaveTextContent(/\b0\b/);
+  });
+
   it("muestra quién creó un reembolso sin usar el beneficiario como responsable", () => {
     currentQuery = "scope=review";
     useRequestReviewMock.mockReturnValue({
@@ -907,6 +1269,14 @@ describe("RequestsPage", () => {
     vi.useRealTimers();
   });
 
+  it("da nombre accesible al buscador, no solo un placeholder", () => {
+    render(<RequestsPage />);
+
+    expect(screen.getByRole("textbox", { name: "Buscar solicitudes" })).toBe(
+      screen.getByTestId("requests-search-input"),
+    );
+  });
+
   it("debouncea la búsqueda y no consulta el backend por términos demasiado cortos", () => {
     vi.useFakeTimers();
     render(<RequestsPage />);
@@ -998,7 +1368,7 @@ describe("RequestsPage", () => {
     expect(
       screen.queryByTestId("requests-sort-control"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Total: 1")).toBeInTheDocument();
+    expect(screen.getByText("1 solicitud")).toBeInTheDocument();
   });
 
   it("no consulta parámetros de revisión inválidos y ofrece una recuperación segura", async () => {

@@ -50,3 +50,20 @@
     @apply bg-background text-foreground;
   }
 }
+
+/*
+ * The four flow inboxes (Mis Solicitudes, Bandeja de Revisión, Cola de Pagos and
+ * Bandeja de Rendiciones) share a square look. Their page root carries
+ * data-inbox, so every rounded-* utility inside it resolves to 0 while the rest
+ * of the app keeps its corners.
+ */
+[data-inbox] {
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+}

@@ -14,13 +14,17 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { InboxTabs, inboxTabPanelProps, type InboxTab } from "@/components/inbox/inbox-tabs";
+import { SummaryStrip } from "@/components/inbox/summary-strip";
+import { AssignmentSelectionBar } from "@/components/inbox/assignment-selection-bar";
+import {
+  MAX_SELECTED_ROWS,
+} from "@/components/inbox/selection-copy";
 import { QueueFilterReset } from "@/components/queue-filters/queue-filter-reset";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -32,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { CACHED_RESOURCE_CACHE_MODE } from "@/hooks/use-cached-resource";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useLastDefined } from "@/hooks/use-last-defined";
 import { useRequestReview, useRequests } from "@/hooks/use-requests";
 import { ApiRequestError } from "@/lib/api-client";
 import { ROLE_CODE, ROUTES } from "@/lib/constants";
@@ -39,10 +44,8 @@ import {
   ACTIVE_REVIEW_STATUSES,
   REQUEST_LIST_SORT,
   REQUEST_LIST_SORT_OPTIONS,
-  REQUEST_REVIEW_QUEUE_CARDS,
   REQUEST_STATUS_FILTER_OPTIONS,
   REQUEST_STATUS_SUMMARY_CARDS,
-  getRequestReviewQueueCount,
   getRequestReviewQueueFilter,
   getRequestReviewQueueForStatus,
   parseRequestListSort,
@@ -61,7 +64,6 @@ import {
   downloadRequestReviewExport,
   saveRequestReviewExport,
 } from "@/lib/request-review-export";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   DRIVE_SYNC_STATUS,
@@ -75,7 +77,6 @@ import {
   type RequestType,
 } from "@/types/requests";
 import { RequestListTable } from "./request-list-table";
-import { GiofBulkAssignmentBar } from "@/components/giof-work/giof-work-controls";
 import { RequestReviewFilters } from "./request-review-filters";
 import {
   canManageGiofAssignments,
@@ -101,6 +102,75 @@ const ALL_STATUSES_FILTER = "ALL";
 // The review inbox opens on what is waiting for review; «Todos los estados» is kept in
 // the URL as ALL_STATUSES_FILTER so choosing it does not snap back to this default.
 const REVIEW_INBOX_DEFAULT_STATUS = REQUEST_STATUS.SUBMITTED;
+type ReviewStatusTab =
+  | typeof REQUEST_STATUS.SUBMITTED
+  | typeof REQUEST_STATUS.OBSERVED
+  | typeof REQUEST_STATUS.APPROVED
+  | typeof REQUEST_STATUS.REJECTED
+  | typeof ALL_STATUSES_FILTER;
+const REVIEW_STATUS_TABS: ReadonlyArray<{
+  value: ReviewStatusTab;
+  label: string;
+  tone?: InboxTab<ReviewStatusTab>["tone"];
+}> = [
+  { value: REQUEST_STATUS.SUBMITTED, label: "Por revisar" },
+  { value: REQUEST_STATUS.OBSERVED, label: "Observadas", tone: "warn" },
+  { value: REQUEST_STATUS.APPROVED, label: "Aprobadas" },
+  { value: REQUEST_STATUS.REJECTED, label: "Rechazadas" },
+  { value: ALL_STATUSES_FILTER, label: "Todas" },
+];
+
+/** The results area every tab bar of this page filters. */
+const REQUEST_RESULTS_PANEL_ID = "request-results";
+
+type MineView = "all" | "to_fix" | "in_progress" | "drafts" | "closed";
+// Tabs of «Mis Solicitudes» group statuses by what the requester has to do next.
+const MINE_VIEWS: ReadonlyArray<{
+  value: MineView;
+  label: string;
+  statuses?: RequestStatus[];
+  tone?: InboxTab<MineView>["tone"];
+}> = [
+  { value: "all", label: "Todas" },
+  { value: "to_fix", label: "Por corregir", statuses: [REQUEST_STATUS.OBSERVED], tone: "warn" },
+  {
+    value: "in_progress",
+    label: "En curso",
+    statuses: [REQUEST_STATUS.SUBMITTED, REQUEST_STATUS.IN_VALIDATION, REQUEST_STATUS.APPROVED],
+  },
+  { value: "drafts", label: "Borradores", statuses: [REQUEST_STATUS.DRAFT] },
+  {
+    value: "closed",
+    label: "Cerradas",
+    statuses: [
+      REQUEST_STATUS.PAID,
+      REQUEST_STATUS.REJECTED,
+      REQUEST_STATUS.CLOSED,
+      REQUEST_STATUS.VOIDED,
+    ],
+  },
+];
+
+function parseMineView(raw: string | null) {
+  return MINE_VIEWS.find((view) => view.value === raw) ?? MINE_VIEWS[0];
+}
+
+/** Status tabs of the review inbox; counts come from status_facets, which ignore the status filter. */
+function buildReviewStatusTabs(
+  facets: Partial<Record<string, number>> | undefined,
+): InboxTab<ReviewStatusTab>[] {
+  const total = facets
+    ? Object.values(facets).reduce<number>((sum, count) => sum + (count ?? 0), 0)
+    : undefined;
+  return REVIEW_STATUS_TABS.map((tab) => ({
+    ...tab,
+    count: !facets
+      ? undefined
+      : tab.value === ALL_STATUSES_FILTER
+        ? total
+        : (facets[tab.value] ?? 0),
+  }));
+}
 const REQUEST_SEARCH_DEBOUNCE_MS = 500;
 const REQUEST_SEARCH_MIN_LENGTH = 2;
 const REQUESTS_RATE_LIMIT_MESSAGE =
@@ -119,6 +189,11 @@ const REQUEST_SCOPE = {
 type RequestHistoryDateMode =
   (typeof REQUEST_HISTORY_DATE_MODE)[keyof typeof REQUEST_HISTORY_DATE_MODE];
 type RequestScope = (typeof REQUEST_SCOPE)[keyof typeof REQUEST_SCOPE];
+
+const scopeTabs: InboxTab<RequestScope>[] = [
+  { value: REQUEST_SCOPE.MINE, label: "Mis solicitudes" },
+  { value: REQUEST_SCOPE.HISTORY, label: "Historial" },
+];
 
 function getServerSearchValue(value: string): string | undefined {
   const trimmedValue = value.trim();
@@ -179,6 +254,13 @@ function getRequestReviewExportErrorMessage(error: unknown): string {
   }
   return "No se pudo descargar el Excel. Inténtalo nuevamente.";
 }
+
+/** The history summary shows the statuses that still need someone: review, correction and payment. */
+const HISTORY_SUMMARY_STATUSES: readonly RequestStatus[] = [
+  REQUEST_STATUS.SUBMITTED,
+  REQUEST_STATUS.OBSERVED,
+  REQUEST_STATUS.APPROVED,
+];
 
 export function RequestsPage() {
   const router = useRouter();
@@ -321,6 +403,8 @@ export function RequestsPage() {
         : REQUEST_SCOPE.MINE;
   const isReviewInbox = requestScope === "review";
   const isHistory = requestScope === "history";
+  const isMine = requestScope === REQUEST_SCOPE.MINE;
+  const mineView = isMine ? parseMineView(searchParams.get("view")) : MINE_VIEWS[0];
   const isGiofReviewInbox = isReviewInbox && isGiofOperational;
   const rawWorkScope = searchParams.get("work_scope");
   const workScope: GiofWorkScope =
@@ -344,9 +428,11 @@ export function RequestsPage() {
   reviewUrlParams.delete("scope");
   if (isExplicitAllStatuses) reviewUrlParams.delete("status");
   const parsedReviewUrl = parseRequestReviewUrl(reviewUrlParams);
+  // Only the review inbox reads its URL with this parser; other views have their own keys.
   const hasUnsupportedReviewUrl =
-    parsedReviewUrl.invalidKeys.length > 0 ||
-    parsedReviewUrl.unknownKeys.length > 0;
+    isReviewInbox &&
+    (parsedReviewUrl.invalidKeys.length > 0 ||
+      parsedReviewUrl.unknownKeys.length > 0);
   const reviewFilters: ReviewFilters = {
     ...parsedReviewUrl.filters,
     work_scope: parsedReviewUrl.filters.work_scope ?? GIOF_WORK_SCOPE.ALL,
@@ -384,8 +470,12 @@ export function RequestsPage() {
       page,
       limit,
       search: serverSearch,
-      status: isUnsupportedQueue ? undefined : status,
-      statuses: isUnsupportedQueue ? undefined : defaultReviewStatuses,
+      // Tab and summary counts come from the backend, over every matching request.
+      with_status_counts: !isReviewInbox,
+      status: isUnsupportedQueue || mineView.statuses ? undefined : status,
+      statuses: isUnsupportedQueue
+        ? undefined
+        : (mineView.statuses ?? defaultReviewStatuses),
       scope: requestScope,
       work_scope: isReviewInbox && isGiofOperational ? workScope : undefined,
       assignee_id:
@@ -411,20 +501,13 @@ export function RequestsPage() {
       enabled: !isReviewInbox,
     },
   );
-  const { requests: summaryRequests } = useRequests(
-    {
-      page: 1,
-      limit: 100,
-      search: serverSearch,
-      scope: requestScope,
-      work_scope: isReviewInbox && isGiofOperational ? workScope : undefined,
-      assignee_id:
-        isReviewInbox && canManageAssignments ? workAssigneeId : undefined,
-    },
+  // Only for the notice: how many requests wait for my correction, and the first one.
+  const toFixResource = useRequests(
+    { page: 1, limit: 1, scope: requestScope, statuses: [REQUEST_STATUS.OBSERVED] },
     {
       keepPreviousData: false,
       cacheMode: CACHED_RESOURCE_CACHE_MODE.NO_STORE,
-      enabled: !isReviewInbox,
+      enabled: isMine,
     },
   );
   const reviewResource = useRequestReview(reviewFilters, {
@@ -458,6 +541,16 @@ export function RequestsPage() {
     ? requests
     : sortRequestsForList(requests, sort);
   const displayedTotal = total;
+  // A page change reloads without the previous data (total 0), so the pager keeps
+  // the last total of the same query; any other change starts over.
+  const pagerQueryKey = (() => {
+    const params = new URLSearchParams(searchParamsSignature);
+    params.delete("page");
+    return params.toString();
+  })();
+  const lastTotal = useLastDefined(isLoading ? undefined : displayedTotal, pagerQueryKey);
+  const pagerTotal = lastTotal ?? 0;
+  const totalPages = Math.max(1, Math.ceil(pagerTotal / limit));
   const bulkAssignmentMode = isGiofReviewInbox
     ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
     : undefined;
@@ -536,23 +629,20 @@ export function RequestsPage() {
     );
   }
 
-  function setReviewQueueFilter(queue: RequestReviewQueue) {
-    const filter = getRequestReviewQueueFilter(queue);
-    setActiveQueue(queue);
-    setStatus(filter.status);
-    setSort(filter.sort);
-    replaceQuery({ queue, status: filter.status, sort: filter.sort, page: 1 });
-  }
-
   function setSearchFilter(value: string) {
     setSearch(value);
     replaceQuery({ search: value.trim() || undefined, page: 1 });
   }
 
+  function setMineView(view: MineView) {
+    setStatus(undefined);
+    replaceQuery({ view: view === "all" ? undefined : view, status: undefined, page: 1 });
+  }
+
   function setScopeFilter(scope: RequestScope) {
     setActiveQueue(undefined);
     setStatus(undefined);
-    replaceQuery({ scope, status: undefined, queue: undefined, page: 1 });
+    replaceQuery({ scope, status: undefined, queue: undefined, view: undefined, page: 1 });
   }
 
   function updateReviewFilters(patch: Partial<ReviewFilters>) {
@@ -589,7 +679,7 @@ export function RequestsPage() {
       return;
     setSelectedAssignmentIds((current) =>
       checked
-        ? [...new Set([...current, requestId])].slice(0, 50)
+        ? [...new Set([...current, requestId])].slice(0, MAX_SELECTED_ROWS)
         : current.filter((id) => id !== requestId),
     );
   }
@@ -704,14 +794,55 @@ export function RequestsPage() {
     driveSyncStatus,
   ].filter(Boolean).length;
 
+  const toFixCount = isMine ? toFixResource.total : 0;
+  const firstToFix = toFixResource.requests[0];
+  // The list reloads without its previous data, so the tabs keep the last counts.
+  const statusCounts = useLastDefined(
+    isReviewInbox ? undefined : legacyResource.statusCounts,
+    requestScope,
+  );
+  const reviewStatusFacets = useLastDefined(
+    reviewResource.summary?.status_facets,
+    String(isReviewInbox),
+  );
+  const mineTabs: InboxTab<MineView>[] = MINE_VIEWS.map((view) => ({
+    value: view.value,
+    label: view.label,
+    tone: view.tone,
+    count: !statusCounts
+      ? undefined
+      : Object.entries(statusCounts)
+          .filter(([status]) => !view.statuses || view.statuses.includes(status as RequestStatus))
+          .reduce((sum, [, count]) => sum + (count ?? 0), 0),
+  }));
+  const reviewStatusTabs = buildReviewStatusTabs(reviewStatusFacets);
+  const reviewStatusValue = (reviewFilters.status ?? ALL_STATUSES_FILTER) as ReviewStatusTab;
+  const showsReviewStatusTabs = isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl;
+  const showsScopeTabs = canUseHistory && !isReviewInbox;
+  // The table is the one panel every tab bar filters; the most specific bar shown
+  // names it. With no tab bar on screen it is a plain area.
+  const resultsPanelProps = showsReviewStatusTabs
+    ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, reviewStatusTabs, reviewStatusValue)
+    : isMine
+      ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, mineTabs, mineView.value)
+      : showsScopeTabs
+        ? inboxTabPanelProps(REQUEST_RESULTS_PANEL_ID, scopeTabs, requestScope)
+        : {};
+
   function getStatusCount(cardStatus: RequestStatus) {
-    return summaryRequests.filter((request) => request.status === cardStatus)
-      .length;
+    // Until the counts arrive a dash, not a 0 that reads as a real figure.
+    return statusCounts ? String(statusCounts[cardStatus] ?? 0) : "—";
+  }
+
+  function goToPage(nextPage: number) {
+    // The review inbox writes its canonical query, which keeps the other filters.
+    if (isReviewInbox) updateReviewFilters({ page: nextPage });
+    else replaceQuery({ page: nextPage });
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div data-inbox className="space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1
             className="text-2xl font-bold tracking-tight"
@@ -725,10 +856,10 @@ export function RequestsPage() {
           </h1>
           <p className="text-muted-foreground">
             {isHistory
-              ? "Consulta solicitudes históricas con filtros avanzados."
+              ? "El historial de todas las solicitudes de la organización."
               : isReviewInbox
-                ? "Abre una solicitud enviada para observar, aprobar o rechazar."
-                : "Consulta y crea solicitudes de pago."}
+                ? "Abre una solicitud enviada para observarla, aprobarla o rechazarla."
+                : "Crea solicitudes de pago y sigue en qué paso está cada una."}
           </p>
         </div>
         {requestScope === REQUEST_SCOPE.MINE && (
@@ -740,102 +871,118 @@ export function RequestsPage() {
             Nueva solicitud
           </Button>
         )}
-      </div>
+            {isReviewInbox && (isGiofOperational || isRolePending) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void exportReviewExcel()}
+              disabled={
+                isRolePending ||
+                hasUnsupportedReviewUrl ||
+                isExportingReview
+              }
+              aria-busy={isExportingReview}
+              aria-describedby="request-review-export-state"
+            >
+              {isExportingReview ? (
+                <Loader2
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Download className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isExportingReview ? "Exportando Excel..." : "Exportar Excel"}
+            </Button>
+            {isExportingReview && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={cancelReviewExport}
+              >
+                Cancelar descarga
+              </Button>
+            )}
+            <span
+              id="request-review-export-state"
+              className={
+                isExportingReview
+                  ? "text-sm text-muted-foreground"
+                  : "sr-only"
+              }
+              role={isExportingReview ? "status" : undefined}
+              aria-live="polite"
+            >
+              {isExportingReview
+                ? "Preparando el Excel. La cancelación es best-effort."
+                : isRolePending
+                  ? "Esperando la información del rol para habilitar la exportación."
+                  : hasUnsupportedReviewUrl
+                    ? "Restablece los filtros inválidos antes de exportar."
+                    : "Exporta todo el universo que coincide con los filtros activos."}
+            </span>
+          </div>
+        )}
+      </header>
 
-      {(isGiofOperational || canUseHistory) && (
-        <div className="flex flex-wrap gap-2" data-testid="requests-scope-tabs">
-          <Button
-            variant={requestScope === "mine" ? "default" : "outline"}
-            onClick={() => setScopeFilter("mine")}
-          >
-            Mis solicitudes
-          </Button>
-          {isGiofOperational && (
-            <Button
-              variant={requestScope === "review" ? "default" : "outline"}
-              onClick={() => setScopeFilter("review")}
-            >
-              Bandeja
-            </Button>
-          )}
-          {canUseHistory && (
-            <Button
-              variant={requestScope === "history" ? "default" : "outline"}
-              onClick={() => setScopeFilter("history")}
-            >
-              Historial
-            </Button>
-          )}
-        </div>
+      {showsScopeTabs && (
+        <InboxTabs
+          label="Alcance de solicitudes"
+          tabs={scopeTabs}
+          value={requestScope}
+          onChange={setScopeFilter}
+          panelId={REQUEST_RESULTS_PANEL_ID}
+        />
       )}
 
-      {requestScope !== REQUEST_SCOPE.MINE && !isReviewInbox && (
-        <div
-          className={cn(
-            "grid gap-3 sm:grid-cols-2",
-            isGiofReviewInbox ? "lg:grid-cols-3" : "lg:grid-cols-5",
-          )}
-          data-testid="requests-status-summary"
+      {isMine && (
+        <InboxTabs
+          label="Qué tienes que hacer"
+          tabs={mineTabs}
+          value={mineView.value}
+          onChange={setMineView}
+          panelId={REQUEST_RESULTS_PANEL_ID}
+        />
+      )}
+
+      {toFixCount > 0 && (
+        <section
+          aria-label="Solicitudes por corregir"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950"
         >
-          {isGiofReviewInbox
-            ? REQUEST_REVIEW_QUEUE_CARDS.map((card) => {
-                const isActive = activeQueue === card.value;
+          <p className="text-sm">
+            <strong>
+              {toFixCount === 1
+                ? "Tienes 1 solicitud por corregir."
+                : `Tienes ${toFixCount} solicitudes por corregir.`}
+            </strong>{" "}
+            {toFixCount === 1
+              ? `GIOF dejó comentarios en ${firstToFix?.request_code ?? "tu solicitud"}.`
+              : "GIOF dejó comentarios en cada una."}
+          </p>
+          <Button
+            size="sm"
+            onClick={() =>
+              toFixCount === 1 && firstToFix
+                ? router.push(`${ROUTES.REQUESTS}/${firstToFix.id}`)
+                : setMineView("to_fix")
+            }
+          >
+            {toFixCount === 1 ? "Corregir ahora" : "Ver las solicitudes por corregir"}
+          </Button>
+        </section>
+      )}
 
-                return (
-                  <button
-                    key={card.value}
-                    type="button"
-                    onClick={() => setReviewQueueFilter(card.value)}
-                    className={cn(
-                      "rounded-lg border bg-card p-4 text-left shadow-sm transition-all hover:shadow-md",
-                      isActive
-                        ? "border-primary ring-2 ring-primary"
-                        : "border-border",
-                    )}
-                    data-testid={`requests-review-queue-card-${card.value}`}
-                    aria-pressed={isActive}
-                  >
-                    <p className="text-2xl font-bold text-foreground">
-                      {getRequestReviewQueueCount(summaryRequests, card.value)}
-                    </p>
-                    <p className="text-sm font-medium text-foreground">
-                      {card.label}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {card.description}
-                    </p>
-                  </button>
-                );
-              })
-            : REQUEST_STATUS_SUMMARY_CARDS.map((card) => {
-                const isActive = status === card.value;
-
-                return (
-                  <button
-                    key={card.value}
-                    type="button"
-                    onClick={() =>
-                      setStatusFilter(isActive ? undefined : card.value)
-                    }
-                    className={cn(
-                      "rounded-lg border bg-card p-4 text-left shadow-sm transition-all hover:shadow-md",
-                      isActive
-                        ? "border-primary ring-2 ring-primary"
-                        : "border-border",
-                    )}
-                    data-testid={`requests-status-card-${card.value.toLowerCase()}`}
-                    aria-pressed={isActive}
-                  >
-                    <p className="text-2xl font-bold text-foreground">
-                      {getStatusCount(card.value)}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {card.label}
-                    </p>
-                  </button>
-                );
-              })}
-        </div>
+      {isHistory && (
+        <SummaryStrip
+          items={[
+            { label: "Solicitudes", value: String(displayedTotal), hint: "con los filtros aplicados" },
+            ...REQUEST_STATUS_SUMMARY_CARDS.filter((card) =>
+              HISTORY_SUMMARY_STATUSES.includes(card.value),
+            ).map((card) => ({ label: card.label, value: getStatusCount(card.value) })),
+          ]}
+        />
       )}
 
       {isReviewInbox && hasUnsupportedReviewUrl && (
@@ -857,82 +1004,23 @@ export function RequestsPage() {
       <Card>
         <CardHeader className="gap-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <CardTitle>Solicitudes registradas</CardTitle>
-              <CardDescription>
-                {isHistory
-                  ? "Filtra por fechas, responsable, documentos y Drive."
-                  : isReviewInbox
-                    ? "Abre una solicitud enviada para observar, aprobar o rechazar."
-                    : `Total: ${displayedTotal}`}
-              </CardDescription>
-              {isReviewInbox && (
-                <p className="text-sm text-muted-foreground">
-                  Total: {displayedTotal}
-                </p>
-              )}
-            </div>
-            {isReviewInbox && (isGiofOperational || isRolePending) && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void exportReviewExcel()}
-                  disabled={
-                    isRolePending ||
-                    hasUnsupportedReviewUrl ||
-                    isExportingReview
-                  }
-                  aria-busy={isExportingReview}
-                  aria-describedby="request-review-export-state"
-                >
-                  {isExportingReview ? (
-                    <Loader2
-                      className="h-4 w-4 animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isExportingReview ? "Exportando Excel..." : "Exportar Excel"}
-                </Button>
-                {isExportingReview && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={cancelReviewExport}
-                  >
-                    Cancelar descarga
-                  </Button>
-                )}
-                <span
-                  id="request-review-export-state"
-                  className={
-                    isExportingReview
-                      ? "text-sm text-muted-foreground"
-                      : "sr-only"
-                  }
-                  role={isExportingReview ? "status" : undefined}
-                  aria-live="polite"
-                >
-                  {isExportingReview
-                    ? "Preparando el Excel. La cancelación es best-effort."
-                    : isRolePending
-                      ? "Esperando la información del rol para habilitar la exportación."
-                      : hasUnsupportedReviewUrl
-                        ? "Restablece los filtros inválidos antes de exportar."
-                        : "Exporta todo el universo que coincide con los filtros activos."}
-                </span>
-              </div>
-            )}
+            <p className="text-sm text-muted-foreground">
+              {lastTotal === undefined
+                ? "Cargando solicitudes…"
+                : `${lastTotal} ${lastTotal === 1 ? "solicitud" : "solicitudes"}`}
+            </p>
             {!isReviewInbox && (
               <div className="flex w-full flex-col gap-2 lg:max-w-3xl">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  />
                   <Input
                     value={search}
                     onChange={(event) => setSearchFilter(event.target.value)}
                     placeholder="Buscar por código, concepto, beneficiario o línea POA..."
+                    aria-label="Buscar solicitudes"
                     className="h-11 pl-9"
                     data-testid="requests-search-input"
                   />
@@ -1010,6 +1098,19 @@ export function RequestsPage() {
             )}
           </div>
 
+          {showsReviewStatusTabs && (
+            <InboxTabs
+              label="Estado de revisión"
+              tabs={reviewStatusTabs}
+              value={reviewStatusValue}
+              panelId={REQUEST_RESULTS_PANEL_ID}
+              onChange={(next) =>
+                updateReviewFilters({
+                  status: next === ALL_STATUSES_FILTER ? undefined : next,
+                })
+              }
+            />
+          )}
           {isReviewInbox && isGiofOperational && !hasUnsupportedReviewUrl && (
             <RequestReviewFilters
               filters={reviewFilters}
@@ -1343,28 +1444,17 @@ export function RequestsPage() {
             </div>
           )}
         </CardHeader>
-        <CardContent>
-          {canSelfAssignReview ? (
-            // Hides itself when no selected row can be self-assigned, and stays
-            // mounted while its confirmation or result is open.
-            <GiofBulkAssignmentBar
-              mode={GIOF_BULK_ASSIGNMENT_MODE.GESTOR_SELF}
-              pool={GIOF_WORK_POOL.REQUEST}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              refetchPoolQueue={() => refetch()}
-              showClear={false}
-            />
-          ) : null}
-          {bulkAssignmentMode &&
-          selectedAssignmentItems.length > 0 &&
-          !hasUnsupportedReviewUrl ? (
-            <GiofBulkAssignmentBar
-              pool={GIOF_WORK_POOL.REQUEST}
-              items={selectedAssignmentItems}
-              onClear={() => setSelectedAssignmentIds([])}
-              onSuccess={() => refetch()}
-            />
+        <CardContent {...resultsPanelProps}>
+          {bulkAssignmentMode && !hasUnsupportedReviewUrl ? (
+            <div className="-mx-6 mb-4">
+              <AssignmentSelectionBar
+                items={selectedAssignmentItems}
+                pool={GIOF_WORK_POOL.REQUEST}
+                canSelfAssign={canSelfAssignReview}
+                onClear={() => setSelectedAssignmentIds([])}
+                onAssigned={() => refetch()}
+              />
+            </div>
           ) : null}
           {isRefreshing && !error && (
             <p
@@ -1417,7 +1507,7 @@ export function RequestsPage() {
                             ),
                         )
                         .map((request) => request.id)
-                        .slice(0, 50)
+                        .slice(0, MAX_SELECTED_ROWS)
                     : [],
                 )
               }
@@ -1428,6 +1518,38 @@ export function RequestsPage() {
               }
               refetchPoolQueue={(options) => refetch(options)}
             />
+          )}
+          {totalPages > 1 && (
+            <nav
+              aria-label="Paginación de solicitudes"
+              className="mt-4 flex flex-wrap items-center justify-between gap-2"
+            >
+              <p className="text-sm text-muted-foreground">
+                {!isLoading && displayedRequests.length > 0
+                  ? `Mostrando ${(page - 1) * limit + 1}–${(page - 1) * limit + displayedRequests.length} de ${displayedTotal} solicitudes.`
+                  : `Cargando la página ${page} de ${totalPages}…`}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1 || isLoading}
+                  onClick={() => goToPage(Math.max(1, page - 1))}
+                >
+                  Anterior
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages || isLoading}
+                  onClick={() => goToPage(Math.min(totalPages, page + 1))}
+                >
+                  Siguiente
+                </Button>
+              </div>
+            </nav>
           )}
         </CardContent>
       </Card>

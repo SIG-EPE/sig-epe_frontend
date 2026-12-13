@@ -183,6 +183,9 @@ describe("RequestListTable", () => {
     });
     await user.click(eligible);
     expect(onToggleAssignment).toHaveBeenCalledWith("eligible", true);
+    // A click next to the small box selects the row too.
+    eligible.parentElement!.click();
+    expect(onToggleAssignment).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("checkbox", { name: /SOL-OWN.*asignar/i })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /SOL-LEASED.*asignar/i })).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /SOL-DRAFT.*no asignable/i })).toBeDisabled();
@@ -428,7 +431,31 @@ describe("RequestListTable", () => {
     expect(screen.getByRole("columnheader", { name: "A nombre de" })).toBeInTheDocument();
     expect(screen.getByText("Registrado por: Steve Registrante")).toBeInTheDocument();
     expect(screen.getByText("María Responsable")).toBeInTheDocument();
+    // The column is narrow, so a cut-off name stays readable on hover.
+    expect(screen.getByText("Registrado por: Steve Registrante")).toHaveAttribute(
+      "title",
+      "Registrado por: Steve Registrante",
+    );
+    expect(screen.getByText("María Responsable")).toHaveAttribute("title", "María Responsable");
     expect(screen.getByText("DNI 12345678")).toBeInTheDocument();
+  });
+
+  it("muestra código y tipo juntos en la columna Solicitud", () => {
+    render(
+      <RequestListTable
+        requests={[makeRequest()]}
+        isLoading={false}
+        roleCode={ROLE_CODE.GIOF_GESTOR}
+      />,
+    );
+
+    // Code and type share one column so the inbox fits a laptop screen.
+    expect(screen.getByRole("columnheader", { name: "Solicitud" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Código" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Tipo" })).not.toBeInTheDocument();
+    const codeCell = screen.getByText("SOL-1").closest("td");
+    expect(codeCell).not.toBeNull();
+    expect(within(codeCell as HTMLElement).getByText("Anticipo")).toBeInTheDocument();
   });
 
   it("no usa el registrante como fallback de A nombre de", () => {

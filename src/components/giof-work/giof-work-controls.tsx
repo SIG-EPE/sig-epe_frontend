@@ -637,6 +637,11 @@ interface GiofManagerBulkAssignmentBarProps
   extends GiofBulkAssignmentBarCommonProps {
   mode?: typeof GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET;
   onSuccess: () => Promise<void> | void;
+  /**
+   * Render only the action buttons, without the summary panel and «Limpiar», for a
+   * host bar that already explains the selection and offers its own clear action.
+   */
+  inline?: boolean;
 }
 
 interface GiofSelfBulkAssignmentBarProps
@@ -646,6 +651,13 @@ interface GiofSelfBulkAssignmentBarProps
   refetchClaimable?: (options?: { force?: boolean }) => Promise<void>;
   /** Hide "Limpiar" when another bar for the same selection already offers it. */
   showClear?: boolean;
+  /**
+   * Render only the trigger button, without the summary panel, for a host bar
+   * that already explains the selection in its own words.
+   */
+  inline?: boolean;
+  /** Trigger text; defaults to "Asignarme seleccionados". */
+  triggerLabel?: string;
 }
 
 type GiofBulkAssignmentBarProps =
@@ -700,6 +712,8 @@ function GiofSelfBulkAssignmentBar({
   refetchPoolQueue,
   refetchClaimable,
   showClear = true,
+  inline = false,
+  triggerLabel = "Asignarme seleccionados",
 }: GiofSelfBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
   const summaryRef = useRef<HTMLParagraphElement>(null);
@@ -751,22 +765,27 @@ function GiofSelfBulkAssignmentBar({
   const selectionSummary = getGiofSelfAssignmentSelectionSummary(eligibleItems);
   return (
     <div
-      className="mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+      className={
+        inline
+          ? "contents"
+          : "mb-4 flex flex-col gap-3 rounded-md border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+      }
       data-testid="giof-bulk-assignment-bar"
     >
-      <p className="text-sm">{selectionSummary}</p>
-      <div className="flex gap-2">
-        {showClear && (
+      {inline ? null : <p className="text-sm">{selectionSummary}</p>}
+      <div className={inline ? "contents" : "flex gap-2"}>
+        {showClear && !inline && (
           <Button type="button" variant="outline" onClick={onClear}>
             Limpiar
           </Button>
         )}
         <Button
           type="button"
+          size={inline ? "sm" : "default"}
           onClick={() => setOpen(true)}
           disabled={assignment.isSubmitting || eligibleItems.length === 0}
         >
-          Asignarme seleccionados
+          {triggerLabel}
         </Button>
       </div>
       <Dialog
@@ -873,6 +892,7 @@ function GiofManagerBulkAssignmentBar({
   items,
   onClear,
   onSuccess,
+  inline = false,
 }: GiofManagerBulkAssignmentBarProps) {
   const [open, setOpen] = useState(false);
   const [targetId, setTargetId] = useState("");
@@ -999,21 +1019,32 @@ function GiofManagerBulkAssignmentBar({
 
   return (
     <div
-      className="mb-4 space-y-3 rounded-md border bg-muted/40 p-3"
+      className={inline ? "contents" : "mb-4 space-y-3 rounded-md border bg-muted/40 p-3"}
       data-testid="giof-bulk-assignment-bar"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm">
-          {items.length} seleccionado{items.length === 1 ? "" : "s"} para
-          asignación del mismo pool.
-        </p>
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={onClear}>
-            Limpiar
-          </Button>
+      <div
+        className={
+          inline
+            ? "contents"
+            : "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        }
+      >
+        {inline ? null : (
+          <p className="text-sm">
+            {items.length} seleccionado{items.length === 1 ? "" : "s"} para
+            asignación del mismo pool.
+          </p>
+        )}
+        <div className={inline ? "contents" : "flex gap-2"}>
+          {inline ? null : (
+            <Button type="button" variant="outline" onClick={onClear}>
+              Limpiar
+            </Button>
+          )}
           {selfTargetId && (
             <Button
               type="button"
+              size={inline ? "sm" : "default"}
               onClick={() => void submit(selfTargetId, true)}
               disabled={isSubmitting || items.length > 50}
             >
@@ -1022,6 +1053,8 @@ function GiofManagerBulkAssignmentBar({
           )}
           <Button
             type="button"
+            size={inline ? "sm" : "default"}
+            variant={inline ? "outline" : "default"}
             onClick={() => setOpen(true)}
             disabled={isSubmitting || items.length > 50}
           >
@@ -1029,7 +1062,7 @@ function GiofManagerBulkAssignmentBar({
           </Button>
         </div>
       </div>
-      {!open && feedback}
+      {!open && (inline ? <div className="basis-full empty:hidden">{feedback}</div> : feedback)}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>

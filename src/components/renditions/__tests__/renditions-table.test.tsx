@@ -138,6 +138,9 @@ describe("RenditionsTable", () => {
     await user.click(screen.getByRole("checkbox", { name: "Seleccionar REXAN-OBSERVED para asignar" }));
     expect(onToggleAssignment).toHaveBeenCalledWith("settlement-observed", true);
     expect(screen.getByRole("checkbox", { name: "REXAN-SETTLED: rendición finalizada" })).toBeDisabled();
+    // A click next to the small box selects the row too.
+    screen.getByRole("checkbox", { name: "Seleccionar REXAN-OBSERVED para asignar" }).parentElement!.click();
+    expect(onToggleAssignment).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -175,6 +178,12 @@ describe("RenditionsTable", () => {
     expect(screen.getByText("Proveedor SAC")).toBeInTheDocument();
     expect(screen.getByText("RUC 20123456789")).toBeInTheDocument();
     expect(screen.getByText("Registrado por: Ana Pérez")).toBeInTheDocument();
+    // The column is narrow, so a cut-off name stays readable on hover.
+    expect(screen.getByText("Proveedor SAC")).toHaveAttribute("title", "Proveedor SAC");
+    expect(screen.getByText("Registrado por: Ana Pérez")).toHaveAttribute(
+      "title",
+      "Registrado por: Ana Pérez",
+    );
     expect(screen.getByText("Vencida")).toBeInTheDocument();
     expect(screen.getByText("Enviada a revisión")).toHaveAccessibleName("Lifecycle de rendición: Enviada a revisión");
     expect(screen.getByText("Sustentos completos")).toBeInTheDocument();

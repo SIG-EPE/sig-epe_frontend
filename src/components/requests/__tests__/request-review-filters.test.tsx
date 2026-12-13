@@ -137,8 +137,8 @@ describe("RequestReviewFilters", () => {
 
     const statusFilter = screen.getByLabelText("Estado de solicitud");
     await user.click(statusFilter);
-    await user.click(screen.getByRole("option", { name: "Por revisar" }));
-    expect(statusFilter).toHaveTextContent("Por revisar");
+    await user.click(screen.getByRole("option", { name: "Pagada" }));
+    expect(statusFilter).toHaveTextContent("Pagada");
 
     await user.click(
       screen.getByRole("button", { name: "Limpiar todos los filtros" }),
@@ -195,7 +195,7 @@ describe("RequestReviewFilters", () => {
     const { onChange } = renderFilters();
 
     const disclosure = screen.getByRole("button", {
-      name: "Filtros avanzados",
+      name: "Más filtros",
     });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     await user.click(disclosure);
@@ -300,7 +300,7 @@ describe("RequestReviewFilters", () => {
     expect(onClear).toHaveBeenCalledOnce();
   });
 
-  it("ofrece solo la allowlist alcanzable de Review y conserva los mismos tokens", async () => {
+  it("offers only the reachable statuses that have no review tab", async () => {
     const user = userEvent.setup();
     const { onChange } = renderFilters();
 
@@ -309,21 +309,21 @@ describe("RequestReviewFilters", () => {
     const options = screen
       .getAllByRole("option")
       .map((option) => option.textContent);
-    expect(options).toEqual([
-      "Todos los estados",
-      "Borrador",
-      "Por revisar",
-      "Observada",
-      "Aprobada · pendiente de pago",
-      "Rechazada",
-      "Pagada",
-    ]);
+    expect(options).toEqual(["Todos los estados", "Borrador", "Pagada"]);
     expect(screen.queryByText("En validación")).not.toBeInTheDocument();
     expect(screen.queryByText("Cerrada")).not.toBeInTheDocument();
     expect(screen.queryByText("Anulada")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("option", { name: "Por revisar" }));
-    expect(onChange).toHaveBeenCalledWith({ status: REQUEST_STATUS.SUBMITTED });
+    await user.click(screen.getByRole("option", { name: "Pagada" }));
+    expect(onChange).toHaveBeenCalledWith({ status: REQUEST_STATUS.PAID });
+  });
+
+  it("still names a status chosen from the review tabs", () => {
+    renderFilters({ status: REQUEST_STATUS.OBSERVED });
+
+    expect(screen.getByLabelText("Estado de solicitud")).toHaveTextContent(
+      "Observada",
+    );
   });
 
   it("renderiza un filtro legacy reservado sin convertirlo en opción seleccionable", async () => {
@@ -367,12 +367,12 @@ describe("RequestReviewFilters", () => {
     const { rerender } = render(<RequestReviewFilters {...props} />);
 
     await user.type(screen.getByLabelText("Buscar solicitudes"), "borrador");
-    await user.click(screen.getByRole("button", { name: "Filtros avanzados" }));
+    await user.click(screen.getByRole("button", { name: "Más filtros" }));
     rerender(<RequestReviewFilters {...props} filters={{}} isRefreshing />);
 
     expect(screen.getByLabelText("Buscar solicitudes")).toHaveValue("borrador");
     expect(
-      screen.getByRole("button", { name: "Filtros avanzados" }),
+      screen.getByRole("button", { name: "Más filtros" }),
     ).toHaveAttribute("aria-expanded", "true");
   });
 });

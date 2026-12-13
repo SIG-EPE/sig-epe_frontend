@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { QueueTableRowsSkeleton } from "@/components/performance/route-skeletons";
 import {
@@ -170,51 +171,60 @@ export function RenditionsTable({
                 {showsAssignmentSelection && (
                   <TableCell>
                     {row.giof_work?.requestId ? (
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={selectedAssignmentIds.includes(
-                          row.giof_work.requestId,
+                      // Same 32px hit area as the payments queue: the box stays small.
+                      <label
+                        className={cn(
+                          "inline-flex size-8 items-center justify-center",
+                          !isGiofBulkSelectable(row.giof_work, effectiveBulkAssignmentMode!) && "cursor-not-allowed",
                         )}
-                        disabled={
-                          !isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                        }
-                        title={
-                          isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? "Seleccionar para asignar"
-                            : "Rendición finalizada: no tiene seguimiento pendiente"
-                        }
-                        onChange={(event) =>
-                          onToggleAssignment?.(
-                            row.giof_work?.requestId as string,
-                            event.target.checked,
-                          )
-                        }
-                        aria-label={
-                          isGiofBulkSelectable(
-                            row.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? `Seleccionar ${primaryRequestCode} para asignar`
-                            : `${primaryRequestCode}: rendición finalizada`
-                        }
-                      />
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={selectedAssignmentIds.includes(
+                            row.giof_work.requestId,
+                          )}
+                          disabled={
+                            !isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                          }
+                          title={
+                            isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? "Seleccionar para asignar"
+                              : "Rendición finalizada: no tiene seguimiento pendiente"
+                          }
+                          onChange={(event) =>
+                            onToggleAssignment?.(
+                              row.giof_work?.requestId as string,
+                              event.target.checked,
+                            )
+                          }
+                          aria-label={
+                            isGiofBulkSelectable(
+                              row.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? `Seleccionar ${primaryRequestCode} para asignar`
+                              : `${primaryRequestCode}: rendición finalizada`
+                          }
+                        />
+                      </label>
                     ) : null}
                   </TableCell>
                 )}
-                <TableCell className="font-medium whitespace-nowrap">
+                <TableCell className="min-w-44 max-w-60 font-medium">
                   <div className="flex flex-col">
-                    <span>{primaryRequestCode}</span>
+                    <span className="whitespace-nowrap">{primaryRequestCode}</span>
                     {originRequestCode &&
                       originRequestCode !== primaryRequestCode && (
                         <span className="text-xs text-muted-foreground">
-                          Origen / anticipo: {originRequestCode}
+                          Origen / anticipo:{" "}
+                          <span className="whitespace-nowrap">{originRequestCode}</span>
                         </span>
                       )}
                     <span className="text-xs text-muted-foreground">
@@ -222,15 +232,18 @@ export function RenditionsTable({
                     </span>
                   </div>
                 </TableCell>
-                <TableCell className="max-w-xs">
+                <TableCell className="max-w-52">
                   <div className="flex flex-col gap-1">
-                    <span className="truncate font-medium">
+                    <span className="truncate font-medium" title={registeredParty}>
                       {registeredParty}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {registeredPartyDocument}
                     </span>
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      title={`Registrado por: ${registeredBy}`}
+                    >
                       Registrado por: {registeredBy}
                     </span>
                   </div>
@@ -269,6 +282,7 @@ export function RenditionsTable({
                 <TableCell>
                   <div className="flex flex-col gap-1">
                     <Badge
+                      className="whitespace-nowrap"
                       variant={getRenditionStatusTone(row.rendition_status)}
                       aria-label={`Estado derivado de rendición: ${derivedStatusLabel}`}
                     >
@@ -276,6 +290,7 @@ export function RenditionsTable({
                     </Badge>
                     {renditionLifecycleLabel ? (
                       <Badge
+                        className="whitespace-nowrap"
                         variant="outline"
                         aria-label={`Lifecycle de rendición: ${renditionLifecycleLabel}`}
                       >
@@ -291,7 +306,7 @@ export function RenditionsTable({
                     )}
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap">
                   {row.giof_work?.requestId && (
                     <GiofWorkStatus
                       requestId={row.giof_work.requestId}

@@ -746,6 +746,15 @@ describe("request hook URL helpers", () => {
     );
   });
 
+  it("pide los conteos por estado solo cuando se solicitan", () => {
+    expect(getRequestsPath({ scope: "mine", with_status_counts: true })).toBe(
+      "/requests?scope=mine&with_status_counts=true",
+    );
+    expect(getRequestsPath({ scope: "mine", with_status_counts: false })).toBe(
+      "/requests?scope=mine",
+    );
+  });
+
   it("serializa fecha exacta de historial como rango inclusivo del mismo día", () => {
     expect(
       getRequestsPath({

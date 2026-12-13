@@ -264,9 +264,8 @@ export function RequestListTable({
                 <span className="sr-only">Seleccionar para asignar</span>
               </TableHead>
             )}
-            <TableHead className={headClass}>Código</TableHead>
-            <TableHead className={headClass}>Tipo</TableHead>
-            <TableHead className={cn(headClass, "max-w-56")}>A nombre de</TableHead>
+            <TableHead className={headClass}>Solicitud</TableHead>
+            <TableHead className={cn(headClass, "max-w-48")}>A nombre de</TableHead>
             <TableHead className={headClass}>Estado</TableHead>
              {operationalContext && showAssignment && <TableHead className={headClass}>Asignación</TableHead>}
             <TableHead className={headClass}>Línea POA</TableHead>
@@ -368,57 +367,73 @@ export function RequestListTable({
                 {showsAssignmentSelection && (
                   <TableCell>
                     {request.giof_work ? (
-                      <input
-                        type="checkbox"
-                        className="size-4"
-                        checked={selectedAssignmentIds.includes(request.id)}
-                        disabled={
-                          !isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                        }
-                        title={
-                          isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? "Seleccionar para asignar"
-                            : "No asignable en su estado actual"
-                        }
-                        onChange={(event) =>
-                          onToggleAssignment?.(
-                            request.id,
-                            event.target.checked,
-                          )
-                        }
-                        aria-label={
-                          isGiofBulkSelectable(
-                            request.giof_work,
-                            effectiveBulkAssignmentMode!,
-                          )
-                            ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
-                            : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
-                        }
-                      />
+                      // Same 32px hit area as the payments queue: the box stays small.
+                      <label
+                        className={cn(
+                          "inline-flex size-8 items-center justify-center",
+                          !isGiofBulkSelectable(request.giof_work, effectiveBulkAssignmentMode!) && "cursor-not-allowed",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-4"
+                          checked={selectedAssignmentIds.includes(request.id)}
+                          disabled={
+                            !isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                          }
+                          title={
+                            isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? "Seleccionar para asignar"
+                              : "No asignable en su estado actual"
+                          }
+                          onChange={(event) =>
+                            onToggleAssignment?.(
+                              request.id,
+                              event.target.checked,
+                            )
+                          }
+                          aria-label={
+                            isGiofBulkSelectable(
+                              request.giof_work,
+                              effectiveBulkAssignmentMode!,
+                            )
+                              ? `Seleccionar ${request.request_code ?? "solicitud"} para asignar`
+                              : `${request.request_code ?? "Solicitud"}: no asignable en su estado actual`
+                          }
+                        />
+                      </label>
                     ) : null}
                   </TableCell>
                 )}
-                <TableCell className="font-medium whitespace-nowrap">
-                  {request.request_code ?? request.sequential_number ?? "—"}
-                </TableCell>
-                <TableCell className="min-w-24">
-                  {REQUEST_TYPE_LABELS[request.request_type]}
-                </TableCell>
-                <TableCell className="max-w-56">
+                <TableCell>
+                  {/* Code and type share one column, as in the inbox design. */}
                   <div className="flex flex-col">
-                    <span className="truncate font-medium">
+                    <span className="font-medium whitespace-nowrap">
+                      {request.request_code ?? request.sequential_number ?? "—"}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {REQUEST_TYPE_LABELS[request.request_type]}
+                    </span>
+                  </div>
+                </TableCell>
+                <TableCell className="max-w-48">
+                  <div className="flex flex-col">
+                    <span className="truncate font-medium" title={registeredParty}>
                       {registeredParty}
                     </span>
                     <span className="truncate text-xs text-muted-foreground">
                       {registeredPartyDocument}
                     </span>
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      title={`Registrado por: ${createdBy}`}
+                    >
                       Registrado por: {createdBy}
                     </span>
                   </div>
@@ -429,6 +444,7 @@ export function RequestListTable({
                       status={request.status}
                       context={request}
                       surface={statusSurface}
+                      className="whitespace-nowrap"
                     />
                     {request.payment ? (
                       <DriveProjectionState
@@ -455,7 +471,7 @@ export function RequestListTable({
                     />
                   </TableCell>
                 )}
-                <TableCell className="min-w-44 max-w-md align-top">
+                <TableCell className="min-w-36 max-w-md align-top">
                   <div className="space-y-1 text-sm">
                     {allocationCount > 1 ? (
                       <details
@@ -524,7 +540,7 @@ export function RequestListTable({
                     ) : null}
                   </div>
                 </TableCell>
-                <TableCell className="whitespace-nowrap">
+                <TableCell className="min-w-20">
                   {getRequestMonthLabel(request.budget_month)}
                 </TableCell>
                 <TableCell className="text-right font-medium">
@@ -533,7 +549,7 @@ export function RequestListTable({
                     request.currency,
                   )}
                 </TableCell>
-                <TableCell className="whitespace-nowrap">
+                <TableCell className="min-w-28">
                   <div className="flex flex-col">
                     <span>{formatRequestDateTime(timelineDate)}</span>
                     <span className="text-xs text-muted-foreground">

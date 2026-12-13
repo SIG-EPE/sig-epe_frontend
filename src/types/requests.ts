@@ -1731,6 +1731,8 @@ export interface RequestsListResponse {
   total: number;
   page: number;
   limit: number;
+  /** Matching requests per status without the status filter; only with with_status_counts. */
+  status_counts?: Partial<Record<RequestStatus, number>>;
 }
 
 export interface RequestReviewFilters {
@@ -1755,6 +1757,8 @@ export interface RequestReviewSummary {
   count: number;
   requested_amount_by_currency: Partial<Record<RequestCurrency, string>>;
   status_counts: Partial<Record<RequestStatus, number>>;
+  /** Same filters without the status one; absent from older backends. */
+  status_facets?: Partial<Record<RequestStatus, number>>;
 }
 
 export interface RequestReviewResponse extends RequestsListResponse {
@@ -1779,6 +1783,8 @@ export interface RequestsListFilters {
   scope?: "mine" | "review" | "history";
   work_scope?: GiofWorkScope;
   assignee_id?: string;
+  /** Asks the backend for status_counts too. */
+  with_status_counts?: boolean;
 }
 
 export interface PaymentQueueFilters {
@@ -1843,6 +1849,15 @@ export interface PaymentQueueSummary {
   count: number;
   payable_amount_by_currency: Partial<Record<RequestCurrency, string>>;
   status_counts: Partial<Record<RequestStatus, number>>;
+  /** Rows each tab shows with the same filters, as after switching to it. */
+  tab_counts?: PaymentQueueTabCounts;
+}
+
+export interface PaymentQueueTabCounts {
+  approved: number;
+  paid: number;
+  pending_data: number;
+  rejected: number;
 }
 
 export interface PaymentQueueResponse extends Omit<
