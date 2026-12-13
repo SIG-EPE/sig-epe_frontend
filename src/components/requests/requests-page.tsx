@@ -548,7 +548,8 @@ export function RequestsPage() {
     params.delete("page");
     return params.toString();
   })();
-  const pagerTotal = useLastDefined(isLoading ? undefined : displayedTotal, pagerQueryKey) ?? 0;
+  const lastTotal = useLastDefined(isLoading ? undefined : displayedTotal, pagerQueryKey);
+  const pagerTotal = lastTotal ?? 0;
   const totalPages = Math.max(1, Math.ceil(pagerTotal / limit));
   const bulkAssignmentMode = isGiofReviewInbox
     ? GIOF_BULK_ASSIGNMENT_MODE.MANAGER_TARGET
@@ -1004,7 +1005,9 @@ export function RequestsPage() {
         <CardHeader className="gap-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <p className="text-sm text-muted-foreground">
-              {displayedTotal} {displayedTotal === 1 ? "solicitud" : "solicitudes"}
+              {lastTotal === undefined
+                ? "Cargando solicitudes…"
+                : `${lastTotal} ${lastTotal === 1 ? "solicitud" : "solicitudes"}`}
             </p>
             {!isReviewInbox && (
               <div className="flex w-full flex-col gap-2 lg:max-w-3xl">

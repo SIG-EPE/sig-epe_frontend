@@ -522,6 +522,8 @@ describe("RequestsPage", () => {
       const pager = screen.getByRole("navigation", { name: "Paginación de solicitudes" });
       expect(within(pager).getByRole("button", { name: "Anterior" })).toBeDisabled();
       expect(within(pager).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+      expect(screen.getByText("57 solicitudes")).toBeInTheDocument();
+      expect(screen.queryByText("0 solicitudes")).not.toBeInTheDocument();
     });
 
     it("goes back a page from the last page, which cannot go further", async () => {
